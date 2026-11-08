@@ -572,3 +572,21 @@ row carries the merged item 7 value in every document column.
   reads written numbers ("five hundred", "fifty-fifth (55)") as well
   as digits. A badly OCR'd sentence simply fails to match and is
   reported missing for human review.
+
+## Per-document runs (v0.4.9 — the merge is gone)
+
+The scraper itself never changed: `scrapePlanText` always ran on one
+document's text and returned that document's 61 answers. What changed
+is the app around it. Up to v0.4.8 the app merged the per-document
+runs into ONE answer per provision (a later document filled missing
+fields; a conflicting present value marked the item ambiguous). That
+merge is gone. Each document keeps its own 61 answers with its own
+citations; a cross-document difference is a change, not an ambiguity,
+and the generator writes each document's own value into its own column
+("same" + own citation when unchanged). Ambiguity is now only within
+one document: two conflicting values in the same document's text.
+The old "verified through the merged path" runs above are therefore
+superseded as a description of the app — the recall numbers themselves
+are unchanged (St. Rose 39 / 0 / 15 / 7, Blond 41 / 0 / 19 / 1 on
+app-extracted text), now measured per document in a two-document run
+as well as alone, with no previously-present item flipping to missing.

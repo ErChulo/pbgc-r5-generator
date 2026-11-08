@@ -13,10 +13,12 @@ ambiguous provision on its own.
 
 You are extracting the provisions of a PBGC terminated defined-benefit
 pension plan for its R5 Plan Summary. Read every attached plan document,
-amendment, and restatement. Answer the 61 questions below, one per
-provision, and return the answers as JSON matching the schema in
-`schema/r5.schema.json` (also summarised in "Output format" below).
-Values follow ASD STE 100 minimal style — see the Rules below.
+amendment, and restatement. Answer the 61 questions below **once per
+document** — each document gets its own 61 answers, each with its own
+citation from that document — and return the answers as JSON matching
+the schema in `schema/r5.schema.json` (also summarised in "Output
+format" below). Values follow ASD STE 100 minimal style — see the Rules
+below.
 
 ## Rules (from plan-summary-rules.txt, 08/03/2023)
 
@@ -51,6 +53,17 @@ Values follow ASD STE 100 minimal style — see the Rules below.
   If stripping verbiage would lose meaning (a condition, an exception,
   a date), keep the longer form and say why in `note`. A longer value
   that is still true beats a minimal value that is wrong.
+- **One answer per document, not one per provision.** Every provision
+  field holds an ARRAY of answers, one per document, in the same order
+  as `documentColumns` (index 0 = D1, the oldest document). A provision
+  an amendment changed gets a new answer in that document's slot, with
+  that document's own citation; a provision an amendment left alone
+  gets the same value again in that document's slot, with that
+  document's own citation — the app writes just the word "same" for it.
+  Do NOT merge documents into one answer, and do NOT mark a provision
+  ambiguous because two documents differ: cross-document differences
+  are changes, not ambiguity. Ambiguity is only within one document
+  (two conflicting readings in the same document).
 - If a document has no such provision, the answer is **"N/A"** with
   status `notApplicable` — do **not** omit the field, and do **not**
   invent a provision. Example: no Cash Balance formula → "N/A" for all
@@ -61,12 +74,12 @@ Values follow ASD STE 100 minimal style — see the Rules below.
   e.g. `D1 §2.1 p3` (D1 = first document column, § = plan section,
   p = page) — the full document name lives once in the
   `documentColumns` header, never repeated in a cell.
-- If a provision is ambiguous, set status `ambiguous`, give your best
-  reading in `value`, and explain the ambiguity in `note`. Ambiguous
-  provisions are clarified in the R1 Interpretations of Note section;
-  you do not resolve them.
-- If you cannot find a provision at all, set status `missing` and
-  `value` to `null`.
+- If a provision is ambiguous **within one document**, set status
+  `ambiguous`, give your best reading in `value`, and explain the
+  ambiguity in `note`. Ambiguous provisions are clarified in the R1
+  Interpretations of Note section; you do not resolve them.
+- If you cannot find a provision in a document at all, set status
+  `missing` and `value` to `null` for that document's slot.
 - Dates are ISO format `YYYY-MM-DD`. Case number is text, with leading
   zeros preserved (never a number).
 - **PBGC rates are NOT yours to type.** The PBGC lump-sum and annuity
@@ -187,18 +200,28 @@ explanation. The JSON must have exactly these top-level keys:
     }
   ],
   "provisions": {
-    "<field name from the 61 questions above>": {
-      "status": "present | notApplicable | missing | ambiguous",
-      "value": "summarised provision, or \"N/A\" when notApplicable, or null when missing",
-      "citation": { "document": "string", "page": "string or number or null", "section": "string or null", "imageViewerDocumentNumber": "string or null" },
-      "note": "string or null (ambiguity, for R1 Interpretations of Note)",
-      "audit": ["minimal location code, e.g. \"D1 §2.1 p3\" — not a sentence"]
-    }
+    "<field name from the 61 questions above>": [
+      {
+        "status": "present | notApplicable | missing | ambiguous",
+        "value": "summarised provision, or \"N/A\" when notApplicable, or null when missing",
+        "citation": { "document": "string", "page": "string or number or null", "section": "string or null", "imageViewerDocumentNumber": "string or null" },
+        "note": "string or null (ambiguity within this document, for R1 Interpretations of Note)",
+        "audit": ["minimal location code, e.g. \"D1 §2.1 p3\" — not a sentence"]
+      }
+    ]
   }
 }
 ```
 
-Every one of the 61 provision fields must be present in `provisions`.
+Every one of the 61 provision fields must be present in `provisions`,
+and every field must be an **array with one answer per document**, in
+the same order as `documentColumns` (first entry = D1, second = D2,
+and so on). If a provision is unchanged by a later document, repeat
+the same value in that document's slot with that document's own
+citation — do not leave the slot out, and do not write "same" yourself;
+the app writes "same" when the values match. A single answer object
+(instead of an array) is still accepted as the old form and is read as
+the D1 answer only.
 `documentColumns` is ordered oldest first by effective date. If there
 are more than three documents, list them all — the app places documents
 4–6 in a repeated provisions block underneath the first three, then

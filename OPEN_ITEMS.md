@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.4.8 single-file build)
+# Open items — R5 Generator (v0.4.9 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -48,36 +48,58 @@ Documents 4–6 go in a repeated provisions block underneath the first
 three, then 7–9, and so on. This build assumes the same chronological
 order (oldest three on top, next three underneath). Not yet confirmed.
 
-## 4. One approved answer per provision, not one per document (KNOWN GAP — MECHANICS SPECIFIED BY USER 2026-11-08, NOT YET BUILT)
+## 4. Per-document provision values (BUILT 2026-11-08 — v0.4.9, schema v1.1.0)
 
-The draft schema (`schema/r5.schema.json`) carries a single answer per
-provision field, not one answer per document column. The generator
-therefore repeats the single approved value across the document columns
-of each block. A real R5 needs per-document provision values (e.g. the
-formula before and after an amendment). Fixing this is a schema change
-(additive: v1.1.0) — it must not be worked around by inventing values.
+The draft schema (`schema/r5.schema.json`) used to carry a single
+answer per provision field, not one answer per document column, so the
+generator repeated the single approved value across the document
+columns of each block. v1.1.0 fixes it: `provisions.<field>` is now an
+ARRAY of answers, one per document column in `documentColumns` order
+(index 0 = D1). A legacy single-answer object still imports and is
+read as the D1 answer (later documents missing until supplied).
 
-User-specified mechanics (2026-11-08): each plan document / amendment /
-restatement gets its own column (D1, D2, D3 in the first block; D4–D6 in
-the repeated block underneath, etc.). The scraper runs per document, so
-each document produces its own 61 answers, each with its own citation
-(that document's section/sentence). The generator writes each document's
-own value into its own column. If document N's value is identical to
-document N−1's value, the cell says just the word "same" (lowercase, user
-confirmed 2026-11-08) AND keeps that document's own location reference
-(e.g. "same / D2 §5.02 s196") — the reader can verify the provision is
-unchanged and find it in that document. If it differs,
-the cell shows the new value + its own citation. "Same" is judged on the
-STE-100 minimized value string; if the scraper produced two different
-wordings for the same content, the reviewer can mark "Same" manually in
-review. A document with no such provision shows "N/A" (no citation); a
-document where the scraper found nothing shows "— missing —" for review,
-never guessed. Cross-document differences are NOT ambiguous — ambiguity
-is only within one document (two conflicting values in the same
-document). The first document's column always shows the full value.
-The review queue must become per-document (at least the differing items
-flagged). Build queued after the item-7 fix (v0.4.8) to avoid two builds
-editing scrape.js / the HTML at once.
+User-specified mechanics (2026-11-08), as built: each plan document /
+amendment / restatement gets its own column (D1, D2, D3 in the first
+block; D4–D6 in the repeated block underneath, etc.). The scraper runs
+per document, so each document produces its own 61 answers, each with
+its own citation (that document's section/sentence) — no more merging,
+and a cross-document difference is NOT ambiguous (ambiguity is only
+within one document). The generator writes each document's own value
+into its own column. If document N's value is identical to document
+N−1's value (judged on the STE-100 minimized value string), the cell
+says just the word "same" (lowercase, user confirmed 2026-11-08) AND
+keeps that document's own location reference (e.g. "same / D2 §5.02
+s196"). If it differs, the cell shows the new value + its own
+citation. "Same" is judged on the STE-100 minimized value string; if
+the scraper produced two different wordings for the same content, the
+reviewer can mark "Same" manually in review ("Mark same" per column;
+the mark also approves that column). A document with no such provision
+shows "N/A" (no citation); a document where the scraper found nothing
+shows "— missing —" for review, never guessed. The first document's
+column always shows the full value. The review queue is per-document
+(one row per document per item, with per-column Approve / Edit /
+Reject / Mark same, plus "Approve all columns" per item and bulk
+approve buttons — see item 9). A block column with no document at all
+(e.g. D3 of a two-document block) is blank, not "— missing —".
+
+Verified 2026-11-08: 120 tests pass (new tests for per-document
+scrape/cells, "same", N/A/missing in D2, manual "same", legacy JSON
+import, bulk approve); scraper recall on app-extracted text unchanged
+(St. Rose 39/15/7/0, Blond 41/19/1/0) in single-document runs and,
+per document, in a two-document run (St. Rose + Blond), with no
+previously-present item flipping to missing; demo .docx checked with
+python-docx (3 tables, 78-row provisions table; accrual factor D1
+"1.5% per yr benefit svc", D2 "2.0% per yr benefit svc", D3 "same" +
+D3 citation; unchanged items "same" + D2/D3 citation).
+
+Cell line breaks (fixed in v0.4.9 while verifying the above): the
+single-file .docx writer used to split a cell's lines into runs in one
+paragraph with no break between them, so value and citation rendered
+jammed together on one line ("1.5% per yr benefit svcD1 §5.1 p9").
+Cells now emit one paragraph per line (and `xmlPara` inserts a
+`<w:br/>` between lines), so the value and its citation are separate
+lines, as the cell contract always said. Same fix in the TS
+`generate.ts` cell helper (one paragraph per line).
 
 ## 5. Deterministic scraper (BUILT 2026-11-08 — v0.3.0; RECALL FIX 2026-11-08)
 
@@ -344,13 +366,76 @@ What it still does not do (honest list):
   phrased differently will surface as unmapped, not guessed — that is
   the design, but the first payload from the real app will need a
   round of manual mapping.
-- **No per-document values yet** — a flex import writes one answer
-  per provision, same as the scraper (see item 4). Its `documentColumns`
-  entry is a single placeholder ("OCR JSON payload") unless the caller
-  supplies columns.
+- **Per-document values (v0.4.9):** a flex import writes one answer
+  per provision *per document column* (an array, schema v1.1.0), same
+  as the scraper (see item 4). Its `documentColumns` entry is a single
+  placeholder ("OCR JSON payload") unless the caller supplies columns.
 - **No automatic re-import.** A saved mapping applies when the user
   imports the next payload; nothing watches a folder or polls the OCR
   app (it cannot — the office constraint forbids server calls).
 - **Bare ambiguous words stay unmapped by design** ("vesting",
   "disability", "lumpsum") — the user maps them once and the mapping
   is remembered.
+
+## 11. Review UX — bulk approve + header gate (BUILT 2026-11-08 — v0.4.9)
+
+Two user-reported Review-step problems, fixed in v0.4.9:
+
+- **Bulk approve.** Approving 61 items one by one was annoying. Two
+  buttons now sit at the top of the Review step, above the 61 items:
+  "Approve all" approves every (item, document) pair — present,
+  notApplicable, ambiguous, and missing alike. A missing item approved
+  this way still renders as "— missing —" in the .docx, never an
+  invented value. "Approve found only" approves only pairs the scraper
+  found (status present); N/A pairs need no decision, and ambiguous /
+  missing pairs stay pending for individual review. After either action
+  the page re-renders and the count line shows how many items still
+  need review. Each bulk approval is recorded (`state.bulkApprovals`:
+  kind, timestamp, items and columns covered) and included in the
+  downloadable audit log. Both buttons respect the generate gate
+  (Generate stays locked until every pair is approved-or-N/A and the
+  header is complete). Decision logic lives in `review.ts`
+  (`bulkApproveAll` / `bulkApproveFound`) with tests; the HTML mirrors
+  it in `bulkApprove()`.
+- **Header gate bug.** The user entered the case number as the GUI
+  asked and still could not go to the next step. Root cause, verified
+  in the code (not patched over): the header form inputs (`[data-meta]`
+  in `headerFormHtml`) listened ONLY to the "change" event, which does
+  not fire reliably on iOS before tapping a button — so the typed case
+  number never reached `state.data`, and the "Continue to Generate"
+  button is rendered disabled, so tapping it could not trigger any
+  sync either. The "change" handler also never called `render()`, so
+  even when it fired, the disabled button did not re-enable on screen.
+  Compounding it: the gate requires THREE fields (plan name, case
+  number, DOPT) and the scraper never sets DOPT (it comes from TWG
+  memo / metadata), so DOPT still blocked after the case number — and
+  the locked message listed raw keys ("dopt"). Fix: `[data-meta]`
+  inputs now listen to "input" as well as "change" (state updates live
+  as the user types, with no re-render on "input" so focus is kept);
+  "change" syncs and re-renders (restoring keyboard focus to the next
+  header field across the re-render); `handleAction` for "to-generate"
+  and "generate" syncs the header inputs from the DOM first (defense
+  in depth, same pattern as the paste fix); the locked message uses
+  plain labels ("DOPT", "Case number", "Plan name") via
+  `headerMissingLabels()`. The gate itself is unchanged: plan name,
+  case number, and DOPT are all still required before Generate.
+  Verified end to end through the HTML file's own inlined code in Node
+  (vm harness with recording DOM stubs): typing a case number and DOPT
+  updates state live, `headerMissing()` empties, "Continue to
+  Generate" advances to step 3, and Generate produces the document.
+
+## 12. Vite/Node GUI no longer type-checks against schema v1.1.0 (OPEN)
+
+`apps/r5-gui/` (v0.1.0, development reference only — NOT the office
+deliverable) still models provisions as one answer per field. After
+the v1.1.0 schema change (`R5Json.provisions` is now
+`Record<string, ProvisionAnswer[]>`), `npx tsc --noEmit -p
+apps/r5-gui/tsconfig.app.json` fails with 7 errors in
+`src/App.tsx` (provisions memo, review gate call, scraper skeleton,
+effective data) and `src/components/ProvisionRow.stories.tsx`
+(stories pass single answers). `npm test` does not run `tsc`, so the
+test suite still passes (120 tests), but `npm run build` for the GUI
+would fail. The GUI needs its own per-document rework (per-column
+review UI, same as the HTML file) before it compiles again. Left
+open deliberately: the GUI is a frozen v0.1.0 reference and rewriting
+its React review UI is a separate job from the office deliverable.

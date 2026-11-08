@@ -23,19 +23,24 @@ import {
 } from 'docx';
 import { blockDocuments, citationCode, headerPlanNameCell } from './columns';
 import { PROVISION_ROWS } from './provisionRows';
-import type { ProvisionAnswer, R5Json } from './types';
+import type { ProvisionAnswer, ProvisionAnswers, R5Json } from './types';
 import { rateProvenanceEntries, rateProvenanceFor } from './types';
 
 export const RATE_NOT_CALCULATED =
   'CALCULATED — BCV add-in function, provenance required';
 
+/* One cell: one paragraph per line of the text, so a provision value and
+ * its citation code render on separate lines (the cell text joins lines
+ * with "\n"). A single TextRun would jam the lines together. */
 function cell(text: string, bold = false): TableCell {
+  const lines = String(text ?? '').split('\n');
   return new TableCell({
-    children: [
-      new Paragraph({
-        children: [new TextRun({ text, bold, size: 22 })],
-      }),
-    ],
+    children: lines.map(
+      (line) =>
+        new Paragraph({
+          children: [new TextRun({ text: line, bold, size: 22 })],
+        }),
+    ),
     width: { size: 20, type: WidthType.DXA },
   });
 }
@@ -99,6 +104,59 @@ export function formatProvisionCell(
   return lines.join('\n');
 }
 
+/** "Same" is judged on the STE-100 minimized value string: document N's
+ * value equals document N−1's, and both documents have a value. */
+export function isSameAsPrevious(answers: ProvisionAnswers | undefined, docIndex: number): boolean {
+  if (!answers || docIndex <= 0) return false;
+  const a = answers[docIndex];
+  const p = answers[docIndex - 1];
+  if (!a || !p) return false;
+  if (a.status !== 'present' && a.status !== 'ambiguous') return false;
+  if (p.status !== 'present' && p.status !== 'ambiguous') return false;
+  return String(a.value) === String(p.value);
+}
+
+/** One provision cell for one document column (v1.1.0).
+ * - First document (D1): the full value + its own citation.
+ * - Later document, value identical to the previous document's (or the
+ *   reviewer marked it "same" — `sameMarked`): just the word "same"
+ *   (lowercase) + that document's own citation, so the reader can verify
+ *   the provision is unchanged and find it in that document.
+ * - Later document, value differs: the new value + its own citation.
+ * - No such provision in that document: "N/A" (no citation).
+ * - Nothing found in that document: "— missing —" (never guessed).
+ * Cross-document differences are NOT ambiguous — ambiguity is only
+ * within one document. A manual "same" mark only applies when the
+ * previous document has a value to be the same as; otherwise the cell
+ * shows the document's own value. */
+export function formatProvisionCellForDoc(
+  answers: ProvisionAnswers | undefined,
+  docIndex: number,
+  documentColumns?: R5Json['documentColumns'],
+  sameMarked = false,
+): string {
+  const answer = answers?.[docIndex];
+  if (!answer) return '— missing —';
+  if (answer.status === 'notApplicable') return 'N/A';
+  if (answer.status === 'missing') return '— missing —';
+  const prev = docIndex > 0 ? answers?.[docIndex - 1] : undefined;
+  const prevHasValue =
+    !!prev &&
+    (prev.status === 'present' || prev.status === 'ambiguous') &&
+    prev.value !== null &&
+    prev.value !== undefined;
+  const same = sameMarked ? prevHasValue : isSameAsPrevious(answers, docIndex);
+  const lines = [same ? 'same' : fmt(answer.value)];
+  if (answer.status === 'ambiguous' && answer.note) {
+    lines.push(`[AMBIGUOUS: ${answer.note}]`);
+  }
+  if (answer.citation?.document) {
+    const code = citationCode(answer.citation, documentColumns);
+    if (code) lines.push(code);
+  }
+  return lines.join('\n');
+}
+
 function headerTable(data: R5Json): Table {
   const m = data.planMetadata;
   const c = data.coverPage;
@@ -129,7 +187,12 @@ function ratesTable(data: R5Json): Table {
   ]);
 }
 
-function provisionsTable(data: R5Json, blockDocs: R5Json['documentColumns']): Table {
+function provisionsTable(
+  data: R5Json,
+  blockDocs: R5Json['documentColumns'],
+  blockStart: number,
+  sameMarks: Record<string, boolean> = {},
+): Table {
   const rows: TableRow[] = PROVISION_ROWS.map((pr, i) => {
     const cells: TableCell[] = [cell(pr.label, pr.kind === 'section' || pr.kind === 'header')];
     if (i === 0) {
@@ -153,12 +216,25 @@ function provisionsTable(data: R5Json, blockDocs: R5Json['documentColumns']): Ta
         cells.push(cell(d ? d.imageViewerDocumentNumbers.join(', ') : ''));
       }
     } else if (pr.field) {
-      const answer = data.provisions[pr.field];
-      const text = formatProvisionCell(answer, data.documentColumns);
-      // The draft schema carries one approved answer per provision, not
-      // one per document. That single approved value is repeated across
-      // the document columns of the block (see OPEN_ITEMS.md).
-      cells.push(cell(text), cell(text), cell(text));
+      // v1.1.0: each document column gets its own answer. An unchanged
+      // value renders as "same" + that document's own citation (see
+      // formatProvisionCellForDoc); a changed value renders in full.
+      for (let k = 0; k < 3; k++) {
+        const docIndex = blockStart + k;
+        // No document in this column (e.g. D3 of a two-document block):
+        // blank, not "— missing —" — there is no document to be missing from.
+        if (docIndex >= data.documentColumns.length) {
+          cells.push(cell(''));
+          continue;
+        }
+        const text = formatProvisionCellForDoc(
+          data.provisions[pr.field],
+          docIndex,
+          data.documentColumns,
+          sameMarks[`${pr.field}:${docIndex}`] === true,
+        );
+        cells.push(cell(text));
+      }
     } else {
       cells.push(cell(''), cell(''), cell(''));
     }
@@ -167,7 +243,7 @@ function provisionsTable(data: R5Json, blockDocs: R5Json['documentColumns']): Ta
   return table(rows);
 }
 
-export function buildR5Document(data: R5Json): Document {
+export function buildR5Document(data: R5Json, sameMarks: Record<string, boolean> = {}): Document {
   const blocks = blockDocuments(data.documentColumns);
   const children: Array<Paragraph | Table> = [
     new Paragraph({ text: 'Plan Summary', heading: HeadingLevel.TITLE, alignment: AlignmentType.LEFT }),
@@ -212,7 +288,7 @@ export function buildR5Document(data: R5Json): Document {
         text: block.documents.map((d) => d.documentName).join(' | '),
       }),
     );
-    children.push(provisionsTable(data, block.documents));
+    children.push(provisionsTable(data, block.documents, block.blockIndex * 3, sameMarks));
   });
 
   children.push(new Paragraph({ text: '' }));
@@ -229,12 +305,20 @@ export function buildR5Document(data: R5Json): Document {
   });
 }
 
-/** Generate the filled Plan Summary .docx as a Blob (browser download). */
-export async function generateR5Docx(data: R5Json): Promise<Blob> {
-  return Packer.toBlob(buildR5Document(data));
+/** Generate the filled Plan Summary .docx as a Blob (browser download).
+ * `sameMarks` maps "field:docIndex" to true for columns the reviewer
+ * marked "same" by hand (see formatProvisionCellForDoc). */
+export async function generateR5Docx(
+  data: R5Json,
+  sameMarks: Record<string, boolean> = {},
+): Promise<Blob> {
+  return Packer.toBlob(buildR5Document(data, sameMarks));
 }
 
 /** Generate the filled Plan Summary .docx as a Buffer (Node / tests). */
-export async function generateR5DocxBuffer(data: R5Json): Promise<Buffer> {
-  return Packer.toBuffer(buildR5Document(data));
+export async function generateR5DocxBuffer(
+  data: R5Json,
+  sameMarks: Record<string, boolean> = {},
+): Promise<Buffer> {
+  return Packer.toBuffer(buildR5Document(data, sameMarks));
 }

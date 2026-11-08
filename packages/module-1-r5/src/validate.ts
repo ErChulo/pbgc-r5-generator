@@ -1,6 +1,7 @@
 import Ajv, { type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
 import schema from '../../../schema/r5.schema.json';
+import { normalizeR5Json } from './types';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 addFormats(ajv);
@@ -22,7 +23,9 @@ export function validateR5Json(data: unknown): ValidationResult {
   return { valid: false, errors };
 }
 
-/** Parse JSON text and validate it. Returns the data only when valid. */
+/** Parse JSON text and validate it. Returns the data only when valid.
+ * Valid data is normalized to the v1.1.0 shape: a legacy v1.0.0
+ * single-answer entry becomes the D1 answer (later documents missing). */
 export function parseAndValidateR5Json(
   text: string,
 ): { data: unknown; errors: string[] } {
@@ -33,5 +36,6 @@ export function parseAndValidateR5Json(
     return { data: null, errors: [`Not valid JSON: ${(err as Error).message}`] };
   }
   const result = validateR5Json(data);
-  return { data: result.valid ? data : null, errors: result.errors };
+  if (!result.valid) return { data: null, errors: result.errors };
+  return { data: normalizeR5Json(data), errors: [] };
 }

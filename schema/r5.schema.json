@@ -1,520 +1,1006 @@
 {
-  "$id": "https://caseworkbench.example/r5/plan-summary.schema.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "definitions": {
-    "provisionAnswer": {
-      "description": "The monadic scraper result for one r5-items question: a CaseResult. Value is the STE 100 minimal provision (see docs/STE100_STYLE.md), or 'N/A' if the document has no such provision. Citation is required when a value is present; render it as a minimal code 'D1 \u00a72.1 p3' (D = document column, \u00a7 = plan section, p = page) \u2014 the full document name lives once in the documentColumns header, not in the cell. Audit entries are the same minimal code.",
-      "properties": {
-        "audit": {
-          "description": "What was read, in what order, to produce this answer.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "citation": {
-          "properties": {
-            "document": {
-              "type": "string"
-            },
-            "imageViewerDocumentNumber": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "page": {
-              "type": [
-                "string",
-                "number",
-                "null"
-              ]
-            },
-            "section": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "note": {
-          "description": "Ambiguity to be clarified in the R1 Interpretations of Note section, per the rules.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "status": {
-          "enum": [
-            "present",
-            "notApplicable",
-            "missing",
-            "ambiguous"
-          ],
-          "type": "string"
-        },
-        "value": {
-          "description": "STE 100 minimal value (see docs/STE100_STYLE.md): the smallest string that conveys the meaning \u2014 noun phrase or short clause, one idea per value, numbers/dates/ages exact, no redundant verbiage ('the plan defines', 'under the plan', 'as determined', 'in the plan', 'is defined'). 'N/A' as a string when status is notApplicable; otherwise the summarised provision.",
-          "type": [
-            "string",
-            "number",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "status",
-        "value"
-      ],
-      "type": "object"
-    }
-  },
-  "description": "Derived from three sources in PBGC the book of job: Plan Summary Shell.docx (02_R5_Plan_Summary, 2026-07-27), plan-summary-rules.txt (08/03/2023), and r5-items.txt (61 questions). Each r5-items question maps to one shell field. Rules applied: a provision absent from a document is 'N/A' (not omitted); every answer carries a citation (document, page, section) and an effective date; provisions in effect during the last 5 years before the earlier of BPD and DOPT must be documented; earlier provisions only if they affect a separated vested or majority owner at DOPT. No real case data; synthetic only. Values follow ASD STE 100 minimal style (docs/STE100_STYLE.md); citations render as minimal codes 'D1 \u00a72.1 p3'.",
-  "properties": {
-    "coverPage": {
-      "description": "Dates from TWG memo / plan document. DOBF from the amendment adopting the freeze under 204(h), if available.",
-      "properties": {
-        "bpd": {
-          "description": "Bankruptcy filing date, if any.",
-          "format": "date",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "dobf": {
-          "format": "date",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "dopt": {
-          "format": "date",
-          "type": "string"
-        },
-        "dotr": {
-          "format": "date",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "facilityClosingDate": {
-          "format": "date",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "nodDate": {
-          "format": "date",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "noitDate": {
-          "format": "date",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "pbgcAnnuityRate": {
-          "description": "CALCULATED using a BCV add-in function (user, 2026-11-08), not typed Input. Provenance (function, DOPT-era inputs) is required; a typed rate without it is an error, not a default.",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "pbgcLumpSumDeferralRate": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "description": "CALCULATED using a BCV add-in function (user, 2026-11-08), not typed Input. Provenance (function, DOPT-era inputs) is required; a typed rate without it is an error, not a default."
-        },
-        "pbgcLumpSumImmediateRate": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "description": "CALCULATED using a BCV add-in function (user, 2026-11-08), not typed Input. Provenance (function, DOPT-era inputs) is required; a typed rate without it is an error, not a default."
-        },
-        "pbgcLumpSumSegments": {
-          "description": "Calculated PBGC lump-sum segment rates, e.g. First Segment for first 5 years, Second 5-20, Third after 20. Each via BCV add-in function.",
-          "items": {
-            "properties": {
-              "period": {
-                "type": "string"
-              },
-              "rate": {
-                "type": "number"
-              }
-            },
-            "type": "object"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "pbgcAnnuitySchedule": {
-          "description": "Calculated PBGC annuity rates, e.g. 1.69% for 20 years, 1.66% thereafter. Via BCV add-in function.",
-          "items": {
-            "properties": {
-              "period": {
-                "type": "string"
-              },
-              "rate": {
-                "type": "number"
-              }
-            },
-            "type": "object"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
+ "$id": "https://caseworkbench.example/r5/plan-summary.schema.json",
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "definitions": {
+  "provisionAnswer": {
+   "description": "The monadic scraper result for one r5-items question: a CaseResult. Value is the STE 100 minimal provision (see docs/STE100_STYLE.md), or 'N/A' if the document has no such provision. Citation is required when a value is present; render it as a minimal code 'D1 §2.1 p3' (D = document column, § = plan section, p = page) — the full document name lives once in the documentColumns header, not in the cell. Audit entries are the same minimal code.",
+   "properties": {
+    "audit": {
+     "description": "What was read, in what order, to produce this answer.",
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
     },
-    "documentColumns": {
-      "description": "One column per plan document, oldest first (by effective date). First column: oldest full plan document with provisions in effect at least 5 years before the earlier of BPD and DOPT. Subsequent columns: amendments with significant changes; minor changes in footnotes; full restatements summarised. COLUMN RULE (user, 2026-11-08): only THREE document columns are allowed in the shell table (the table has 4 columns total: 1 label column + 3 document columns). If there are more than three documents, the generator must place the extra documents underneath the first three, in a repeated provisions block with the same row labels, for documents 4-6, then 7-9, and so on. Each provision answer therefore carries a documentColumn index and a block index.",
+    "citation": {
+     "properties": {
+      "document": {
+       "type": "string"
+      },
+      "imageViewerDocumentNumber": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "page": {
+       "type": [
+        "string",
+        "number",
+        "null"
+       ]
+      },
+      "section": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "type": [
+      "object",
+      "null"
+     ]
+    },
+    "note": {
+     "description": "Ambiguity to be clarified in the R1 Interpretations of Note section, per the rules.",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "status": {
+     "enum": [
+      "present",
+      "notApplicable",
+      "missing",
+      "ambiguous"
+     ],
+     "type": "string"
+    },
+    "value": {
+     "description": "STE 100 minimal value (see docs/STE100_STYLE.md): the smallest string that conveys the meaning — noun phrase or short clause, one idea per value, numbers/dates/ages exact, no redundant verbiage ('the plan defines', 'under the plan', 'as determined', 'in the plan', 'is defined'). 'N/A' as a string when status is notApplicable; otherwise the summarised provision.",
+     "type": [
+      "string",
+      "number",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "status",
+    "value"
+   ],
+   "type": "object"
+  },
+  "rateProvenanceEntry": {
+   "description": "One BCV add-in call that produced a header rate. Confirmed mapping (docs/RATES_PROVENANCE.md, pbgc-rates-r5-header-v1.1.2.xlsx): PPALSRATE for the lump-sum segments, RATETIER for the annuity tiers, SPARR for the SPARR field. No other function name is accepted.",
+   "type": "object",
+   "properties": {
+    "function": {
+     "type": "string",
+     "enum": [
+      "PPALSRATE",
+      "RATETIER",
+      "SPARR"
+     ]
+    },
+    "inputs": {
+     "type": "string",
+     "description": "The exact call inputs, e.g. \"lookupDate=2025-07-01, stabilityPeriod=M, lookbackPeriod=1, planAnniv=0101, segment=1\" for PPALSRATE; \"N, DOPT=2025-06-30, SEL\" for RATETIER; \"TID=2025-08-01, UNGB=151485\" for SPARR."
+    },
+    "appliesTo": {
+     "type": "string",
+     "enum": [
+      "lumpSumSegments",
+      "annuity",
+      "sparr"
+     ]
+    },
+    "note": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "function"
+   ],
+   "additionalProperties": false
+  },
+  "provisionAnswers": {
+   "description": "Per-document answers for one r5-items question (v1.1.0): one provisionAnswer per document column, in documentColumns order (index 0 = D1). A single provisionAnswer object is still accepted as the legacy v1.0.0 form and means the D1 answer.",
+   "type": "array",
+   "items": {
+    "$ref": "#/definitions/provisionAnswer"
+   },
+   "minItems": 1
+  }
+ },
+ "description": "Derived from three sources in PBGC the book of job: Plan Summary Shell.docx (02_R5_Plan_Summary, 2026-07-27), plan-summary-rules.txt (08/03/2023), and r5-items.txt (61 questions). Each r5-items question maps to one shell field. v1.1.0: provisions carry one answer PER DOCUMENT COLUMN (array, documentColumns order); the legacy single-answer form still imports as the D1 answer. Rules applied: a provision absent from a document is 'N/A' (not omitted); every answer carries a citation (document, page, section) and an effective date; provisions in effect during the last 5 years before the earlier of BPD and DOPT must be documented; earlier provisions only if they affect a separated vested or majority owner at DOPT. No real case data; synthetic only. Values follow ASD STE 100 minimal style (docs/STE100_STYLE.md); citations render as minimal codes 'D1 §2.1 p3'.",
+ "properties": {
+  "coverPage": {
+   "description": "Dates from TWG memo / plan document. DOBF from the amendment adopting the freeze under 204(h), if available.",
+   "properties": {
+    "bpd": {
+     "description": "Bankruptcy filing date, if any.",
+     "format": "date",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "dobf": {
+     "format": "date",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "dopt": {
+     "format": "date",
+     "type": "string"
+    },
+    "dotr": {
+     "format": "date",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "facilityClosingDate": {
+     "format": "date",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "nodDate": {
+     "format": "date",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "noitDate": {
+     "format": "date",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "pbgcAnnuityRate": {
+     "description": "CALCULATED using a BCV add-in function (user, 2026-11-08), not typed Input. Provenance (function, DOPT-era inputs) is required; a typed rate without it is an error, not a default.",
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "pbgcLumpSumDeferralRate": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "CALCULATED using a BCV add-in function (user, 2026-11-08), not typed Input. Provenance (function, DOPT-era inputs) is required; a typed rate without it is an error, not a default."
+    },
+    "pbgcLumpSumImmediateRate": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "CALCULATED using a BCV add-in function (user, 2026-11-08), not typed Input. Provenance (function, DOPT-era inputs) is required; a typed rate without it is an error, not a default."
+    },
+    "pbgcLumpSumSegments": {
+     "description": "Calculated PBGC lump-sum segment rates, e.g. First Segment for first 5 years, Second 5-20, Third after 20. Each via BCV add-in function.",
+     "items": {
+      "properties": {
+       "period": {
+        "type": "string"
+       },
+       "rate": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "pbgcAnnuitySchedule": {
+     "description": "Calculated PBGC annuity rates, e.g. 1.69% for 20 years, 1.66% thereafter. Via BCV add-in function.",
+     "items": {
+      "properties": {
+       "period": {
+        "type": "string"
+       },
+       "rate": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "rateProvenance": {
+     "description": "BCV add-in provenance for the header rates. Either a single entry or an array of entries (one per rate group). A rate with no provenance, or with a function name outside PPALSRATE / RATETIER / SPARR, is an error — a typed rate is never accepted. See docs/RATES_PROVENANCE.md.",
+     "anyOf": [
+      {
+       "$ref": "#/definitions/rateProvenanceEntry"
+      },
+      {
+       "type": "array",
+       "items": {
+        "$ref": "#/definitions/rateProvenanceEntry"
+       },
+       "minItems": 1
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "type": "object"
+  },
+  "documentColumns": {
+   "description": "One column per plan document, oldest first (by effective date). First column: oldest full plan document with provisions in effect at least 5 years before the earlier of BPD and DOPT. Subsequent columns: amendments with significant changes; minor changes in footnotes; full restatements summarised. COLUMN RULE (user, 2026-11-08): only THREE document columns are allowed in the shell table (the table has 4 columns total: 1 label column + 3 document columns). If there are more than three documents, the generator must place the extra documents underneath the first three, in a repeated provisions block with the same row labels, for documents 4-6, then 7-9, and so on. Each provision answer therefore carries a documentColumn index and a block index.",
+   "items": {
+    "properties": {
+     "adoptionDate": {
+      "format": "date",
+      "type": "string"
+     },
+     "documentName": {
+      "type": "string"
+     },
+     "documentType": {
+      "enum": [
+       "full plan document",
+       "amendment",
+       "restatement",
+       "SPD",
+       "AVR",
+       "CBA",
+       "minutes",
+       "adoption agreement",
+       "prototype plan document",
+       "other"
+      ],
+      "type": "string"
+     },
+     "effectiveDate": {
+      "format": "date",
+      "type": "string"
+     },
+     "imageViewerDocumentNumbers": {
       "items": {
-        "properties": {
-          "adoptionDate": {
-            "format": "date",
-            "type": "string"
-          },
-          "documentName": {
-            "type": "string"
-          },
-          "documentType": {
-            "enum": [
-              "full plan document",
-              "amendment",
-              "restatement",
-              "SPD",
-              "AVR",
-              "CBA",
-              "minutes",
-              "adoption agreement",
-              "prototype plan document",
-              "other"
-            ],
-            "type": "string"
-          },
-          "effectiveDate": {
-            "format": "date",
-            "type": "string"
-          },
-          "imageViewerDocumentNumbers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "phaseInPercent": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "effectiveDate",
-          "adoptionDate",
-          "phaseInPercent",
-          "imageViewerDocumentNumbers"
-        ],
-        "type": "object"
+       "type": "string"
       },
       "type": "array"
+     },
+     "phaseInPercent": {
+      "type": [
+       "number",
+       "null"
+      ]
+     }
     },
-    "planMetadata": {
-      "description": "From plan documents / CMS / TWG memo. See plan-summary-rules.txt, Cover Page.",
-      "properties": {
-        "actuary": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "auditor": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "caseNumber": {
-          "description": "ALL.CASE, text with leading zeros, never a number.",
-          "type": "string"
-        },
-        "caseProcessingSection": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "employerStatus": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fundingStatus": {
-          "enum": [
-            "Insufficient",
-            "GB Sufficient",
-            "Sufficient for all BLs",
-            null
-          ],
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "planAssets": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "planName": {
-          "type": "string",
-          "description": "Plan name, written in the header together with the plan number."
-        },
-        "sparr": {
-          "description": "SPARR, Appendix H.1 OBA Operations Manual.",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "successorPlan": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "planNumber": {
-          "description": "Plan number, written in the header together with the plan name, as per the template (user, 2026-11-08). The shell's first row is labelled only 'Plan Name:' \u2014 the generator writes name + number together into that cell. Format to confirm with user.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "planName",
-        "caseNumber"
-      ],
-      "type": "object"
-    },
-    "provisions": {
-      "description": "One entry per r5-items question (1-61). Each entry is a CaseResult: value or 'N/A', plus citation and audit. See R5_JSON_Schema.md for the question-to-shell-section map. Each provision answer applies per document column; when there are more than 3 documents, answers for documents 4+ go in the repeated block underneath.",
-      "properties": {
-        "accrualFactor": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "accruedBenefitFormula": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "additionalProvisions": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "adoptionDate": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "averageCompensation": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "benefitService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "cashBalanceAnnuityConversionFactor": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "cashBalanceAnnuityConversionMethod": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "cashBalanceBenefitCredit": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "cashBalanceInitialBalance": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "cashBalanceInterestCredit": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "cashBalanceInterestTiming": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "cashOutDeferred": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "compensationUsed": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "consensualLumpSum": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "coveredCompensationIntegrated": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "defaultActuarialEquivalence": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "deferredVestedEarlyAgeService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "deferredVestedNormalAgeService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "disabilityBenefit": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "disabilityEligibility": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "earlyReducedAgeService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "earlyRetirementAdjustment": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "earlyRetirementStartDate": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "earlyUnreducedAgeService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "eligibilityParticipationService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "eligibilityRequirements": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "formConversionBasis": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "groupsCovered": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "lateRetirement": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "lateRetirementAdjustment": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "majorityOwners": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "mandatoryEECContributions": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "mandatoryEECInterest": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "mandatoryEECWithdrawn": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "normalMarriedForm": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "normalRetirementAgeService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "normalRetirementStartDate": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "normalSingleForm": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "oneYearBreakInService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "otherService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "participationDate": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "piaOffset": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "planAnniversary": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "postRetirementDeathBenefit": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "preRetirementDeathBenefit": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "shortServiceFactor": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "supplementalAmount": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "supplementalDuration": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "supplementalEligibility": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "suspensionOfBenefits": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "topHeavy": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "topHeavyAverageCompensation": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "topHeavyMinimumAppliesToKey": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "topHeavyMinimumFormula": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "topHeavyService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "topHeavyVesting": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "transferProvisions": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "vestingScheduleDeferred": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "vestingService": {
-          "$ref": "#/definitions/provisionAnswer"
-        },
-        "voluntaryEEC": {
-          "$ref": "#/definitions/provisionAnswer"
-        }
-      },
-      "type": "object"
-    }
+    "required": [
+     "effectiveDate",
+     "adoptionDate",
+     "phaseInPercent",
+     "imageViewerDocumentNumbers"
+    ],
+    "type": "object"
+   },
+   "type": "array"
   },
-  "required": [
-    "planMetadata",
-    "coverPage",
-    "documentColumns",
-    "provisions"
-  ],
-  "title": "R5 Plan Summary \u2014 JSON Schema (DRAFT, synthetic only)",
-  "type": "object"
+  "planMetadata": {
+   "description": "From plan documents / CMS / TWG memo. See plan-summary-rules.txt, Cover Page.",
+   "properties": {
+    "actuary": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "auditor": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "caseNumber": {
+     "description": "ALL.CASE, text with leading zeros, never a number.",
+     "type": "string"
+    },
+    "caseProcessingSection": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "employerStatus": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "fundingStatus": {
+     "enum": [
+      "Insufficient",
+      "GB Sufficient",
+      "Sufficient for all BLs",
+      null
+     ],
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "planAssets": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "planName": {
+     "type": "string",
+     "description": "Plan name, written in the header together with the plan number."
+    },
+    "sparr": {
+     "description": "SPARR, Appendix H.1 OBA Operations Manual.",
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "successorPlan": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "planNumber": {
+     "description": "Plan number, written in the header together with the plan name, as per the template (user, 2026-11-08). The shell's first row is labelled only 'Plan Name:' — the generator writes name + number together into that cell. Format to confirm with user.",
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "planName",
+    "caseNumber"
+   ],
+   "type": "object"
+  },
+  "provisions": {
+   "description": "One entry per r5-items question (1-61). v1.1.0: each entry is an ARRAY of answers, one per document column in documentColumns order (index 0 = D1, index 1 = D2, ...). Each document's answer is its own CaseResult: value or 'N/A', plus that document's own citation and audit. A single answer object (not an array) is the legacy v1.0.0 form and is read as the D1 answer; later documents are then missing until supplied. Cross-document differences are NOT ambiguous — ambiguity is only within one document. If document N's STE 100 value equals document N-1's, the generator writes just the word 'same' in that column, with that document's own citation. See docs/STE100_STYLE.md for the value style and OPEN_ITEMS.md §4 for the per-document mechanics.",
+   "properties": {
+    "accrualFactor": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "accruedBenefitFormula": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "additionalProvisions": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "adoptionDate": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "averageCompensation": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "benefitService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "cashBalanceAnnuityConversionFactor": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "cashBalanceAnnuityConversionMethod": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "cashBalanceBenefitCredit": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "cashBalanceInitialBalance": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "cashBalanceInterestCredit": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "cashBalanceInterestTiming": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "cashOutDeferred": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "compensationUsed": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "consensualLumpSum": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "coveredCompensationIntegrated": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "defaultActuarialEquivalence": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "deferredVestedEarlyAgeService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "deferredVestedNormalAgeService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "disabilityBenefit": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "disabilityEligibility": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "earlyReducedAgeService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "earlyRetirementAdjustment": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "earlyRetirementStartDate": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "earlyUnreducedAgeService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "eligibilityParticipationService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "eligibilityRequirements": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "formConversionBasis": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "groupsCovered": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "lateRetirement": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "lateRetirementAdjustment": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "majorityOwners": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "mandatoryEECContributions": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "mandatoryEECInterest": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "mandatoryEECWithdrawn": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "normalMarriedForm": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "normalRetirementAgeService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "normalRetirementStartDate": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "normalSingleForm": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "oneYearBreakInService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "otherService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "participationDate": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "piaOffset": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "planAnniversary": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "postRetirementDeathBenefit": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "preRetirementDeathBenefit": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "shortServiceFactor": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "supplementalAmount": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "supplementalDuration": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "supplementalEligibility": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "suspensionOfBenefits": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "topHeavy": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "topHeavyAverageCompensation": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "topHeavyMinimumAppliesToKey": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "topHeavyMinimumFormula": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "topHeavyService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "topHeavyVesting": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "transferProvisions": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "vestingScheduleDeferred": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "vestingService": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    },
+    "voluntaryEEC": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/provisionAnswer"
+      },
+      {
+       "$ref": "#/definitions/provisionAnswers"
+      }
+     ]
+    }
+   },
+   "type": "object"
+  }
+ },
+ "required": [
+  "planMetadata",
+  "coverPage",
+  "documentColumns",
+  "provisions"
+ ],
+ "title": "R5 Plan Summary — JSON Schema (DRAFT v1.1.0, synthetic only)",
+ "type": "object"
 }

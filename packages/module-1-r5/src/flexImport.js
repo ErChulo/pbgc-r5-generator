@@ -297,7 +297,9 @@ function flexIsR5Json(d) {
 function flexEmptySkeleton(sourceType, sourceLabel) {
   var provisions = {};
   FLEX_PROVISION_FIELDS.forEach(function (f) {
-    provisions[f] = { status: 'missing', value: null, citation: null, note: null, audit: ['flex import: not in payload'] };
+    /* v1.1.0: one answer per document column; a flex payload has one
+       placeholder document column, so each field holds one answer. */
+    provisions[f] = [{ status: 'missing', value: null, citation: null, note: null, audit: ['flex import: not in payload'] }];
   });
   return {
     planMetadata: {
@@ -470,18 +472,19 @@ function importFlexJson(payload, opts) {
       return;
     }
 
-    /* Provision field: value kept as-is (OCR text), citation = the source. */
+    /* Provision field: value kept as-is (OCR text), citation = the source.
+       Written as the one (placeholder) document column's answer. */
     var pPrev = seen[target] || [];
     var pClash = pPrev.filter(function (p) { return String(p.value) !== String(raw); });
     if (pClash.length) {
-      var cur = data.provisions[target];
-      data.provisions[target] = {
+      var cur = data.provisions[target][0];
+      data.provisions[target] = [{
         status: 'ambiguous',
         value: cur && cur.status === 'present' ? cur.value : String(raw),
         citation: cur && cur.citation ? cur.citation : { document: sourceLabel, page: null, section: null, imageViewerDocumentNumber: null },
         note: String(pClash[0].value) + ' vs ' + String(raw) + ' — disagree; R1 Interpretations of Note.',
         audit: (cur && cur.audit ? cur.audit : []).concat([sourceLabel + ' · ' + path]),
-      };
+      }];
       result.conflicts.push({
         target: target, values: [pClash[0].value, String(raw)], paths: [pClash[0].path, path],
         note: 'Two values for ' + target + ' — marked ambiguous for review.',
@@ -489,13 +492,13 @@ function importFlexJson(payload, opts) {
       return;
     }
     seen[target] = pPrev.concat([{ value: String(raw), path: path }]);
-    data.provisions[target] = {
+    data.provisions[target] = [{
       status: 'present',
       value: String(raw),
       citation: { document: sourceLabel, page: null, section: null, imageViewerDocumentNumber: null },
       note: null,
       audit: [sourceLabel + ' · ' + path],
-    };
+    }];
     result.mapped.push({ path: path, target: target, value: String(raw) });
   });
 

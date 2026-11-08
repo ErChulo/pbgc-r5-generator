@@ -252,49 +252,64 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
-v0.4.7 — design-system v1.1.0 styles, flexible JSON import, confirmed
-rates provenance (2026-11-08). `r5-generator.html` is the office
-deliverable: the whole app in one file (624,808 bytes), verified
-locally (JS syntax checked with Node; 0 `fetch(`/`<script src`/`<link`;
-the only URLs in the file are OOXML namespace URIs inside the .docx
-writer, not network fetches; the generated .docx opened with
-python-docx and checked for plan name + number, case number, provision
-values, the CALCULATED rate marker, and the 3-column rule; the scraper
-was run from the HTML file's own inlined code in Node and gave the
-same recall as the dev tests — St. Rose 39/0/15/7, Blond 41/0/19/1 on
-app-extracted text; the flexible import was driven end to end through
-the HTML file's own inlined code in Node — flat/nested OCR-style
-payloads, unmapped keys, header conflict → empty field, manual mapping
-remembered and re-applied on re-import). 95 tests pass, 0 fail. A
-rebuild script lives in the repo so the single file is not rebuilt
-from memory: `scripts/build_single_file.py` (replaces the lexicon /
-scraper / extractor / flex-import regions with the current source
-files; the app code and the vendored compromise.js are left untouched).
+v0.4.9 — per-document provision values with the "same" rule (schema
+v1.1.0), bulk approve in Review, header-gate fix (2026-11-08).
+`r5-generator.html` is the office deliverable: the whole app in one
+file (681,744 bytes), verified locally (JS syntax checked with Node;
+0 `fetch(`/`<script src`/`<link`; the only URLs in the file are OOXML
+namespace URIs inside the .docx writer, not network fetches; the
+generated .docx opened with python-docx and checked for plan name +
+number, case number, per-column provision values with "same" cells
+carrying the D2/D3 citation, changed values in full, N/A, missing,
+and the 3-column rule; the scraper was run from the HTML file's own
+inlined code in Node and gave the same recall as the dev tests —
+St. Rose 39/0/15/7, Blond 41/0/19/1 on app-extracted text, per
+document in a two-document run with no previously-present item
+flipping to missing; the header gate was driven end to end through
+the HTML file's own inlined code in Node — typing a case number and
+DOPT updates state live, the gate empties, "Continue to Generate"
+advances, and Generate produces the document; bulk approve was
+verified the same way — "Approve found only" leaves only the
+ambiguous item, "Approve all" clears the gate). 120 tests pass,
+0 fail. A rebuild script lives in the repo so the single file is not
+rebuilt from memory: `scripts/build_single_file.py` (replaces the
+lexicon / scraper / extractor / flex-import regions with the current
+source files; the app code and the vendored compromise.js are left
+untouched).
 
 What works in `r5-generator.html`: stepper Upload → Scrape → Review →
 Generate → Download with locked steps, first-run welcome + guided tour
 + Help centre, synthetic Riverbend demo case (3 documents, 61 items,
-1 deliberately ambiguous item), review queue with approve/edit/reject
-and a generate gate, JSON import validated with a plain-JS validator
-(no ajv) — now also a **flexible import** for OCR-app JSON payloads
-(synonym mapping, source tagging, unmapped keys to map or ignore,
-mappings remembered, header conflicts never silently resolved),
-downloadable scraper prompt, Module 0 classification from
-file name / extracted text, deterministic scraper (compromise.js +
-PBGC lexicon) over uploaded (.docx/.pdf/.txt/.md) or pasted text,
-document text extraction (.docx + minimal PDF, no OCR), and **real
-client-side .docx generation with no libraries** — a minimal stored-ZIP
-writer (CRC-32, no compression) builds a valid .docx (11-row header,
-rates table, 78-row provisions table per block of ≤ 3 documents).
-The UI uses the PBGC Design System v1.1.0 draft tokens (brand blue
-#002D72, Helvetica Neue / Arial, 4px radius, 3px focus outline);
-v1.1.0 is a draft for COLA / Section 508 review, not approved.
+1 deliberately ambiguous item; Amendment 1 raises the accrual factor
+to 2.0%, so the demo shows a changed value in D2 and "same" in D2/D3
+for everything unchanged), review queue with approve/edit/reject per
+document column, **bulk approve** ("Approve all" and "Approve found
+only", recorded in the audit log), **"Mark same"** for a column whose
+wording differs but whose content is the same, and a generate gate,
+JSON import validated with a plain-JS validator (no ajv) — now also a
+**flexible import** for OCR-app JSON payloads (synonym mapping, source
+tagging, unmapped keys to map or ignore, mappings remembered, header
+conflicts never silently resolved), downloadable scraper prompt,
+Module 0 classification from file name / extracted text, deterministic
+scraper (compromise.js + PBGC lexicon) over uploaded (.docx/.pdf/.txt/
+.md) or pasted text — **one run per document, no merging** (a
+cross-document difference is a change, not an ambiguity) — document
+text extraction (.docx + minimal PDF, no OCR), and **real client-side
+.docx generation with no libraries** — a minimal stored-ZIP writer
+(CRC-32, no compression) builds a valid .docx (11-row header, rates
+table, 78-row provisions table per block of ≤ 3 documents, each
+document column carrying its own value, "same" + own citation where
+unchanged, blank where the block has no document). The UI uses the
+PBGC Design System v1.1.0 draft tokens (brand blue #002D72, Helvetica
+Neue / Arial, 4px radius, 3px focus outline); v1.1.0 is a draft for
+COLA / Section 508 review, not approved.
 
 What does not work yet: see `OPEN_ITEMS.md` — no BCV add-in function
 is called (rates are marked CALCULATED with provenance required; the
-provenance mapping is confirmed, the calculator is not built), the
-draft schema has one answer per provision (not per document), no OCR
-(scanned image-only PDFs have no text layer), and the latest-version
+provenance mapping is confirmed, the calculator is not built), no OCR
+(scanned image-only PDFs have no text layer), the Vite/Node GUI in
+`apps/r5-gui/` no longer type-checks against the v1.1.0 schema (it is
+development reference only; see OPEN_ITEMS §9), and the latest-version
 check on the three shell copies is still open.
 
 v0.1.0 (Vite/Node walking skeleton, `apps/r5-gui/`, `packages/`) is

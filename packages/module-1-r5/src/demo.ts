@@ -35,6 +35,8 @@ function na(document: string): ProvisionAnswer {
   };
 }
 
+const DOC_CODE: Record<string, string> = { [DOC1]: 'D1', [DOC2]: 'D2', [DOC3]: 'D3' };
+
 export const DEMO_R5_JSON: R5Json = {
   planMetadata: {
     planName: 'Riverbend Manufacturing Pension Plan',
@@ -90,7 +92,39 @@ export const DEMO_R5_JSON: R5Json = {
       imageViewerDocumentNumbers: ['SYN-DOC-003'],
     },
   ],
-  provisions: {
+  // v1.1.0: one answer per document column, in documentColumns order.
+  // D1 is the full plan document. D2 (the freeze amendment) restates
+  // every provision unchanged — same STE 100 value, D2's own citation —
+  // EXCEPT two: the accrual factor rises to 2.0% and the additional
+  // provisions record the freeze, so those two D2 cells show the new
+  // value in full. D3 (the restatement) repeats D2 unchanged. The
+  // generated .docx therefore shows a real value in D1, "same" + the
+  // D2/D3 citation in D2/D3 for unchanged items, and the changed value
+  // in D2 for the two changed ones.
+  provisions: buildDemoProvisions(),
+};
+
+/** Same answer, retargeted to another document: same STE 100 value,
+ * that document's own citation and audit code. */
+function retarget(ans: ProvisionAnswer, document: string): ProvisionAnswer {
+  const code = DOC_CODE[document];
+  if (ans.status === 'notApplicable') {
+    return {
+      ...ans,
+      citation: { document, page: null, section: null, imageViewerDocumentNumber: null },
+      audit: [`${code}: no provision`],
+    };
+  }
+  if (ans.status === 'missing') return ans;
+  return {
+    ...ans,
+    citation: { ...(ans.citation ?? {}), document },
+    audit: [`${code} §${ans.citation?.section} p${ans.citation?.page}`],
+  };
+}
+
+function buildDemoProvisions(): Record<string, ProvisionAnswer[]> {
+  const d1: Record<string, ProvisionAnswer> = {
     adoptionDate: a('present', '2010-12-15', DOC1, 1, '1.1'),
     planAnniversary: a('present', 'Jan 1', DOC1, 2, '1.2'),
     groupsCovered: a('present', 'Hourly employees; excl. union (separate plan)', DOC1, 3, '2.1'),
@@ -156,7 +190,22 @@ export const DEMO_R5_JSON: R5Json = {
     topHeavyVesting: na(DOC1),
     defaultActuarialEquivalence: a('present', 'Plan rate + mortality, §7.1; no other basis', DOC1, 12, '7.1'),
     consensualLumpSum: a('present', 'Lump sum ≤$5,000, or with spousal consent', DOC1, 18, '14.1'),
-    additionalProvisions: a('present', 'Accruals frozen 2020-01-01 (Amend. 1); no COLA', DOC2, 1, '1'),
+    additionalProvisions: a('present', 'No COLA', DOC1, 18, '14.1'),
     majorityOwners: a('present', 'None', DOC1, 19, '15.1'),
-  },
-};
+  };
+  const d2: Record<string, ProvisionAnswer> = {};
+  const d3: Record<string, ProvisionAnswer> = {};
+  for (const [field, ans] of Object.entries(d1)) {
+    d2[field] = retarget(ans, DOC2);
+    d3[field] = retarget(d2[field], DOC3);
+  }
+  // The two D2 changes (the amendment's own content): the accrual
+  // factor rises, and the freeze is the additional provision of note.
+  d2.accrualFactor = a('present', '2.0% per yr benefit svc', DOC2, 2, '2');
+  d3.accrualFactor = retarget(d2.accrualFactor, DOC3);
+  d2.additionalProvisions = a('present', 'Accruals frozen 2020-01-01; no COLA', DOC2, 1, '1');
+  d3.additionalProvisions = retarget(d2.additionalProvisions, DOC3);
+  const out: Record<string, ProvisionAnswer[]> = {};
+  for (const field of Object.keys(d1)) out[field] = [d1[field], d2[field], d3[field]];
+  return out;
+}
