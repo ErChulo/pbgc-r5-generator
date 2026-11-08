@@ -16,6 +16,7 @@ pension plan for its R5 Plan Summary. Read every attached plan document,
 amendment, and restatement. Answer the 61 questions below, one per
 provision, and return the answers as JSON matching the schema in
 `schema/r5.schema.json` (also summarised in "Output format" below).
+Values follow ASD STE 100 minimal style — see the Rules below.
 
 ## Rules (from plan-summary-rules.txt, 08/03/2023)
 
@@ -29,15 +30,37 @@ provision, and return the answers as JSON matching the schema in
   significant changes (minor changes go in footnotes) and full
   restatements, summarised. For prototype / pre-approved plans, cite
   both the master document and the Adoption Agreement.
-- **Summarise, do not copy verbatim.** Write the provision in your own
-  concise words, preserving ages, service years, percentages, dollar
-  amounts, and dates exactly.
+- **Summarise, do not copy verbatim — ASD STE 100 minimal style.**
+  Every `value` must be the **smallest string that conveys the meaning**:
+  a noun phrase or short clause, never a full sentence, one idea per
+  value (join two ideas with `;`). Strip redundant verbiage: never write
+  "the plan defines…", "under the plan", "in the plan", "as determined
+  under the plan", "is defined", and never restate the row label. Keep
+  ages, service years, percentages, dollar amounts, and dates **exact**.
+  Standard abbreviations: `yr`/`yrs`, `mo`, `hrs`, `%`, `§`, `excl.`,
+  `equiv.`, `avg comp`, `svc` (service). Examples:
+  - "All hourly employees of Riverbend Manufacturing, excluding union
+    employees covered by a separate plan." → "Hourly employees; excl.
+    union (separate plan)"
+  - "Age 21 and 1 year of service (1,000 hours)." → "Age 21; 1 yr
+    service (1,000 hrs)"
+  - "1.5% of average compensation multiplied by years of benefit
+    service, up to 30 years." → "1.5% × avg comp × benefit svc; max
+    30 yrs"
+  - "No other type of service is defined." → "None"
+  If stripping verbiage would lose meaning (a condition, an exception,
+  a date), keep the longer form and say why in `note`. A longer value
+  that is still true beats a minimal value that is wrong.
 - If a document has no such provision, the answer is **"N/A"** with
   status `notApplicable` — do **not** omit the field, and do **not**
   invent a provision. Example: no Cash Balance formula → "N/A" for all
   of questions 26–31.
 - Give a **citation for every present answer**: document name, page
-  number, and plan section number. No citation, no present answer.
+  number, and plan section number in the JSON `citation` object. No
+  citation, no present answer. The app renders it as a minimal code,
+  e.g. `D1 §2.1 p3` (D1 = first document column, § = plan section,
+  p = page) — the full document name lives once in the
+  `documentColumns` header, never repeated in a cell.
 - If a provision is ambiguous, set status `ambiguous`, give your best
   reading in `value`, and explain the ambiguity in `note`. Ambiguous
   provisions are clarified in the R1 Interpretations of Note section;
@@ -169,7 +192,7 @@ explanation. The JSON must have exactly these top-level keys:
       "value": "summarised provision, or \"N/A\" when notApplicable, or null when missing",
       "citation": { "document": "string", "page": "string or number or null", "section": "string or null", "imageViewerDocumentNumber": "string or null" },
       "note": "string or null (ambiguity, for R1 Interpretations of Note)",
-      "audit": ["what you read, in what order, to produce this answer"]
+      "audit": ["minimal location code, e.g. \"D1 §2.1 p3\" — not a sentence"]
     }
   }
 }

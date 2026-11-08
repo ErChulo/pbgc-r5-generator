@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { citationCode } from '@pbgc/module-1-r5';
 import type { ProvisionAnswer } from '@pbgc/module-1-r5';
 
 export type ReviewDecision = 'pending' | 'approved' | 'rejected';
@@ -16,6 +17,7 @@ export function ProvisionRow({
   question,
   answer,
   decision,
+  documentColumns,
   onDecision,
   onEdit,
 }: {
@@ -24,6 +26,7 @@ export function ProvisionRow({
   question: string;
   answer: ProvisionAnswer;
   decision: ReviewDecision;
+  documentColumns?: Array<{ documentName: string }>;
   onDecision: (d: ReviewDecision) => void;
   onEdit: (next: ProvisionAnswer) => void;
 }) {
@@ -61,9 +64,7 @@ export function ProvisionRow({
       )}
       {answer.note && <p className="text-small mt-1"><strong>Note:</strong> {answer.note}</p>}
       <p className="text-small mt-1 text-pbgc-gray-700">
-        Citation: {answer.citation?.document ?? '—'}
-        {answer.citation?.page ? `, p. ${answer.citation.page}` : ''}
-        {answer.citation?.section ? `, § ${answer.citation.section}` : ''}
+        Citation: {answer.citation?.document ? citationCode(answer.citation, documentColumns) : '—'}
         {!answer.citation?.document && answer.status === 'present' && (
           <span className="text-pbgc-red-700"> — present answer with no citation. Add one, or mark it missing.</span>
         )}

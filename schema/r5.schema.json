@@ -3,7 +3,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
     "provisionAnswer": {
-      "description": "The monadic scraper result for one r5-items question: a CaseResult. Value is the summarised provision (not verbatim copy, per the rules), or 'N/A' if the document has no such provision. Citation is required when a value is present.",
+      "description": "The monadic scraper result for one r5-items question: a CaseResult. Value is the STE 100 minimal provision (see docs/STE100_STYLE.md), or 'N/A' if the document has no such provision. Citation is required when a value is present; render it as a minimal code 'D1 \u00a72.1 p3' (D = document column, \u00a7 = plan section, p = page) \u2014 the full document name lives once in the documentColumns header, not in the cell. Audit entries are the same minimal code.",
       "properties": {
         "audit": {
           "description": "What was read, in what order, to produce this answer.",
@@ -59,7 +59,7 @@
           "type": "string"
         },
         "value": {
-          "description": "'N/A' as a string when status is notApplicable; otherwise the summarised provision.",
+          "description": "STE 100 minimal value (see docs/STE100_STYLE.md): the smallest string that conveys the meaning \u2014 noun phrase or short clause, one idea per value, numbers/dates/ages exact, no redundant verbiage ('the plan defines', 'under the plan', 'as determined', 'in the plan', 'is defined'). 'N/A' as a string when status is notApplicable; otherwise the summarised provision.",
           "type": [
             "string",
             "number",
@@ -74,7 +74,7 @@
       "type": "object"
     }
   },
-  "description": "Derived from three sources in PBGC the book of job: Plan Summary Shell.docx (02_R5_Plan_Summary, 2026-07-27), plan-summary-rules.txt (08/03/2023), and r5-items.txt (61 questions). Each r5-items question maps to one shell field. Rules applied: a provision absent from a document is 'N/A' (not omitted); every answer carries a citation (document, page, section) and an effective date; provisions in effect during the last 5 years before the earlier of BPD and DOPT must be documented; earlier provisions only if they affect a separated vested or majority owner at DOPT. No real case data; synthetic only.",
+  "description": "Derived from three sources in PBGC the book of job: Plan Summary Shell.docx (02_R5_Plan_Summary, 2026-07-27), plan-summary-rules.txt (08/03/2023), and r5-items.txt (61 questions). Each r5-items question maps to one shell field. Rules applied: a provision absent from a document is 'N/A' (not omitted); every answer carries a citation (document, page, section) and an effective date; provisions in effect during the last 5 years before the earlier of BPD and DOPT must be documented; earlier provisions only if they affect a separated vested or majority owner at DOPT. No real case data; synthetic only. Values follow ASD STE 100 minimal style (docs/STE100_STYLE.md); citations render as minimal codes 'D1 \u00a72.1 p3'.",
   "properties": {
     "coverPage": {
       "description": "Dates from TWG memo / plan document. DOBF from the amendment adopting the freeze under 204(h), if available.",

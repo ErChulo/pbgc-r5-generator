@@ -54,6 +54,10 @@ the office constraint. Do not give it to an office user as the app.
   deterministic. Human approval is a gate. An audit log is mandatory.
 - **Synthetic data only** for development. No live case data, no
   participant-level census rows.
+- **STE 100 minimal style** for provision values and citations
+  (`docs/STE100_STYLE.md`): each value is the smallest string that
+  conveys the meaning, and each citation is a minimal code
+  (`D1 §2.1 p3`), not the full document name repeated in every cell.
 
 ## Design
 

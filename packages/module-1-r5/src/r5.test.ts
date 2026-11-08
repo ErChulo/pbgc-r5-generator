@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { blockDocuments, headerPlanNameCell, MAX_DOCUMENT_COLUMNS } from './columns';
-import { generateR5DocxBuffer } from './generate';
+import { blockDocuments, citationCode, headerPlanNameCell, MAX_DOCUMENT_COLUMNS } from './columns';
+import { formatProvisionCell, generateR5DocxBuffer } from './generate';
 import { DEMO_R5_JSON } from './demo';
 import { PROVISION_ROWS } from './provisionRows';
 import { validateR5Json } from './validate';
@@ -112,5 +112,44 @@ describe('.docx generation', () => {
     expect(DEMO_R5_JSON.coverPage.pbgcLumpSumImmediateRate).toBeNull();
     expect(DEMO_R5_JSON.coverPage.rateProvenance).toBeNull();
     expect(buf.length).toBeGreaterThan(0);
+  });
+});
+
+describe('STE 100 minimal values and citation codes', () => {
+  const BANNED = ['under the plan', 'the plan defines', 'as determined', 'in the plan', 'is defined'];
+  it('demo values carry no redundant verbiage', () => {
+    for (const [field, a] of Object.entries(DEMO_R5_JSON.provisions)) {
+      if (typeof a.value !== 'string') continue;
+      for (const phrase of BANNED) {
+        expect(`${field}: ${a.value}`).not.toContain(phrase);
+      }
+    }
+  });
+  it('demo audit entries are minimal codes, not sentences', () => {
+    for (const a of Object.values(DEMO_R5_JSON.provisions)) {
+      for (const entry of a.audit ?? []) {
+        expect(entry).not.toContain('Synthetic demo');
+        expect(entry).not.toContain('read from');
+      }
+    }
+  });
+  it('citationCode renders D1 §2.1 p3', () => {
+    const docs = DEMO_R5_JSON.documentColumns;
+    expect(citationCode({ document: docs[0].documentName, page: 3, section: '2.1' }, docs)).toBe('D1 §2.1 p3');
+    expect(citationCode({ document: docs[1].documentName, page: 1, section: '1' }, docs)).toBe('D2 §1 p1');
+    expect(citationCode({ document: docs[2].documentName, page: null, section: null }, docs)).toBe('D3');
+    expect(citationCode(null, docs)).toBe('');
+  });
+  it('formatProvisionCell puts value then code, no document name', () => {
+    const cell = formatProvisionCell(DEMO_R5_JSON.provisions.groupsCovered, DEMO_R5_JSON.documentColumns);
+    expect(cell).toBe('Hourly employees; excl. union (separate plan)\nD1 §2.1 p3');
+    expect(cell).not.toContain('Riverbend');
+    expect(formatProvisionCell(DEMO_R5_JSON.provisions.coveredCompensationIntegrated, DEMO_R5_JSON.documentColumns)).toBe('N/A');
+  });
+  it('demo values are minimal (spot checks)', () => {
+    expect(DEMO_R5_JSON.provisions.accruedBenefitFormula.value).toBe('1.5% × avg comp × benefit svc; max 30 yrs');
+    expect(DEMO_R5_JSON.provisions.vestingScheduleDeferred.value).toBe('5-yr cliff: 0% <5 yrs; 100% at 5 yrs');
+    expect(DEMO_R5_JSON.provisions.otherService.value).toBe('None');
+    expect(DEMO_R5_JSON.provisions.shortServiceFactor.value).toBe('Pro-rata <10 yrs: benefit × svc/10');
   });
 });

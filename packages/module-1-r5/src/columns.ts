@@ -29,3 +29,24 @@ export function headerPlanNameCell(planName: string, planNumber?: string | null)
   const number = (planNumber ?? '').trim();
   return number ? `${name} — Plan No. ${number}` : name;
 }
+
+/** Minimal citation code, ASD STE 100 style: "D1 §2.1 p3".
+ * D1/D2/D3 = document column 1/2/3 (the full document name lives once in
+ * the documentColumns header, never repeated in a cell). `documents` is
+ * the ordered documentColumns list; the code is resolved by matching the
+ * citation's document name. Unknown document: fall back to the name. */
+export function citationCode(
+  citation: { document?: string | null; page?: string | number | null; section?: string | null } | null | undefined,
+  documents?: Array<{ documentName: string }>,
+): string {
+  if (!citation || !citation.document) return '';
+  let doc = citation.document;
+  if (documents) {
+    const i = documents.findIndex((d) => d.documentName === citation.document);
+    if (i >= 0) doc = `D${i + 1}`;
+  }
+  const parts = [doc];
+  if (citation.section) parts.push(`§${citation.section}`);
+  if (citation.page !== null && citation.page !== undefined) parts.push(`p${citation.page}`);
+  return parts.join(' ');
+}

@@ -139,7 +139,7 @@ export default function App() {
       skeleton.provisions[q.field] = {
         status: 'missing', value: null,
         citation: null, note: 'Deterministic scraper stub: provision text not extracted yet. Use the scraper prompt or import JSON.',
-        audit: ['Scraper stub ran; no provision text was read.'],
+        audit: ['stub: no text read'],
       };
     }
     loadData(skeleton);
@@ -312,6 +312,7 @@ export default function App() {
                   {ITEM_QUESTIONS.map((q) => (
                     <ProvisionRow key={q.field} n={q.n} field={q.field} question={q.question}
                       answer={provisions[q.field]}
+                      documentColumns={effectiveData!.documentColumns}
                       decision={decisions[q.field] ?? 'pending'}
                       onDecision={(d) => setDecisions((prev) => ({ ...prev, [q.field]: d }))}
                       onEdit={(next) => setEdited((prev) => ({ ...prev, [q.field]: next }))}
