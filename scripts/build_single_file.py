@@ -8,11 +8,14 @@ The HTML is one <script> with embedded regions, in order:
   3. scrape.js   (packages/module-1-r5/src/scrape.js)
   4. extract.js  (packages/module-1-r5/src/extract.js)
   5. flexImport.js (packages/module-1-r5/src/flexImport.js)
-  6. app code    (the rest of the HTML — never touched by this script)
+  6. ratesCalc.js (packages/module-1-r5/src/ratesCalc.js)
+  7. rates calculator workbook, base64 (vendor/pbgc-rates-r5-header-v1.1.2.xlsx,
+     regenerated from the vendored file on every build; SHA-256 checked)
+  8. app code    (the rest of the HTML — never touched by this script)
 
 Each region starts at a unique marker line (the first line of its source
 file) and ends just before the next region's marker. This script replaces
-regions 2–5 with the current source files and leaves everything else
+regions 2–7 with the current sources and leaves everything else
 byte-for-byte identical. Run from the repo root:
 
   python3 scripts/build_single_file.py [--version V]
@@ -20,6 +23,8 @@ byte-for-byte identical. Run from the repo root:
 --version bumps the four "v0.4" labels (footer, app header comment,
 "What's new") to V; without it the labels are left alone.
 """
+import base64
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -30,14 +35,68 @@ LEXICON = ROOT / "packages/module-1-r5/src/lexicon.js"
 SCRAPE = ROOT / "packages/module-1-r5/src/scrape.js"
 EXTRACT = ROOT / "packages/module-1-r5/src/extract.js"
 FLEXIMPORT = ROOT / "packages/module-1-r5/src/flexImport.js"
+RATESCALC = ROOT / "packages/module-1-r5/src/ratesCalc.js"
+RATES_XLSX = ROOT / "vendor/pbgc-rates-r5-header-v1.1.2.xlsx"
+RATES_XLSX_SHA256 = "cd57425a24a4ee57b9c86d6c600e3b32c7b3953835964c2d522a5c598082ce20"
 
 MARKERS = [
     ("lexicon", "// PBGC lexicon / \"world objects\" for compromise.js.", LEXICON),
     ("scrape", "// Deterministic R5 scraper — plain JavaScript, no modules, no fetch.", SCRAPE),
     ("extract", "// Document text extraction — plain JavaScript, no modules, no fetch,", EXTRACT),
     ("flexImport", "// Flexible JSON import — plain JavaScript, no modules, no fetch.", FLEXIMPORT),
+    ("ratesCalc", "// PBGC header rates — calculator round-trip. Plain JavaScript, no modules, no fetch.", RATESCALC),
+    ("ratesXlsx", "// PBGC rates calculator — embedded workbook (base64, v1.1.2).", None),
 ]
 APP_MARKER = "/* R5 Generator v"
+
+
+def rates_xlsx_region() -> str:
+    # The binary .xlsx cannot be pushed through the GitHub snapshot
+    # connector (UTF-8 files only), so the repo also carries a base64 text
+    # copy (vendor/....xlsx.b64). Prefer the binary when present; fall back
+    # to decoding the text copy. Either way the SHA-256 check below must
+    # pass before anything is embedded.
+    if RATES_XLSX.exists():
+        raw = RATES_XLSX.read_bytes()
+    else:
+        raw = base64.b64decode((ROOT / "vendor/pbgc-rates-r5-header-v1.1.2.xlsx.b64").read_text().strip())
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != RATES_XLSX_SHA256:
+        raise SystemExit(
+            f"ERROR: vendor rates calculator SHA-256 mismatch: {digest} (want {RATES_XLSX_SHA256}). "
+            "Refusing to embed a different file — update RATES_XLSX_SHA256 only after confirming the new copy."
+        )
+    b64 = base64.b64encode(raw).decode("ascii")
+    chunks = [b64[i : i + 100] for i in range(0, len(b64), 100)]
+    lines = ["// PBGC rates calculator — embedded workbook (base64, v1.1.2)."]
+    lines.append(f"// SHA-256: {digest} — verified against the Drive copy on every build.")
+    lines.append("// The app offers this file for download (pre-filled) — see R5RatesCalc.")
+    lines.append("var RATES_CALC_XLSX_B64 =")
+    lines.append("  " + " +\n  ".join(f'"{c}"' for c in chunks) + ";")
+    return "\n".join(lines) + "\n"
+
+
+def check_no_duplicate_declarations(out: str) -> None:
+    """The HTML is one <script> scope: a top-level `function NAME` or
+    `var NAME` declared twice silently shadows the first. That broke
+    v0.4.12 once — ratesCalc.js defined u16le/u32le (ZIP writers) over
+    extract.js's u16le/u32le (ZIP readers), which emptied readZip and
+    broke .docx/.pdf extraction and the .xlsx upload. Fail the build
+    on any duplicate top-level declaration instead of shipping it."""
+    import collections
+    # Only column-0 declarations are top-level in this file (function
+    # bodies are indented); `var` inside a function is function-scoped
+    # and may repeat the name harmlessly.
+    names = re.findall(r"^function\s+([A-Za-z_$][\w$]*)\s*\(", out, re.M)
+    dup_fns = {n: c for n, c in collections.Counter(names).items() if c > 1}
+    varnames = re.findall(r"^var\s+([A-Za-z_$][\w$]*)\s*=", out, re.M)
+    dup_vars = {n: c for n, c in collections.Counter(varnames).items() if c > 1}
+    if dup_fns or dup_vars:
+        raise SystemExit(
+            "ERROR: duplicate top-level declarations in the built HTML: "
+            f"functions={dup_fns or '{}'} vars={dup_vars or '{}'}. "
+            "Rename one of them — see check_no_duplicate_declarations."
+        )
 
 
 def main() -> int:
@@ -60,16 +119,19 @@ def main() -> int:
     app_start = html.index(APP_MARKER)
 
     ordered = sorted(starts.items(), key=lambda kv: kv[1])
-    if not (ordered[0][1] < ordered[1][1] < ordered[2][1] < ordered[3][1] < app_start):
+    if not (ordered[0][1] < ordered[1][1] < ordered[2][1] < ordered[3][1] < ordered[4][1] < ordered[5][1] < app_start):
         print("ERROR: regions out of order", file=sys.stderr)
         return 1
 
     parts = [html[: ordered[0][1]]]  # head: everything before lexicon
     for i, (name, start) in enumerate(ordered):
         _, _, path = next(m for m in MARKERS if m[0] == name)
-        src = path.read_text(encoding="utf-8")
-        if not src.endswith("\n"):
-            src += "\n"
+        if path is None:  # generated region (rates calculator workbook)
+            src = rates_xlsx_region()
+        else:
+            src = path.read_text(encoding="utf-8")
+            if not src.endswith("\n"):
+                src += "\n"
         parts.append(src)
         parts.append("\n")  # blank line separating regions, as in the original
     parts.append(html[app_start:])  # app code to EOF
@@ -85,6 +147,7 @@ def main() -> int:
             print(f"ERROR: version labels replaced: footer/header={n1} (want 2), whats-new={n2} (want 1)", file=sys.stderr)
             return 1
 
+    check_no_duplicate_declarations(out)
     HTML.write_text(out, encoding="utf-8")
     print(f"wrote {HTML} ({len(out.encode('utf-8'))} bytes)")
     return 0

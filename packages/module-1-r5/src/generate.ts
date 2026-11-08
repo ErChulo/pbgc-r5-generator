@@ -70,6 +70,52 @@ function rateText(
   return `${rate}% (BCV add-in: ${entry.function}${inputs})`;
 }
 
+const SEGMENT_ORDINALS = ['First', 'Second', 'Third'];
+
+/** The provenance entry for one call: the entry whose inputs name the
+ *  segment (or tier), falling back to the first entry for the function. */
+function provenanceForCall(
+  prov: R5Json['coverPage']['rateProvenance'],
+  fn: 'PPALSRATE' | 'RATETIER',
+  marker: string,
+) {
+  const entries = rateProvenanceEntries(prov).filter((e) => e.function === fn);
+  return entries.find((e) => e.inputs && e.inputs.indexOf(marker) >= 0) ?? entries[0] ?? null;
+}
+
+/** One lump-sum segment cell (v0.4.12): "First Segment 0.69% for first 5
+ *  years" + the BCV provenance. Without the segment value or without a
+ *  PPALSRATE provenance entry, the CALCULATED marker — a rate without
+ *  provenance is never rendered. */
+export function lumpSumSegmentText(
+  segments: R5Json['coverPage']['pbgcLumpSumSegments'],
+  i: number,
+  prov: R5Json['coverPage']['rateProvenance'],
+): string {
+  const seg = Array.isArray(segments) ? segments[i] : undefined;
+  if (!seg || seg.rate === null || seg.rate === undefined) return RATE_NOT_CALCULATED;
+  const entry = provenanceForCall(prov, 'PPALSRATE', `segment=${i + 1}`);
+  if (!entry) return RATE_NOT_CALCULATED;
+  const inputs = entry.inputs ? `, inputs: ${entry.inputs}` : '';
+  return `${SEGMENT_ORDINALS[i]} Segment ${seg.rate}% for ${seg.period} (BCV add-in: PPALSRATE${inputs})`;
+}
+
+/** One annuity schedule cell (v0.4.12): "1.69% for 20 years" / "1.66%
+ *  thereafter" + the BCV provenance. Same CALCULATED guard as above. */
+export function annuityScheduleText(
+  schedule: R5Json['coverPage']['pbgcAnnuitySchedule'],
+  i: number,
+  prov: R5Json['coverPage']['rateProvenance'],
+): string {
+  const s = Array.isArray(schedule) ? schedule[i] : undefined;
+  if (!s || s.rate === null || s.rate === undefined) return RATE_NOT_CALCULATED;
+  const entry = provenanceForCall(prov, 'RATETIER', i === 0 ? 'SEL' : 'ULT');
+  if (!entry) return RATE_NOT_CALCULATED;
+  const inputs = entry.inputs ? `, inputs: ${entry.inputs}` : '';
+  const period = s.period === 'thereafter' ? 'thereafter' : `for ${s.period}`;
+  return `${s.rate}% ${period} (BCV add-in: RATETIER${inputs})`;
+}
+
 /** One provenance line per entry, for the paragraph under the rates table. */
 export function rateProvenanceLines(prov: R5Json['coverPage']['rateProvenance']): string[] {
   return rateProvenanceEntries(prov).map(
@@ -192,10 +238,30 @@ function headerTable(data: R5Json): Table {
 function ratesTable(data: R5Json): Table {
   const c = data.coverPage;
   const prov = c.rateProvenance ?? null;
+  // When the calculator round-trip filled the segment/schedule arrays,
+  // the table shows the segment strings (as in the filled sample). When
+  // only the single rates are present (older JSON), the previous
+  // Immediate / Deferral rendering is kept.
+  const hasSegments = Array.isArray(c.pbgcLumpSumSegments) && c.pbgcLumpSumSegments.length > 0;
+  const hasSchedule = Array.isArray(c.pbgcAnnuitySchedule) && c.pbgcAnnuitySchedule.length > 0;
+  const lump = (i: number) =>
+    hasSegments
+      ? lumpSumSegmentText(c.pbgcLumpSumSegments, i, prov)
+      : i === 0
+        ? `Immediate Rate: ${rateText(c.pbgcLumpSumImmediateRate, prov, 'PPALSRATE')}`
+        : i === 1
+          ? `Deferral Rate: ${rateText(c.pbgcLumpSumDeferralRate, prov, 'PPALSRATE')}`
+          : '';
+  const annu = (i: number) =>
+    hasSchedule
+      ? annuityScheduleText(c.pbgcAnnuitySchedule, i, prov)
+      : i === 0
+        ? rateText(c.pbgcAnnuityRate, prov, 'RATETIER')
+        : '';
   return table([
-    row([cell('PBGC Lump Sum Rates:', true), cell(`Immediate Rate: ${rateText(c.pbgcLumpSumImmediateRate, prov, 'PPALSRATE')}`), cell('PBGC Annuity Rates:', true), cell(rateText(c.pbgcAnnuityRate, prov, 'RATETIER'))]),
-    row([cell('PBGC Lump Sum Rates:', true), cell(`Deferral Rate: ${rateText(c.pbgcLumpSumDeferralRate, prov, 'PPALSRATE')}`), cell('PBGC Annuity Rates:', true), cell('')]),
-    row([cell('PBGC Lump Sum Rates:', true), cell(''), cell('PBGC Annuity Rates:', true), cell('')]),
+    row([cell('PBGC Lump Sum Rates:', true), cell(lump(0)), cell('PBGC Annuity Rates:', true), cell(annu(0))]),
+    row([cell('PBGC Lump Sum Rates:', true), cell(lump(1)), cell('PBGC Annuity Rates:', true), cell(annu(1))]),
+    row([cell('PBGC Lump Sum Rates:', true), cell(lump(2)), cell('PBGC Annuity Rates:', true), cell('')]),
   ]);
 }
 

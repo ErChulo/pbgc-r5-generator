@@ -224,7 +224,7 @@ What it still fails at (honest list):
   for human review.
 - **.docx/.pdf text**: now extracted in the app — see item 7.
 
-## 6. PBGC rates — provenance CONFIRMED, no add-in call yet (CONFIRMED 2026-11-08)
+## 6. PBGC rates — provenance CONFIRMED, round-trip BUILT (v0.4.12, 2026-11-08)
 
 The header rates file is confirmed by the user: **"Yes! Thats the
 header rates file"** — `pbgc-rates-r5-header-v1.1.2.xlsx` (Drive ID
@@ -252,6 +252,34 @@ invented — no rates calculator is built, because the ATPBGC add-in is
 Windows/Excel desktop software reading a live Oracle DB and cannot run
 inside the single HTML file. Rates arrive with provenance (function +
 inputs + date) or are run by the user in Excel first.
+
+**BUILT in v0.4.12 (2026-11-08): the guided round-trip.** The real
+`pbgc-rates-r5-header-v1.1.2.xlsx` is embedded in the HTML (base64,
+SHA-256 verified on every build) and downloads pre-filled from the
+app's data (DOPT, M, 1, plan anniversary as MMDD, NOIT, NOD;
+termination type pickable in the app); the user opens it in Excel,
+types the termination type (if not picked) and UNGB, saves, and
+uploads it back. The app validates before accepting anything
+(formulas present, cached values present, lookup date = 1st of the
+month after DOPT, TID Status OK before SPARR) and fills the header
+with full BCV provenance; the generated `.docx` shows the real
+segment strings instead of the CALCULATED marker. Paste-the-Outputs
+fallback is secondary and says so in its provenance. Hard limit,
+unchanged: **the app cannot calculate the rates itself** — the values
+always come from Excel. See `docs/RATES_PROVENANCE.md` for the
+step-by-step flow, `packages/module-1-r5/src/ratesCalc.js` (+ 28
+tests), and `scripts/verify_rates_roundtrip.cjs` (34-check E2E
+harness). One real bug found and fixed while building it: the new
+module's `u16le`/`u32le` (ZIP writers) shadowed `extract.js`'s
+same-named ZIP readers in the single-file scope, which emptied
+`readZip` and broke `.docx` extraction — renamed to `u16leBytes` /
+`u32leBytes` (and `CRC_TABLE` → `CRC_TABLE_RATES`, duplicate
+`SEGMENT_ORDINALS` removed), and `scripts/build_single_file.py` now
+fails the build on any duplicate top-level `function`/`var`
+declaration, so this class of bug cannot ship silently again.
+Verified in v0.4.12: 164 tests pass; pre-filled file opens in
+openpyxl with formulas byte-identical; scraper recall unchanged
+(St. Rose 39/15/7/0, Blond 41/19/1/0 on app-extracted text).
 
 ## 7. Document text extraction (BUILT 2026-11-08 — v0.4.0)
 

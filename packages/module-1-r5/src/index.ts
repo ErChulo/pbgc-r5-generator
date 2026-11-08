@@ -7,3 +7,4 @@ export * from './demo';
 export * from './review';
 export * from './uiHelpers';
 export * from './flexImport';
+export * from './ratesCalc';

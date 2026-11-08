@@ -252,6 +252,36 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.4.12 — PBGC rates calculator round-trip (2026-11-08): a "PBGC
+rates — calculator round-trip" section in Review (under the header
+form, status also on Generate and Download) downloads the real
+`pbgc-rates-r5-header-v1.1.2.xlsx` pre-filled from the app's data
+(DOPT, stability M, lookback 1, plan anniversary as MMDD, NOIT, NOD;
+termination type 4041(c)/4042 pickable in the app), and reads the
+saved file back with validation (formulas present, cached values
+present, lookup date = 1st of the month after DOPT, TID Status OK
+before SPARR) to fill the header rates with full BCV provenance. The
+generated `.docx` now shows the real segment strings ("First Segment
+0.69% for first 5 years", …) instead of the CALCULATED marker. Paste-
+the-Outputs fallback is secondary and says so in its provenance.
+Hard limit, unchanged: the app cannot calculate the rates itself —
+the values always come from Excel with the ATPBGC add-in. Verified:
+164 tests pass (28 new ratesCalc tests), 34-check vm E2E harness
+(`scripts/verify_rates_roundtrip.cjs`), pre-filled file opens in
+openpyxl with all formulas byte-identical, scraper recall unchanged
+(St. Rose 39/15/7/0, Blond 41/19/1/0). One build bug found by the
+harness and fixed: a `u16le`/`u32le` name collision between the new
+module and the extractor broke `.docx` reading in the single file —
+renamed, and the build script now fails on duplicate top-level
+declarations.
+v0.4.11 — RELEASE CANDIDATE for end-to-end testing in the office
+(2026-11-08): the full flow — upload .docx/.pdf, extract, scrape,
+per-document review, generate the .docx — is built and verified on the
+two sample plans. Known limits for the test: never opened in a desktop
+browser yet; shell version unverified (three copies in Drive, builds use
+the 2026-07-27 copy); rates need the Excel calculator + provenance
+(now a guided round-trip, v0.4.12);
+cash-balance rules untested; no OCR; Module 0 still a stub.
 v0.4.11 — "same" block rule corrected (2026-11-08): the first column of
 every repeated provisions block (D1, D4, D7, …) always shows the full
 value + its own citation, even when identical to the previous document's;
@@ -259,7 +289,7 @@ value + its own citation, even when identical to the previous document's;
 v0.4.10 — bulk-approve auto-scroll to Continue to Generate, iPhone
 Share-the-.docx button + iPhone download note (2026-11-08).
 `r5-generator.html` is the office deliverable: the whole app in one
-file (688,673 bytes), verified locally (JS syntax checked with Node;
+file (753,660 bytes), verified locally (JS syntax checked with Node;
 0 `fetch(`/`<script src`/`<link`; the only URLs in the file are OOXML
 namespace URIs inside the .docx writer, not network fetches; the
 generated .docx opened with python-docx and checked for plan name +
