@@ -88,3 +88,15 @@ table row with citation + status, a document-column block, a
 present / N/A / ambiguous / missing status badge, or a review
 approve/edit/reject control. These were built in this repo's components
 instead. Propose them to the design system; do not change it unilaterally.
+
+## 9. STE 100 minimal style (APPLIED 2026-11-08)
+
+Provision values and citations now follow ASD STE 100 minimal style
+(`docs/STE100_STYLE.md`): smallest value string that conveys the
+meaning; citation as a minimal code `D1 §2.1 p3`. All 61 demo values
+rewritten; no numbers, dates, ages, or meanings changed. Banned filler
+("under the plan", "the plan defines", "as determined", "in the plan",
+"is defined") is asserted absent from demo values by tests in
+`r5.test.ts`. The 61 r5-items *questions* themselves still contain
+those phrases — they are the source questions, not values — and the
+scraper prompt names the banned phrases in order to forbid them.
