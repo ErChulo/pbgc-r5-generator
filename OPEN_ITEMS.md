@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.4.9 single-file build)
+# Open items — R5 Generator (v0.4.10 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -439,3 +439,65 @@ would fail. The GUI needs its own per-document rework (per-column
 review UI, same as the HTML file) before it compiles again. Left
 open deliberately: the GUI is a frozen v0.1.0 reference and rewriting
 its React review UI is a separate job from the office deliverable.
+
+## 13. Review/download UX — bulk-approve scroll + iPhone .docx (BUILT 2026-11-08 — v0.4.10)
+
+Two user-reported problems, fixed in v0.4.10:
+
+- **Scroll after bulk approve.** After clicking Approve all / Approve
+  found only, the user had to scroll the whole 61-item list to reach
+  Continue to Generate. Now `bulkApprove()` calls `scrollToNextStep()`
+  after the re-render: the button (`id="continue-to-generate"`) is
+  smooth-scrolled into the centre of the view and focused when it is
+  enabled. The scroll happens even when the gate is still blocked
+  (e.g. Approve found only left items pending, or the header is
+  incomplete) — the button is there with its blocking reason, so the
+  user lands exactly where the next action is. A still-disabled
+  button is scrolled to but not focused (a disabled button cannot
+  take focus). Plain `scrollIntoView()` fallback for browsers that
+  reject the options object; scrolling/focus never throw. Individual
+  per-item Approve / Edit / Reject never scrolls. The bulk-approval
+  count line is still rendered above the items; the button's own
+  adjacent status text ("N item(s) still need review" / "Header
+  incomplete: …") is what is visible at the scroll target. A second
+  Continue to Generate button at the top of Review was considered
+  and NOT added: with the auto-scroll in place it would be a second
+  target, and the scroll would carry the user past the nearer button
+  they could have clicked immediately. Pure helpers live in
+  `packages/module-1-r5/src/uiHelpers.ts` (`scrollToNextStep`,
+  tested with stubbed documents) and are mirrored in plain JS in the
+  HTML file.
+- **.docx download on iPhone.** The user clicked Download and could
+  not locate the file on his iPhone. Diagnosis, from the code (no
+  real iPhone is available in this environment, so this is not
+  verified on device): the download is a Blob URL + a temporary
+  `<a download>` click. That works in desktop browsers and in Safari
+  on iPhone (the file lands in Files app → Downloads), but the
+  `download` attribute is commonly ignored inside an in-app browser /
+  webview, where the blob just opens or vanishes with no saved file —
+  which matches the report. Fix: a "Share the .docx…" button on the
+  Download step, next to Download, using
+  `navigator.share({ files: [new File([blob], name, …)] })` — on iOS
+  this opens the native share sheet (Save to Files, AirDrop, Mail),
+  the reliable iPhone path. It appears only when `navigator.share`
+  AND `navigator.canShare({files:[…]})` accept the file
+  (`canShareFile` in `uiHelpers.ts`, tested); otherwise it is not
+  rendered at all, never a dead button. The shared file is the SAME
+  Blob the Download button saves — generation is byte-identical on
+  repeat (verified: same SHA-256 prefix), so Share and Download
+  cannot diverge. If sharing is unavailable after all, the Share
+  action falls back to the plain download. The audit log got the
+  same treatment ("Share audit log…", same terms). On iOS (user-agent
+  match) the Download step also shows a plain note: in Safari,
+  Download should save to Files → Downloads; if the file does not
+  appear — or the file was opened from inside another app, where a
+  download may not save anywhere at all — use Share instead. The
+  note appears only on iOS; desktop is unchanged. Verified end to
+  end through the HTML file's own inlined code in Node (vm harness
+  with recording DOM stubs): share buttons appear only with a
+  sharing-capable navigator, the iOS note only on an iPhone UA, and
+  the .docx regression-checked with python-docx (3 tables, accrual
+  factor D1 1.5% / D2 2.0% / D3 "same" + citation). Residual: the
+  share path itself has not been run on a real iPhone — the user
+  should try Share first on his phone and report back if the sheet
+  does not offer Save to Files.

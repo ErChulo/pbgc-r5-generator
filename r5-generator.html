@@ -105,7 +105,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.4.9 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.4.10 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -3242,7 +3242,7 @@ if (typeof globalThis !== 'undefined') {
   };
 }
 
-/* R5 Generator v0.4.9 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.4.10 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -3723,6 +3723,58 @@ function downloadBlob(blob, filename){
   a.href=url; a.download=filename; document.body.appendChild(a); a.click();
   a.remove(); setTimeout(function(){URL.revokeObjectURL(url);},1000);
 }
+/* ---- share / iOS download helpers (v0.4.10) ---- */
+/* The Download button saves a Blob via a temporary <a download> link.
+   That works in desktop browsers and in Safari on iPhone (Files app,
+   Downloads), but the download attribute is commonly ignored inside an
+   in-app browser / webview, where the blob just opens or vanishes with
+   no saved file. The Share button is the reliable iPhone path: it
+   hands the SAME Blob to the native share sheet (Save to Files,
+   AirDrop, Mail). It only appears when the browser reports it can
+   share this file. Nothing here was tested on a real iPhone from this
+   environment — the share path is built, not verified on device. */
+function isIOSDevice(ua){ return /iPad|iPhone|iPod/.test(ua||""); }
+function canShareBlob(nav, file){
+  try{
+    return !!(nav && typeof nav.share==="function" && typeof nav.canShare==="function" && nav.canShare({files:[file]}));
+  }catch(e){ return false; }
+}
+function makeShareFile(blob, filename){
+  try{ return new File([blob], filename, {type: blob.type||"application/octet-stream"}); }
+  catch(e){ return null; }
+}
+function shareAvailableFor(blob, filename){
+  var f=makeShareFile(blob, filename);
+  return !!f && canShareBlob(typeof navigator!=="undefined"?navigator:null, f);
+}
+function shareBlob(blob, filename, onShared){
+  var file=makeShareFile(blob, filename);
+  if(!file || !canShareBlob(typeof navigator!=="undefined"?navigator:null, file)) return false;
+  var p=navigator.share({files:[file]});
+  if(p && typeof p.then==="function"){
+    p.then(function(){ if(onShared) onShared(); }).catch(function(){ /* user dismissed the share sheet — nothing saved, nothing to do */ });
+  } else if(onShared) onShared();
+  return true;
+}
+/* After a bulk approve, bring the next-step button to the user instead
+   of leaving them at the top of the 61-item list. Smooth scroll,
+   centred, with a plain fallback; focus moves to the button when it
+   is enabled. A still-disabled button (gate blocked) is scrolled to
+   but not focused — a disabled button cannot take focus, and the
+   blocking reason is printed next to it. Never throws. Only bulk
+   approve calls this; individual approve/reject/edit never scrolls. */
+function scrollToNextStep(){
+  var el=document.getElementById("continue-to-generate");
+  if(!el) return false;
+  try{
+    if(typeof el.scrollIntoView==="function"){
+      try{ el.scrollIntoView({behavior:"smooth", block:"center"}); }
+      catch(e){ el.scrollIntoView(); }
+    } else if(typeof window.scrollTo==="function"){ window.scrollTo(0, el.offsetTop||0); }
+  }catch(e){ /* scrolling is a convenience — never block the review */ }
+  try{ if(!el.disabled && typeof el.focus==="function") el.focus({preventScroll:true}); }catch(e){ /* focus is a convenience */ }
+  return true;
+}
 function loadData(next){
   normalizeProvisions(next);
   state.data=next; state.decisions={}; state.edited={}; state.sameMarks={}; state.bulkApprovals=[]; state.generated=null;
@@ -3892,7 +3944,7 @@ function render(){
       +'<div style="margin-top:12px"><button type="button" class="primary" data-action="to-review" '+(state.data?"":"disabled")+'>Continue to Review</button></div></section>';
   } else if(state.step===2){
     h+='<section class="card"><h2>3. Review the 61 items</h2>'+reviewHtml()
-      +'<div style="margin-top:16px"><button type="button" class="primary" data-action="to-generate" '+((rem>0||headerMissing().length>0)?"disabled":"")+'>Continue to Generate</button> '+((rem>0||headerMissing().length>0)?'<span class="small">'+(rem>0?rem+' item(s) still need review. ':"")+(headerMissing().length>0?"Header incomplete: fill "+headerMissingLabels().join(", ")+" in the header form above.":"")+'</span>':"")+'</div></section>';
+      +'<div style="margin-top:16px"><button type="button" class="primary" id="continue-to-generate" data-action="to-generate" '+((rem>0||headerMissing().length>0)?"disabled":"")+'>Continue to Generate</button> '+((rem>0||headerMissing().length>0)?'<span class="small">'+(rem>0?rem+' item(s) still need review. ':"")+(headerMissing().length>0?"Header incomplete: fill "+headerMissingLabels().join(", ")+" in the header form above.":"")+'</span>':"")+'</div></section>';
   } else if(state.step===3){
     var blocks=state.data?Math.ceil(state.data.documentColumns.length/3):0;
     h+='<section class="card"><h2>4. Generate the filled R5 Word document</h2><p>This fills the actual Plan Summary shell: header table with plan name and plan number together, rates table, and a 78-row provisions table for each block of at most 3 documents (documents 4\u20136 go in a repeated block underneath, then 7\u20139, and so on).</p>'
@@ -3903,8 +3955,12 @@ function render(){
   } else {
     h+='<section class="card"><h2>5. Download</h2>';
     if(state.generated){
+      var ios=isIOSDevice(typeof navigator!=="undefined"?navigator.userAgent:"");
+      var shareDocx=shareAvailableFor(state.generated, state.generatedName);
+      var shareAudit=shareAvailableFor(new Blob(["{}"],{type:"application/json"}), "r5-audit-log.json");
       h+='<p>Your filled R5 Word document is ready. Open it in Word or LibreOffice and check the header, the rates cells, and the provisions tables before you file it.</p>'
-        +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="primary" data-action="download-docx">Download '+esc(state.generatedName)+'</button> <button type="button" data-action="download-audit">Download audit log (JSON)</button></div>'
+        +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="primary" data-action="download-docx">Download '+esc(state.generatedName)+'</button> '+(shareDocx?'<button type="button" data-action="share-docx">Share the .docx\u2026</button> ':"")+'<button type="button" data-action="download-audit">Download audit log (JSON)</button>'+(shareAudit?' <button type="button" data-action="share-audit">Share audit log\u2026</button>':"")+'</div>'
+        +(ios?'<p class="small" style="margin-top:12px"><strong>On iPhone:</strong> in Safari, Download should save the file in the Files app, under Downloads. If the file does not appear there \u2014 or if you opened this file from inside another app, where a download may not save anywhere at all \u2014 use \u201CShare the .docx\u2026\u201D instead: it opens the iPhone share sheet, where you can choose Save to Files, AirDrop, or Mail. The shared file is the same document as the Download button saves.</p>':"")
         +'<p class="small" style="margin-top:12px">Rates in the document: CALCULATED via BCV add-in function \u2014 no typed rate was accepted, and no rate was invented. If provenance was supplied, the rate and its BCV function are shown in the document.</p>';
     } else h+='<p>No document generated yet. Go back to Generate.</p>';
     h+='</section>';
@@ -4176,6 +4232,10 @@ function bulkApprove(foundOnly){
   });
   state.bulkApprovals.push({kind:foundOnly?"found":"all", at:new Date().toISOString(), fields:nFields, pairs:nPairs});
   render();
+  scrollToNextStep(); /* bulk approve only — the user just approved from the top of a 61-item list; bring the next-step button to them */
+}
+function buildAuditLog(){
+  return {generatedAt:new Date().toISOString(), planName:state.data.planMetadata.planName, caseNumber:state.data.planMetadata.caseNumber, decisions:state.decisions, sameMarks:state.sameMarks, bulkApprovals:state.bulkApprovals, documents:state.docs, flexSources:state.flexSources, validationErrors:state.errors};
 }
 function handleAction(a){
   if(a==="demo") loadDemo();
@@ -4200,10 +4260,22 @@ function handleAction(a){
     if(!state.generated) return;
     downloadBlob(state.generated, state.generatedName); state.downloaded=true; render();
   }
+  else if(a==="share-docx"){
+    if(!state.generated) return;
+    /* Share sheet opened: mark downloaded when the sheet closes
+       (onShared). If sharing is unavailable after all, fall back to
+       the plain download instead of doing nothing. */
+    if(shareBlob(state.generated, state.generatedName, function(){ state.downloaded=true; render(); })) return;
+    downloadBlob(state.generated, state.generatedName); state.downloaded=true; render();
+  }
   else if(a==="download-audit"){
     if(!state.data) return;
-    var log={generatedAt:new Date().toISOString(), planName:state.data.planMetadata.planName, caseNumber:state.data.planMetadata.caseNumber, decisions:state.decisions, sameMarks:state.sameMarks, bulkApprovals:state.bulkApprovals, documents:state.docs, flexSources:state.flexSources, validationErrors:state.errors};
-    downloadBlob(new Blob([JSON.stringify(log,null,2)],{type:"application/json"}), "r5-audit-log.json");
+    downloadBlob(new Blob([JSON.stringify(buildAuditLog(),null,2)],{type:"application/json"}), "r5-audit-log.json");
+  }
+  else if(a==="share-audit"){
+    if(!state.data) return;
+    var auditBlob=new Blob([JSON.stringify(buildAuditLog(),null,2)],{type:"application/json"});
+    if(!shareBlob(auditBlob, "r5-audit-log.json", null)) downloadBlob(auditBlob, "r5-audit-log.json");
   }
 }
 /* ---- welcome / tour / help ---- */
@@ -4237,7 +4309,7 @@ function showHelp(){
     +'<li><strong>Try the demo first.</strong> Press Try the demo (top right). It loads an invented Riverbend plan \u2014 no upload needed \u2014 and takes you straight to Review.</li>'
     +'<li><strong>Import an OCR-app JSON payload.</strong> Step 2 \u2192 pick the source document type (TWG Memo, Trusteeship Agreement, cms-screens, PIP, or Other), paste or upload the JSON, and press Validate and import JSON. Keys are matched to R5 fields by name \u2014 flat or nested, synonyms included. Keys that match nothing are listed in Review: map each one to a field or Ignore it; a mapping you apply is remembered for the next payload. Rates are accepted only with BCV add-in provenance (PPALSRATE / RATETIER / SPARR). If two sources disagree on a header field, neither value is kept \u2014 you choose in Review.</li></ol>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
-    +'<h3>What\u2019s new \u2014 v0.4.9</h3><p class="small">Per-document provision values: each document now keeps its own 61 answers, each with its own citation. A later document no longer overwrites or merges into an earlier one, and a difference between documents is a change, not an ambiguity. In the Word document, a value identical to the previous document renders as just the word \u201Csame\u201D (lowercase) with that document\u2019s own location reference (e.g. \u201Csame / D2 \u00a75.02 s196\u201D); a changed value renders in full with its own citation; no provision renders \u201CN/A\u201D; nothing found renders \u201C\u2014 missing \u2014\u201D, never guessed. The demo shows it: Amendment 1 raises the accrual factor to 2.0%, so that cell shows the new value in D2, while every unchanged item shows \u201Csame\u201D in D2 and D3. Review is per document too: each item shows one row per document with its own Approve / Edit / Reject, and a \u201CMark same\u201D button when the scraper worded the same content differently. Two bulk buttons sit above the 61 items: \u201CApprove all\u201D approves every item in every column (missing items still render as \u201C\u2014 missing \u2014\u201D, never invented), and \u201CApprove found only\u201D approves only the items the scraper found, leaving ambiguous and missing items for individual review. Both are recorded in the audit log. Header gate fixed: typing a case number or DOPT now reaches the app as you type (the old \u201Cchange\u201D-only saving missed keystrokes on iOS and left the next step locked), and the locked message now names the missing field in plain words (\u201CDOPT\u201D, \u201CCase number\u201D, \u201CPlan name\u201D) instead of a raw key. The gate itself is unchanged: plan name, case number, and DOPT are all still required before Generate. The schema is now v1.1.0: provisions carry one answer per document column; an old single-answer JSON still imports, read as the D1 answer. What v0.4.8 added: start dates fixed (items 7 and 10 read the retirement-date definition and commencement sentences, with flagged inference when the plan only says benefits commence on the retirement date). Recall on the two sample plans is unchanged. Still a single HTML file: double-click to open, no install, no server, no internet. PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'
+    +'<h3>What\u2019s new \u2014 v0.4.10</h3><p class="small">After a bulk approval the page now scrolls itself to the Continue to Generate button and puts the focus on it, so there is no long scroll back through the 61 items. The scroll happens even when the gate is still blocked (for example after \u201CApprove found only\u201D left items pending) \u2014 the button is there with its blocking reason, so you land exactly where the next action is. Individual Approve / Edit / Reject never scrolls. Download on iPhone: a \u201CShare the .docx\u2026\u201D button now sits next to Download on the Download step. It opens the iPhone share sheet (Save to Files, AirDrop, Mail) and only appears when the browser can share the file; the shared file is the same document the Download button saves, and Download itself is unchanged for desktop. On iPhone the Download step also says plainly where the file should land (Files app, under Downloads, in Safari) and to use Share if it does not appear \u2014 inside another app a download may not save anywhere at all. The audit log has a Share button too, on the same terms. What v0.4.9 added: per-document provision values: each document now keeps its own 61 answers, each with its own citation. A later document no longer overwrites or merges into an earlier one, and a difference between documents is a change, not an ambiguity. In the Word document, a value identical to the previous document renders as just the word \u201Csame\u201D (lowercase) with that document\u2019s own location reference (e.g. \u201Csame / D2 \u00a75.02 s196\u201D); a changed value renders in full with its own citation; no provision renders \u201CN/A\u201D; nothing found renders \u201C\u2014 missing \u2014\u201D, never guessed. The demo shows it: Amendment 1 raises the accrual factor to 2.0%, so that cell shows the new value in D2, while every unchanged item shows \u201Csame\u201D in D2 and D3. Review is per document too: each item shows one row per document with its own Approve / Edit / Reject, and a \u201CMark same\u201D button when the scraper worded the same content differently. Two bulk buttons sit above the 61 items: \u201CApprove all\u201D approves every item in every column (missing items still render as \u201C\u2014 missing \u2014\u201D, never invented), and \u201CApprove found only\u201D approves only the items the scraper found, leaving ambiguous and missing items for individual review. Both are recorded in the audit log. Header gate fixed: typing a case number or DOPT now reaches the app as you type (the old \u201Cchange\u201D-only saving missed keystrokes on iOS and left the next step locked), and the locked message now names the missing field in plain words (\u201CDOPT\u201D, \u201CCase number\u201D, \u201CPlan name\u201D) instead of a raw key. The gate itself is unchanged: plan name, case number, and DOPT are all still required before Generate. The schema is now v1.1.0: provisions carry one answer per document column; an old single-answer JSON still imports, read as the D1 answer. What v0.4.8 added: start dates fixed (items 7 and 10 read the retirement-date definition and commencement sentences, with flagged inference when the plan only says benefits commence on the retirement date). Recall on the two sample plans is unchanged. Still a single HTML file: double-click to open, no install, no server, no internet. PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'
     +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="primary" id="hTour">Take the 2-minute tour</button><button type="button" id="hWelcome">Show the welcome again</button><button type="button" id="hClose">Close</button></div>');
   $("hTour").addEventListener("click", function(){ hideOverlay(); startTour(); });
   $("hWelcome").addEventListener("click", function(){ hideOverlay(); showWelcome(); });

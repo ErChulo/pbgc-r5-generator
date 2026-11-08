@@ -5,4 +5,5 @@ export * from './validate';
 export * from './generate';
 export * from './demo';
 export * from './review';
+export * from './uiHelpers';
 export * from './flexImport';

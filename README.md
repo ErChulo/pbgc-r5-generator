@@ -252,10 +252,10 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
-v0.4.9 — per-document provision values with the "same" rule (schema
-v1.1.0), bulk approve in Review, header-gate fix (2026-11-08).
+v0.4.10 — bulk-approve auto-scroll to Continue to Generate, iPhone
+Share-the-.docx button + iPhone download note (2026-11-08).
 `r5-generator.html` is the office deliverable: the whole app in one
-file (681,744 bytes), verified locally (JS syntax checked with Node;
+file (687,512 bytes), verified locally (JS syntax checked with Node;
 0 `fetch(`/`<script src`/`<link`; the only URLs in the file are OOXML
 namespace URIs inside the .docx writer, not network fetches; the
 generated .docx opened with python-docx and checked for plan name +
@@ -270,7 +270,15 @@ the HTML file's own inlined code in Node — typing a case number and
 DOPT updates state live, the gate empties, "Continue to Generate"
 advances, and Generate produces the document; bulk approve was
 verified the same way — "Approve found only" leaves only the
-ambiguous item, "Approve all" clears the gate). 120 tests pass,
+ambiguous item, "Approve all" clears the gate, and after either bulk
+approve the page smooth-scrolls to the Continue to Generate button
+and focuses it (still scrolls when the gate is blocked, landing on
+the button and its blocking reason; individual approve/reject/edit
+never scrolls); the Download step was verified the same way — the
+Share button appears only when the browser can share the file, the
+iOS note appears only on an iPhone user agent, and the generated
+.docx bytes are byte-identical on repeat generation, so the shared
+file is the same document the Download button saves). 135 tests pass,
 0 fail. A rebuild script lives in the repo so the single file is not
 rebuilt from memory: `scripts/build_single_file.py` (replaces the
 lexicon / scraper / extractor / flex-import regions with the current
