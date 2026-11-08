@@ -1,0 +1,1 @@
+{"name":"pbgc-r5-generator","private":true,"scripts":{"build":"npm run build --workspace apps/r5-gui","dev":"npm run dev --workspace apps/r5-gui","test":"npm run test --workspaces --if-present"},"version":"0.1.0","workspaces":["apps/*","packages/*"]}

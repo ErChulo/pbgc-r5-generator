@@ -40,7 +40,33 @@ design system — do not change it unilaterally.
 
 ## Status
 
-Work in progress. Module 1 of the CaseWorkbench rebuild, module by module
-from the beginning of the deliverables arrow, oriented toward R1 as the
-final work product. First files in this repo: the R5 JSON schema and the
-design-system reference. The GUI generator is not built yet.
+v0.1.0 — walking skeleton (2026-11-08, built and verified locally, not yet pushed).
+
+What works: Vite + React + TypeScript GUI (`apps/r5-gui`, `npm run dev` /
+`npm run build`), Storybook (`npm run storybook`, 5 component stories),
+stepper Upload → Scrape → Review → Generate → Download with locked steps,
+first-run welcome + guided tour + Help centre, synthetic Riverbend demo
+case (3 documents, 61 items, 1 deliberately ambiguous item), review queue
+with approve/edit/reject and a generate gate, JSON import validated against
+`schema/r5.schema.json` with plain-language errors, downloadable scraper
+prompt, Module 0 classification stub, and **real .docx generation** —
+`packages/module-1-r5` builds a filled Plan Summary .docx (11-row header,
+rates table, 78-row provisions table per block of ≤ 3 documents) with the
+`docx` library; the generated file was opened with python-docx and checked
+for plan name + number, case number, and provision values.
+
+What does not work yet: see `OPEN_ITEMS.md` — the deterministic scraper is
+a date-only stub, document text extraction is not built, no BCV add-in
+function is called (rates are marked CALCULATED with provenance required),
+the draft schema has one answer per provision (not per document), and the
+latest-version check on the three shell copies is still open.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # GUI on http://localhost:5173
+npm run build      # production build of the GUI
+npm test           # all workspace tests
+npm run storybook  # component workbench on http://localhost:6006
+```

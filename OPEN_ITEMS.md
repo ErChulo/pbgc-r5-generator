@@ -1,0 +1,72 @@
+# Open items — R5 Generator (v0.1.0 walking skeleton)
+
+These are known gaps. They are recorded, not resolved by guessing.
+
+## 1. Which Plan Summary shell is the latest? (OPEN)
+
+The Drive has three copies of `Plan Summary Shell.docx`:
+
+- `PBGC_CASEWORK_CURATED/03_CASEWORK_TEMPLATES/02_R5_Plan_Summary` — modified 2026-07-27
+- `_from_formal-templates` — modified 2026-10-29
+- `shell-templates` — modified 2026-10-30
+
+The file in hand (`~/workspace/pbgc_review/r5/Plan_Summary_Shell.docx`,
+47,953 bytes) has **no explicit version number, revision number, or date
+inside the document** that settles which copy is current. This build uses
+the 2026-07-27 copy from `02_R5_Plan_Summary` and replicates its
+structure (11-row header table, 3-row rates table, 78-row provisions
+table, sections A–S). Before the generator is used on a real case, check
+inside each of the three copies for a revision number / date / version
+and confirm which is the latest. Do not assume the folder name or the
+Drive modified date proves it.
+
+## 2. Plan number format (OPEN)
+
+The shell's first header row is labelled only "Plan Name:" — there is no
+separate Plan Number row — so the generator writes name + number together
+into that cell ("Riverbend Manufacturing Pension Plan — Plan No. 001").
+The format of the plan number (PBGC plan number like "001", EIN + plan
+number, or something else) is not yet confirmed with the user.
+
+## 3. Underneath-block order (OPEN)
+
+Documents 4–6 go in a repeated provisions block underneath the first
+three, then 7–9, and so on. This build assumes the same chronological
+order (oldest three on top, next three underneath). Not yet confirmed.
+
+## 4. One approved answer per provision, not one per document (KNOWN GAP)
+
+The draft schema (`schema/r5.schema.json`) carries a single answer per
+provision field, not one answer per document column. The generator
+therefore repeats the single approved value across the document columns
+of each block. A real R5 needs per-document provision values (e.g. the
+formula before and after an amendment). Fixing this is a schema change
+(additive: v1.1.0) — it must not be worked around by inventing values.
+
+## 5. Deterministic scraper is a stub (NOT BUILT)
+
+`Run deterministic scraper` in the GUI extracts document dates only.
+Full provision extraction (section headings, regex, compromise.js with a
+PBGC lexicon) is not built yet. Until then, provision JSON comes from the
+downloadable scraper prompt (LLM proposal → human review) or a JSON import.
+
+## 6. PBGC rates have no BCV add-in call yet (NOT BUILT)
+
+Rate cells in the generated .docx read "CALCULATED — BCV add-in function,
+provenance required" unless the JSON carries `coverPage.rateProvenance`.
+No BCV add-in function is called by this build, and no rate is invented.
+Wiring the real BCV function (with its DOPT-era inputs and provenance)
+is a later milestone.
+
+## 7. No document text extraction yet (NOT BUILT)
+
+Upload classifies files from their file names only (Module 0 stub).
+Reading text out of uploaded .docx / .pdf files is not built yet.
+
+## 8. Design-system gaps found while building (SUGGESTIONS, not changes)
+
+The PBGC Design System (v1.0.0 RC) has no component for: a provisions
+table row with citation + status, a document-column block, a
+present / N/A / ambiguous / missing status badge, or a review
+approve/edit/reject control. These were built in this repo's components
+instead. Propose them to the design system; do not change it unilaterally.

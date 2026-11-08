@@ -1,0 +1,162 @@
+// SYNTHETIC DEMO CASE ONLY. Every name, date, number, and provision is
+// invented for testing the R5 Generator. It is not a real plan, not a real
+// case, and no value here is a real PBGC figure.
+
+import type { ProvisionAnswer, R5Json } from './types';
+
+const DOC1 = 'Riverbend Manufacturing Pension Plan (full plan document)';
+const DOC2 = 'Amendment No. 1 — Freeze of Benefit Accruals';
+const DOC3 = 'Restatement of the Riverbend Manufacturing Pension Plan';
+
+function a(
+  status: ProvisionAnswer['status'],
+  value: string | null,
+  document: string,
+  page: number,
+  section: string,
+  note?: string,
+): ProvisionAnswer {
+  return {
+    status,
+    value,
+    citation: { document, page, section, imageViewerDocumentNumber: null },
+    note: note ?? null,
+    audit: [`Synthetic demo: read from ${document}, p. ${page}, § ${section}`],
+  };
+}
+
+function na(document: string): ProvisionAnswer {
+  return {
+    status: 'notApplicable',
+    value: 'N/A',
+    citation: { document, page: null, section: null, imageViewerDocumentNumber: null },
+    note: null,
+    audit: ['Synthetic demo: provision not present in the plan document.'],
+  };
+}
+
+export const DEMO_R5_JSON: R5Json = {
+  planMetadata: {
+    planName: 'Riverbend Manufacturing Pension Plan',
+    planNumber: '001',
+    caseNumber: '98765400',
+    caseProcessingSection: 'Case Processing Section',
+    actuary: 'Synthetic Actuary (demo)',
+    auditor: 'Synthetic Auditor (demo)',
+    employerStatus: 'Ongoing',
+    successorPlan: 'None',
+    planAssets: 950000,
+    sparr: 20,
+    fundingStatus: 'Insufficient',
+  },
+  coverPage: {
+    dopt: '2025-06-30',
+    dotr: '2025-07-15',
+    nodDate: '2025-08-01',
+    noitDate: '2025-08-01',
+    bpd: null,
+    dobf: '2020-01-01',
+    facilityClosingDate: null,
+    pbgcLumpSumImmediateRate: null,
+    pbgcLumpSumDeferralRate: null,
+    pbgcAnnuityRate: null,
+    pbgcLumpSumSegments: null,
+    pbgcAnnuitySchedule: null,
+    rateProvenance: null,
+  },
+  documentColumns: [
+    {
+      documentName: DOC1,
+      documentType: 'full plan document',
+      effectiveDate: '2011-01-01',
+      adoptionDate: '2010-12-15',
+      phaseInPercent: 100,
+      imageViewerDocumentNumbers: ['SYN-DOC-001'],
+    },
+    {
+      documentName: DOC2,
+      documentType: 'amendment',
+      effectiveDate: '2020-01-01',
+      adoptionDate: '2019-11-01',
+      phaseInPercent: 100,
+      imageViewerDocumentNumbers: ['SYN-DOC-002'],
+    },
+    {
+      documentName: DOC3,
+      documentType: 'restatement',
+      effectiveDate: '2023-01-01',
+      adoptionDate: '2022-12-01',
+      phaseInPercent: 100,
+      imageViewerDocumentNumbers: ['SYN-DOC-003'],
+    },
+  ],
+  provisions: {
+    adoptionDate: a('present', 'December 15, 2010', DOC1, 1, '1.1'),
+    planAnniversary: a('present', 'January 1', DOC1, 2, '1.2'),
+    groupsCovered: a('present', 'All hourly employees of Riverbend Manufacturing, excluding union employees covered by a separate plan.', DOC1, 3, '2.1'),
+    eligibilityRequirements: a('present', 'Age 21 and 1 year of service (1,000 hours).', DOC1, 3, '2.2'),
+    participationDate: a('present', 'First day of the month following attainment of eligibility.', DOC1, 4, '2.3'),
+    normalRetirementAgeService: a('present', 'Age 65 with 5 years of service.', DOC1, 5, '3.1'),
+    normalRetirementStartDate: a('present', 'First day of the month following normal retirement age.', DOC1, 5, '3.1'),
+    earlyUnreducedAgeService: a('present', 'Age 62 with 10 years of service.', DOC1, 5, '3.2'),
+    earlyReducedAgeService: a('present', 'Age 55 with 10 years of service.', DOC1, 5, '3.2'),
+    earlyRetirementStartDate: a('present', 'First day of the month following early retirement.', DOC1, 5, '3.2'),
+    deferredVestedNormalAgeService: a('present', 'Age 65.', DOC1, 6, '3.3'),
+    deferredVestedEarlyAgeService: a('present', 'Age 55 with 10 years of service.', DOC1, 6, '3.3'),
+    lateRetirement: a('present', 'Retirement after normal retirement age; benefit continues to accrue until actual retirement.', DOC1, 6, '3.4'),
+    disabilityEligibility: a('present', 'Total and permanent disability after 10 years of service, as determined under the plan.', DOC1, 7, '3.5'),
+    eligibilityParticipationService: a('present', '1,000 hours of service in a 12-month computation period.', DOC1, 8, '4.1'),
+    vestingService: a('present', '1,000 hours of service in a 12-month computation period.', DOC1, 8, '4.2'),
+    benefitService: a('present', 'Years and fractions of years of service as a participant.', DOC1, 8, '4.3'),
+    otherService: a('present', 'No other type of service is defined.', DOC1, 8, '4.4'),
+    accruedBenefitFormula: a('present', '1.5% of average compensation multiplied by years of benefit service, up to 30 years.', DOC1, 9, '5.1'),
+    accrualFactor: a('present', '1.5% per year of benefit service.', DOC1, 9, '5.1'),
+    shortServiceFactor: a('present', 'Benefit is pro-rated for service under 10 years: accrued benefit multiplied by service divided by 10.', DOC1, 9, '5.2'),
+    compensationUsed: a('present', 'Base pay, excluding overtime, bonuses, and commissions.', DOC1, 10, '5.3'),
+    averageCompensation: a('present', 'Average of the highest 5 consecutive years of compensation in the last 10 years.', DOC1, 10, '5.3'),
+    coveredCompensationIntegrated: na(DOC1),
+    piaOffset: na(DOC1),
+    cashBalanceInitialBalance: na(DOC1),
+    cashBalanceBenefitCredit: na(DOC1),
+    cashBalanceInterestCredit: na(DOC1),
+    cashBalanceInterestTiming: na(DOC1),
+    cashBalanceAnnuityConversionFactor: na(DOC1),
+    cashBalanceAnnuityConversionMethod: na(DOC1),
+    supplementalEligibility: na(DOC1),
+    supplementalAmount: na(DOC1),
+    supplementalDuration: na(DOC1),
+    normalSingleForm: a('present', 'Single life annuity payable monthly for life.', DOC1, 11, '6.1'),
+    normalMarriedForm: a('present', 'Qualified joint and 50% survivor annuity.', DOC1, 11, '6.2'),
+    formConversionBasis: a('present', 'Actuarial equivalence using the plan interest rate and mortality table in § 7.1.', DOC1, 12, '7.1'),
+    earlyRetirementAdjustment: {
+      status: 'ambiguous',
+      value: 'Benefit reduced by 1/3% per month for each month before age 62, or 5% per year — the two wordings in the document do not agree.',
+      citation: { document: DOC1, page: 13, section: '8.1', imageViewerDocumentNumber: null },
+      note: 'Two wordings in § 8.1 do not agree (1/3% per month vs 5% per year). Clarify in R1 Interpretations of Note.',
+      audit: ['Synthetic demo: § 8.1 contains two different reduction wordings.'],
+    },
+    lateRetirementAdjustment: a('present', 'Actuarial increase for each month of deferral after age 65, using the plan equivalence basis.', DOC1, 13, '8.2'),
+    suspensionOfBenefits: a('present', 'Benefits are suspended during re-employment of 40 or more hours per month, with notice as required by the plan.', DOC1, 14, '8.3'),
+    disabilityBenefit: a('present', 'Accrued benefit payable at disability, unreduced for early commencement.', DOC1, 14, '9.1'),
+    preRetirementDeathBenefit: a('present', 'Qualified pre-retirement survivor annuity for a surviving spouse, equal to 50% of the accrued benefit.', DOC1, 15, '10.1'),
+    postRetirementDeathBenefit: a('present', 'Survivor benefit under the elected form of benefit, if any.', DOC1, 15, '10.2'),
+    vestingScheduleDeferred: a('present', '5-year cliff vesting: 0% before 5 years, 100% at 5 years.', DOC1, 16, '11.1'),
+    cashOutDeferred: a('present', 'Lump-sum cash-out of benefits of $5,000 or less.', DOC1, 16, '11.2'),
+    oneYearBreakInService: a('present', 'A 1-year break in service occurs after a plan year with fewer than 500 hours.', DOC1, 16, '11.3'),
+    transferProvisions: a('present', 'No transfers into or out of the plan are permitted.', DOC1, 17, '12.1'),
+    mandatoryEECContributions: na(DOC1),
+    mandatoryEECInterest: na(DOC1),
+    mandatoryEECWithdrawn: na(DOC1),
+    voluntaryEEC: a('present', 'No voluntary employee contributions are permitted.', DOC1, 17, '12.2'),
+    topHeavy: a('present', 'The plan was not top-heavy in any of the last 5 years before DOPT.', DOC1, 18, '13.1'),
+    topHeavyMinimumAppliesToKey: na(DOC1),
+    topHeavyService: na(DOC1),
+    topHeavyAverageCompensation: na(DOC1),
+    topHeavyMinimumFormula: na(DOC1),
+    topHeavyVesting: na(DOC1),
+    defaultActuarialEquivalence: a('present', 'Plan interest rate and mortality table in § 7.1; no other equivalence basis is stated.', DOC1, 12, '7.1'),
+    consensualLumpSum: a('present', 'Lump sums are available only for benefits of $5,000 or less, or with spousal consent as required by the plan.', DOC1, 18, '14.1'),
+    additionalProvisions: a('present', 'Benefit accruals were frozen effective January 1, 2020 (Amendment No. 1). No COLA is provided.', DOC2, 1, '1'),
+    majorityOwners: a('present', 'None — no majority owner is named in the plan documents provided.', DOC1, 19, '15.1'),
+  },
+};

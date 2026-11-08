@@ -1,0 +1,192 @@
+# R5 Plan Summary — Scraper Prompt
+
+Use this prompt with an LLM of your choice. Attach the plan document(s)
+— plan document, amendments, restatements — together with this prompt.
+The LLM must return **only** the JSON payload described below. That JSON
+is a *proposal*: it is fed back into the R5 Generator app, validated
+against `schema/r5.schema.json`, reviewed by a human, and only approved
+JSON is used to fill the Plan Summary Word document. The LLM never
+calculates a rate, never fills the Word document, and never decides an
+ambiguous provision on its own.
+
+## Your task
+
+You are extracting the provisions of a PBGC terminated defined-benefit
+pension plan for its R5 Plan Summary. Read every attached plan document,
+amendment, and restatement. Answer the 61 questions below, one per
+provision, and return the answers as JSON matching the schema in
+`schema/r5.schema.json` (also summarised in "Output format" below).
+
+## Rules (from plan-summary-rules.txt, 08/03/2023)
+
+- Document all provisions in effect at some time during the **last 5
+  years before the earlier of BPD (bankruptcy filing date) and DOPT
+  (date of plan termination)**. Earlier provisions only if they affect a
+  separated vested employee or a majority owner in the DOPT population.
+- First document column = the oldest (by effective date) full plan
+  document with provisions in effect at least five years before the
+  earlier of BPD / DOPT. Subsequent columns = amendments with
+  significant changes (minor changes go in footnotes) and full
+  restatements, summarised. For prototype / pre-approved plans, cite
+  both the master document and the Adoption Agreement.
+- **Summarise, do not copy verbatim.** Write the provision in your own
+  concise words, preserving ages, service years, percentages, dollar
+  amounts, and dates exactly.
+- If a document has no such provision, the answer is **"N/A"** with
+  status `notApplicable` — do **not** omit the field, and do **not**
+  invent a provision. Example: no Cash Balance formula → "N/A" for all
+  of questions 26–31.
+- Give a **citation for every present answer**: document name, page
+  number, and plan section number. No citation, no present answer.
+- If a provision is ambiguous, set status `ambiguous`, give your best
+  reading in `value`, and explain the ambiguity in `note`. Ambiguous
+  provisions are clarified in the R1 Interpretations of Note section;
+  you do not resolve them.
+- If you cannot find a provision at all, set status `missing` and
+  `value` to `null`.
+- Dates are ISO format `YYYY-MM-DD`. Case number is text, with leading
+  zeros preserved (never a number).
+- **PBGC rates are NOT yours to type.** The PBGC lump-sum and annuity
+  rates in the header are Calculated using BCV add-in functions. Leave
+  `pbgcLumpSumImmediateRate`, `pbgcLumpSumDeferralRate`,
+  `pbgcAnnuityRate`, `pbgcLumpSumSegments`, and `pbgcAnnuitySchedule`
+  as `null` unless the document itself states a rate, in which case
+  record it and say so in `audit`. Never invent a rate.
+- **Do not guess.** A missing, ambiguous, or N/A answer is a correct
+  answer. A guessed value is an error.
+
+## The 61 questions (field name in brackets)
+
+1) Adoption Date of the document? [adoptionDate]
+2) Plan Anniversary? [planAnniversary]
+3) Groups of employees covered? [groupsCovered]
+4) Participation eligibility requirements? [eligibilityRequirements]
+5) Participation date after attainment of eligibility? [participationDate]
+6) Age/Service for normal retirement? [normalRetirementAgeService]
+7) Start Date for normal retirement? [normalRetirementStartDate]
+8) Age/Service for Early Unreduced retirement? [earlyUnreducedAgeService]
+9) Age/Service for Early Reduced retirement? [earlyReducedAgeService]
+10) Start Date for early retirement? [earlyRetirementStartDate]
+11) Deferred vested (not eligible to retire at DOPT): Age/Service for normal retirement? [deferredVestedNormalAgeService]
+12) Deferred vested: Age/Service for early retirement? [deferredVestedEarlyAgeService]
+13) Retirement eligibility for late retirement? [lateRetirement]
+14) Eligibility requirement for disability? [disabilityEligibility]
+15) How the plan defines Eligibility/Participation service? [eligibilityParticipationService]
+16) How the plan defines vesting service? [vestingService]
+17) How the plan defines benefit service? [benefitService]
+18) Any other type of service besides eligibility/participation, vesting, and benefit service? [otherService]
+19) Accrued benefit formula? [accruedBenefitFormula]
+20) Accrual factor in the formula? [accrualFactor]
+21) Short service factor in the formula? [shortServiceFactor]
+22) What compensation is used in the formula? [compensationUsed]
+23) How the plan defines average compensation? [averageCompensation]
+24) Covered Compensation for Integrated Plans? [coveredCompensationIntegrated]
+25) Primary Insurance Amount (PIA) Offset? [piaOffset]
+26) Cash-Balance plan: Initial Account Balance? [cashBalanceInitialBalance]
+27) Cash-Balance plan: Benefit Credit? [cashBalanceBenefitCredit]
+28) Cash-Balance plan: Interest Credit? [cashBalanceInterestCredit]
+29) Cash-Balance plan: Timing of Interest Credit? [cashBalanceInterestTiming]
+30) Cash-Balance plan: Annuity Conversion Factor? [cashBalanceAnnuityConversionFactor]
+31) Cash-Balance plan: Annuity Conversion Method? [cashBalanceAnnuityConversionMethod]
+32) Supplemental Benefits: eligibility? [supplementalEligibility]
+33) Supplemental Benefits: amount? [supplementalAmount]
+34) Supplemental Benefits: duration? [supplementalDuration]
+35) Normal Single Form of benefit? [normalSingleForm]
+36) Normal Married Form of benefit? [normalMarriedForm]
+37) Basis for Form Conversion Factors? [formConversionBasis]
+38) How the plan calculates the Early Retirement Adjustment? [earlyRetirementAdjustment]
+39) How the plan calculates the Late Retirement Adjustment? [lateRetirementAdjustment]
+40) Suspension of Benefit Provisions, if any? [suspensionOfBenefits]
+41) Disability Benefit Provisions, if any? [disabilityBenefit]
+42) Pre-Retirement Death Benefits, if any? [preRetirementDeathBenefit]
+43) Post-Retirement Death Benefits, if any? [postRetirementDeathBenefit]
+44) Vesting Schedule for Deferred Participants? [vestingScheduleDeferred]
+45) Cash-out Provisions for Deferred Participants? [cashOutDeferred]
+46) One-Year Break In Service for Deferred Participants? [oneYearBreakInService]
+47) Transfer Provisions? [transferProvisions]
+48) Mandatory Employee Contributions (EEC): Contributions? [mandatoryEECContributions]
+49) Mandatory EEC: Interest? [mandatoryEECInterest]
+50) Mandatory EEC: provisions if EEC Withdrawn? [mandatoryEECWithdrawn]
+51) Voluntary Provisions, if any? [voluntaryEEC]
+52) Was the plan Top-Heavy? [topHeavy]
+53) Top-Heavy Minimum Benefit applies to key employees in addition to non-key employees? [topHeavyMinimumAppliesToKey]
+54) How the plan defines Top-Heavy Service? [topHeavyService]
+55) How the plan defines Top-Heavy Average Compensation? [topHeavyAverageCompensation]
+56) How the plan defines Top-Heavy Minimum Benefit Formula? [topHeavyMinimumFormula]
+57) How the plan defines Top-Heavy Vesting? [topHeavyVesting]
+58) How the plan defines Default Actuarial Equivalence? [defaultActuarialEquivalence]
+59) How the plan defines Consensual Lump Sum Provisions? [consensualLumpSum]
+60) Any Additional Provisions of Note? [additionalProvisions]
+61) Names Of Majority Owners, if any? [majorityOwners]
+
+## Output format
+
+Return **only** valid JSON, no markdown fences, no commentary, no
+explanation. The JSON must have exactly these top-level keys:
+
+```json
+{
+  "planMetadata": {
+    "planName": "string",
+    "planNumber": "string or null",
+    "caseNumber": "string (text, leading zeros preserved)",
+    "caseProcessingSection": "string or null",
+    "actuary": "string or null",
+    "auditor": "string or null",
+    "employerStatus": "string or null",
+    "successorPlan": "string or null",
+    "planAssets": "number or null",
+    "sparr": "number or null",
+    "fundingStatus": "Insufficient | GB Sufficient | Sufficient for all BLs | null"
+  },
+  "coverPage": {
+    "dopt": "YYYY-MM-DD",
+    "dotr": "YYYY-MM-DD or null",
+    "nodDate": "YYYY-MM-DD or null",
+    "noitDate": "YYYY-MM-DD or null",
+    "bpd": "YYYY-MM-DD or null",
+    "dobf": "YYYY-MM-DD or null",
+    "facilityClosingDate": "YYYY-MM-DD or null",
+    "pbgcLumpSumImmediateRate": null,
+    "pbgcLumpSumDeferralRate": null,
+    "pbgcAnnuityRate": null,
+    "pbgcLumpSumSegments": null,
+    "pbgcAnnuitySchedule": null
+  },
+  "documentColumns": [
+    {
+      "documentName": "string",
+      "documentType": "full plan document | amendment | restatement | SPD | AVR | CBA | minutes | adoption agreement | prototype plan document | other",
+      "effectiveDate": "YYYY-MM-DD",
+      "adoptionDate": "YYYY-MM-DD",
+      "phaseInPercent": "number or null",
+      "imageViewerDocumentNumbers": ["string"]
+    }
+  ],
+  "provisions": {
+    "<field name from the 61 questions above>": {
+      "status": "present | notApplicable | missing | ambiguous",
+      "value": "summarised provision, or \"N/A\" when notApplicable, or null when missing",
+      "citation": { "document": "string", "page": "string or number or null", "section": "string or null", "imageViewerDocumentNumber": "string or null" },
+      "note": "string or null (ambiguity, for R1 Interpretations of Note)",
+      "audit": ["what you read, in what order, to produce this answer"]
+    }
+  }
+}
+```
+
+Every one of the 61 provision fields must be present in `provisions`.
+`documentColumns` is ordered oldest first by effective date. If there
+are more than three documents, list them all — the app places documents
+4–6 in a repeated provisions block underneath the first three, then
+7–9, and so on; you do not need to group them.
+
+## Workflow reminder (for the human, not the LLM)
+
+1. Download this prompt from the R5 Generator app.
+2. Feed the plan document(s) + this prompt to your LLM.
+3. Take the JSON the LLM returns and upload / paste it back into the
+   R5 Generator app.
+4. The app validates the JSON against the schema, flags missing /
+   ambiguous / uncited items, and you review and approve each one.
+5. Only approved JSON generates the filled R5 Word document.
