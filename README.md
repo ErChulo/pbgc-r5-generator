@@ -127,8 +127,10 @@ name, and the error is shown with paste as the fallback.
 End-to-end (same JS as the HTML file inlines): Plan Summary Shell
 .docx 2,760 chars; synthetic text PDF 443 chars, 3 scraper items;
 St. Rose 1985 (71 pp, scanned with OCR layer) 139,326 chars, scraper
-13 present / 5 N/A / 42 missing / 1 ambiguous; Blonder Tongue 2006
-(106 pp, scanned with OCR layer) 244,159 chars, scraper 17 / 0 / 39 / 5.
+39 present / 0 ambiguous / 15 N/A / 7 missing after the 2026-11-08
+recall fix (was 13 / 1 / 5 / 42); Blonder Tongue 2006
+(106 pp, scanned with OCR layer) 244,159 chars, scraper 41 / 0 / 19 / 1
+after the fix (was 17 / 5 / 0 / 40).
 A scanned image-only PDF has no text layer — that is reported plainly,
 not hidden.
 

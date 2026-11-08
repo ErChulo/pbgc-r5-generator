@@ -79,8 +79,8 @@ PDFs — at ~20 KB. This is a deliberate trade, not a missing step.
 | Plan Summary Shell .docx (template, not a plan) | — | 2,760 | 13 / 0 / 48 / 0 — the 13 "present" are false positives from shell labels (e.g. "Top-Heavy" as a heading), not plan provisions. The shell is a template; do not read scraper results off it. |
 | Synthetic test .docx (4 invented paragraphs) | — | 643 | 3 / 0 / 58 / 0 — eligibility, normal retirement age/service, accrued benefit formula. Correct: only those three were evidenced. |
 | Synthetic text PDF (1 page, FlateDecode, Tj) | 1 | 443 | 3 / 0 / 58 / 0 — same three items. |
-| St. Rose 1985, scanned with OCR layer, 71 pp | 71 | 139,326 | 13 / 5 / 42 / 1 — plan anniversary, groups covered, eligibility, early-retirement start, deferred vested, disability eligibility, normal married form, pre/post-retirement death, 1-year break, mandatory EEC contributions + withdrawn, top-heavy. |
-| Blonder Tongue 2006, scanned with OCR layer, 106 pp | 106* | 244,159 | 17 / 0 / 39 / 5 — plan anniversary, participation date, normal retirement age/service + start date, deferred vested, late retirement, short service factor, normal single + married form, early/late retirement adjustment, disability, transfers, mandatory EEC contributions + withdrawn, top-heavy + top-heavy service. |
+| St. Rose 1985, scanned with OCR layer, 71 pp | 71 | 139,326 | 39 / 15 / 7 / 0 after the 2026-11-08 recall fix (was 13 / 5 / 42 / 1). |
+| Blonder Tongue 2006, scanned with OCR layer, 106 pp | 106* | 244,159 | 41 / 19 / 1 / 0 after the fix (was 17 / 0 / 39 / 5). |
 
 \* Page count via the content-stream fallback (see limits above).
 

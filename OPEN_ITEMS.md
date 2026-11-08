@@ -57,7 +57,7 @@ of each block. A real R5 needs per-document provision values (e.g. the
 formula before and after an amendment). Fixing this is a schema change
 (additive: v1.1.0) — it must not be worked around by inventing values.
 
-## 5. Deterministic scraper (BUILT 2026-11-08 — v0.3.0)
+## 5. Deterministic scraper (BUILT 2026-11-08 — v0.3.0; RECALL FIX 2026-11-08)
 
 `Run deterministic scraper` now reads pasted or uploaded
 (.docx/.pdf/.txt/.md — .docx/.pdf text extracted in the app since
@@ -69,16 +69,40 @@ On the synthetic test text: 38 present, 0 ambiguous, 14 N/A, 9 missing
 EEC, no PIA offset, no covered-comp integration, no additional
 provisions). Patterns are in `docs/SCRAPER_PATTERNS.md`.
 
+**Recall fix (2026-11-08, rebuilt into `r5-generator.html`, not yet
+pushed):** on the two sample plan documents the scraper went from
+unusable to reviewable — St. Rose 13 present / 1 ambiguous / 5 N/A /
+42 missing → **39 / 0 / 15 / 7**; Blond 17 / 5 / 0 / 40 → **41 / 0 /
+19 / 1**. Failure classes fixed: multi-line provisions (paragraph
+joining before sentence splitting), phrases split across OCR line
+breaks (`\s+` / `[^.]` windows, never `.*`), wrapped cross-references
+cutting section blocks (heading regex now case-sensitive), IRC
+cross-references polluting section tracking, definitions split across
+sentences or into sub-items, "all" inside "shall", a rule that never
+fired (undeclared `ctx`, silently swallowed by the RULES `try/catch`),
+a missing `/i` flag on the plan-anniversary regex, bare-number and
+indented unit-benefit table rows, word-form cash-out amounts,
+"ofVesting" with no space, headings split off as their own sentence,
+and look-alike sentences (payment-timing floor vs NRA, 415-limit vs
+plan-default actuarial equivalence, required distributions vs
+pre-retirement death benefit). Full detail in
+`docs/SCRAPER_PATTERNS.md` ("Recall fix 2026-11-08"). Regression
+tests added in `scrape.test.ts` (57 tests pass total).
+
+Still missing after the fix (every one checked in the document text,
+not assumed): **St. Rose** — adoption date (no signature date),
+compensation used (no "Compensation shall mean" definition),
+late-retirement adjustment (no actuarial-increase sentence),
+mandatory EEC 48–50 ("mandatory" occurs once, in a Form 5300
+question), top-heavy minimum applies to key ("Non-Key" not in §6.2).
+**Blond** — adoption date only (blank date line by the signature).
+
 What it still fails at (honest list):
 - **Cash balance** (items 26–31): rules exist from DB Answer Book
   ch. 18 phrasing, but no cash-balance text was in either sample plan
   document, so the rules are untested against real cash-balance
   wording. A document with a cash-balance formula may return missing
   instead of a value — it will not guess.
-- **Unit-benefit formulas** (Blond §5.01, "$42.00 … $210.00" table by
-  period): the rule returns "Unit benefit $X per yr credited svc
-  (table)" from the first table row only; the full period table is
-  not captured.
 - **Per-document values**: the scraper runs once per document and
   merges (later documents fill missing fields; a conflict marks the
   item ambiguous), but the schema still holds one answer per
@@ -113,8 +137,10 @@ decision and honest limits, in `docs/EXTRACTION.md`.
 End-to-end (same JS as the HTML file inlines): Plan Summary Shell
 .docx 2,760 chars; synthetic text PDF 443 chars, 3 scraper items;
 St. Rose 1985 (71 pp, scanned with OCR layer) 139,326 chars, scraper
-13 present / 5 N/A / 42 missing / 1 ambiguous; Blonder Tongue 2006
-(106 pp, scanned with OCR layer) 244,159 chars, scraper 17 / 0 / 39 / 5.
+**39 present / 0 ambiguous / 15 N/A / 7 missing** after the 2026-11-08
+recall fix (was 13 / 1 / 5 / 42); Blonder Tongue 2006
+(106 pp, scanned with OCR layer) 244,159 chars, scraper **41 / 0 / 19
+/ 1** after the fix (was 17 / 5 / 0 / 40).
 
 What still does not work (honest list):
 - **No OCR.** A scanned image-only PDF has no text layer and returns

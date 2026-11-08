@@ -81,8 +81,10 @@ stays synthetic Riverbend).
   compensation".
 - Unit-benefit form (Blond): "equal to the applicable Unit Benefit …
   multiplied by the Participant's Credited Service", with a table of
-  "$42.00 … $210.00" by period — S2 §5.01. Rule: "Unit benefit $X
-  per yr credited svc (table)".
+  "$42.00 … $222.00" by period — S2 §5.01. Rule reads the table rows
+  (first row carries a "$", later rows are bare numbers, rows are
+  indented): "Unit benefit $42.00–$222.00 per yr credited svc; max
+  30 yrs".
 - DB ch. 10: "4 percent of average compensation multiplied by each
   year of service up to 10 years"; "flat benefit of 50 percent of
   average compensation".
@@ -134,9 +136,12 @@ stays synthetic Riverbend).
   "20 percent vested … increase by 20 percent for each additional
   year".
 - Cash-out: "if the value does not exceed $5,000" (Blond §6.04
-  automatic cash-out; $1,000 after March 28, 2005 in one place —
-  the scraper takes the amount from the sentence it reads and never
-  assumes which threshold applies).
+  automatic cash-out). §6.04 has two thresholds — "$1,000 upon the
+  Participant's Early Retirement Date" and "$5,000 upon the
+  Participant's Normal or Postponed Retirement Date or death" — and
+  the amounts are spelled out ("not greater than one thousand
+  dollars ($1,000)"). The block rule reads both: "Lump sum ≤$1,000
+  early; ≤$5,000 normal/postponed/death".
 
 ### Cash balance (items 26–31) — DB ch. 18
 - "hypothetical account", "interest crediting rate", "pay credit",
@@ -160,8 +165,120 @@ stays synthetic Riverbend).
 - DB ch. 26/27: "plan freeze", "hard freeze", "termination date …
   established by resolution of the plan sponsor's board".
 
+## Recall fix 2026-11-08 — failure classes found on S1/S2
+
+Baseline (before the fix): St. Rose 13 present / 1 ambiguous / 5 N/A /
+42 missing; Blond 17 / 5 / 0 / 40. After: **St. Rose 39 present / 0
+ambiguous / 15 N/A / 7 missing; Blond 41 / 0 / 19 / 1** (see the
+"still missing" table below). The classes, in the order they were
+found:
+
+1. **Multi-line provisions.** The splitter cut text line by line, so a
+   provision sentence spanning 3 OCR lines became 3 fragments, each
+   lacking full context (age in one fragment, years in the next).
+   Fix: join lines into paragraphs first (blank lines / headings /
+   table rows end a paragraph), then sentence-split the paragraph.
+2. **Phrases split across OCR line breaks.** "set back\n3 years",
+   "of\n the average", "five (5)\n consecutive", "during\n his five",
+   "fifty percent (50%), seventy-five percent (75%) or\none hundred
+   percent (100%)". A regex with literal spaces, or `.*` (which does
+   not match `\n`), fails on these. Fix: `\s+` between words in
+   phrase patterns, `[^.]{0,N}?` windows instead of `.*`.
+3. **Wrapped cross-references cut section blocks.** `sectionBlock`
+   ended a block at the first line starting with a number — including
+   a wrapped "under Section\n6.08 and then…" and mixed-case
+   "Article IV" cross-references. Root cause: the heading regex was
+   case-insensitive, so `[A-Z]` matched lowercase ("6.08 and…"
+   looked like a heading). Fix: the block-ending regex is now
+   case-sensitive; only an uppercase `ARTICLE` or a number followed
+   by an uppercase title word ends a block.
+4. **IRC cross-references polluted section tracking.** Lines starting
+   "Section 414(n)(6)" or "Section 416…" set the section to "414" /
+   "416". Fix: a heading needs a dotted plan-section number; a bare
+   "Section 416" is an IRC reference, not a plan section.
+5. **Definitions split across sentences.** Blond §1.25 introduces the
+   Excluded Employee class in one sentence; the "not governed by the
+   terms of a collective bargaining agreement" clause is in the next
+   sentence. Fix: the groups-covered rule reads the next sentence too
+   (via `ctx.sentences`).
+6. **Definitions stated in sub-items.** Blond §1.02 states "Actuarial
+   Equivalent" in the main sentence but the mortality table and
+   interest only in the (a)–(d) items below it. Fix: a §1.02 block
+   rule reads the sub-items ("UP-1984 set back 3 yrs, 6%").
+7. **"all" inside "shall".** The groups-covered pattern `/all\s+…/`
+   matched "all" inside "shall determine which Employees…", reading
+   "Determine which" as a covered group. Fix: `\ball`.
+8. **A rule that never fired.** The groups-covered rule declared
+   `function (s)` but used `ctx` — a ReferenceError, silently
+   swallowed by the `try/catch` in the RULES loop, so the rule
+   produced nothing on any document. Lesson: the `try/catch` hides
+   rule bugs; a rule that returns nothing on the sample documents
+   must be investigated, not assumed absent. (The same session found
+   the plan-anniversary regex missing its `/i` flag: `s.lower` had
+   already lowered "February I" to "february i", so `I` never
+   matched.)
+9. **Table rows without "$" and with indentation.** The Blond §5.01
+   unit-benefit table's first row is "$ 42.00"; later rows are bare
+   numbers ("2/6/82 - 2/5/83 54.00") and all rows are indented. Fix:
+   the row pattern allows a leading `\s*` and reads the last number
+   on each row; the maximum comes from "in excess of thirty (30)
+   years".
+10. **Word-form amounts.** Blond §6.04 writes "not greater than one
+    thousand dollars ($1,000) … (five thousand dollars ($5,000)
+    prior to March 28, 2005) upon the Participant's Early Retirement
+    Date". The `$` is not next to "than", and the parenthetical
+    pushes the early-retirement phrase past an 80-char window, so
+    the first `$` read was $5,000. Fix: allow words between "than"
+    and the `$`, and widen the window to 120 chars.
+11. **Missing space in OCR.** Blond §4.02(c) reads "Years ofVesting
+    Service". Fix: the service-kind pattern allows zero space after
+    "of".
+12. **Heading split off as its own sentence.** compromise splits
+    "(c) Joint and Survivor Annuity:" off from its body, so the
+    sentence carrying "fifty percent (50%), seventy-five percent
+    (75%) or one hundred percent (100%)" contains no "joint and
+    survivor". Fix: a §6.03 block rule reads the percentages.
+13. **Look-alike sentences.** A payment-timing floor ("no payment
+    shall be made … prior to the later of his Normal Retirement Age
+    or Age sixty (60)", Blond §6.09) is not the Normal Retirement
+    Age; §19.02/§20.02 sentences are the 415-limit actuarial
+    equivalence, not the plan's default (§1.02); §7.04 required-
+    distribution sentences ("the entire death benefit payable…",
+    "entire Vested Accrued Benefit") are not the pre-retirement
+    death benefit; a §20.03 sentence ("based on payment in the form
+    of a single life annuity") is not the §6.01 normal form. Fix:
+    each rule excludes the look-alike by its own wording.
+14. **Parentheticals between number words and "years".** "fewer than
+    ten (10) years of Service" (St. Rose §6.1(d)) and "five ( 5)"
+    (St. Rose §6.2(b), space inside the parens). Fix: allow an
+    optional `(N)` — with optional inner spaces — between the number
+    word and "years".
+15. **Vesting tables: last block wins.** St. Rose has a second vesting
+    table in §6.2(c) (top-heavy minimum vesting) and Blond §8.02 has
+    two cliff tables (10-yr, then 5-yr for service after 1988). The
+    operative schedule is the last block. OCR "so" for "50" in the
+    St. Rose table is corrected inside table rows only.
+16. **Section-scoped rules beat sentence rules.** A block candidate
+    replaces the sentence candidates for its field (e.g. §4.02 early
+    retirement, §8.04 deferred-vested early, §1.58 hours table,
+    §19.01 compensation cap, §20.02/§20.03/§20.06 top-heavy). A block
+    rule that returns a value the sentence rules also found keeps the
+    longest candidate; on a tie it prefers the candidate with a
+    section citation.
+
+### Still missing after the fix (honest list)
+
+| Item | St. Rose | Blond |
+|---|---|---|
+| 1 Adoption date | missing — no signature/execution date in the document (tail is IRS determination-letter text) | missing — blank date line next to the officer's signature |
+| 22 Compensation used | missing — no "Compensation shall mean" definition in §2 (only Average Monthly Compensation is defined) | present ("415 comp; max $200,000/yr", §19.01) |
+| 39 Late retirement adjustment | missing — no actuarial-increase / postponed-retirement sentence in the document | present ("Actuarial increase per mo deferral after 65", §5.03) |
+| 48–50 Mandatory EEC | missing — "mandatory" occurs once, in a Form 5300 question, not a provision | N/A ("No contributions are required", §9.01) |
+| 53 Top-heavy minimum applies to key | missing — "Non-Key" does not appear in §6.2; §6.2(b) states the minimum for "a Participant" without restricting it | present ("Non-key only", §20.03) |
+
 ## What the scraper does NOT do
-- It does not read .docx/.pdf files (text only, pasted or .txt/.md).
+- It reads .docx/.pdf text only through the app's extractor (v0.4.0);
+  the scraper itself takes plain text.
 - It does not resolve a provision from a single word: a match needs
   its numbers and its context (age + years, percent + "of average
   compensation", "less than N … 0% … N or more … 100%").

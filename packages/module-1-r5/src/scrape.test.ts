@@ -130,8 +130,11 @@ describe('scraper on synthetic plan text (with compromise.js)', () => {
     expect(p.cashBalanceBenefitCredit.status).toBe('notApplicable');
     expect(p.supplementalEligibility.status).toBe('notApplicable');
     expect(p.topHeavy.value).toBe('Not top-heavy');
-    expect(p.coveredCompensationIntegrated.status).toBe('missing');
-    expect(p.piaOffset.status).toBe('missing');
+    // The synthetic text has no covered-compensation or PIA provision at
+    // all, so the document-level N/A fires (not "missing") — see the
+    // doc-level N/A rules in scrape.js.
+    expect(p.coveredCompensationIntegrated.status).toBe('notApplicable');
+    expect(p.piaOffset.status).toBe('notApplicable');
     expect(p.mandatoryEECContributions.status).toBe('missing');
   });
   it('cites with minimal codes and no full document name in values', () => {
@@ -155,5 +158,108 @@ describe('scraper without compromise.js (regex fallback)', () => {
     expect(r.provisions.normalRetirementAgeService.value).toBe('Age 65; 5 yrs service');
     expect(r.provisions.accruedBenefitFormula.value).toBe('1.5% × avg comp × benefit svc; max 30 yrs');
     expect(r.stats.present).toBeGreaterThanOrEqual(20);
+  });
+});
+
+// Recall fixes (2026-11-08): wording variants found in the two sample plan
+// documents (St. Rose 1985, Blond 2006). Each test uses a short synthetic
+// sentence or a short verbatim-style excerpt — no long passages, no real
+// plan identity.
+describe('scraper recall fixes', () => {
+  it('reads "February I" as Feb 1 (OCR) for the plan anniversary', () => {
+    const r = scrapePlanText(
+      'Section 1.46 Plan Year. "Plan Year" shall mean the one year period commencing February I and ending January 31.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.planAnniversary.value).toBe('Feb 1');
+  });
+  it('reads the Excluded Employee definition across two sentences', () => {
+    const r = scrapePlanText(
+      'Section 1.25 "Excluded Employee" shall mean the following class of Employees who are not eligible to participate in this Plan: (a) Employees whose employment is not governed by the terms of a collective bargaining agreement between Employee representatives and the Employer.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.groupsCovered.value).toBe('Bargaining unit employees; excl. non-CBA employees');
+  });
+  it('does not read "shall determine which Employees" as a covered group', () => {
+    const r = scrapePlanText(
+      'Section 3.02 Plan Administrator to Furnish Eligibility Information: As soon as practicable after the Effective Date, the Plan Administrator shall determine which Employees become eligible on such date, and shall notify each such Employee of his eligibility.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.groupsCovered.status).toBe('missing');
+  });
+  it('reads "shall become a Participant ... first Hour of Service" as the eligibility requirement', () => {
+    const r = scrapePlanText(
+      'Section 3.01 Age and Service Requirements: An Employee who is not an Excluded Employee shall become a Participant in this Plan on the first Entry Date coincident with or next following the date on which he has first earned an Hour of Service.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.eligibilityRequirements.value).toBe('1 hr service');
+  });
+  it('reads the (c) vesting-service alternative with no space after "of"', () => {
+    const r = scrapePlanText(
+      'Section 4.02 Early Retirement: A Participant who incurs a Termination of Employment prior to his Normal Retirement Date shall be eligible for an Early Retirement Benefit on the first day of the calendar month coincident with or next following the date he satisfies all of the following requirements: (a) Attained the Age of forty-five (45), and (b) Completed fifteen (15) Years of Credited Service; or (c) Completed ten (10) Years ofVesting Service, and (d) Is within ten (10) years of his Normal Retirement Date.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.earlyReducedAgeService.value).toContain('10 yrs vesting svc');
+    expect(r.provisions.earlyReducedAgeService.value).toContain('Age 45');
+  });
+  it('reads a unit-benefit table whose later rows are bare numbers', () => {
+    const r = scrapePlanText(
+      'Section 5.01 Normal Retirement Benefit: The annual amount of Normal Retirement Benefit payable to a Participant on the Normal Form of Retirement Benefit shall be equal to the applicable Unit Benefit in effect multiplied by the Participant\'s Credited Service in the applicable period, according to the following table:\n Hire to 2/5/82 $ 42.00\n 2/6/82 - 2/5/83 54.00\n 2/6/04 - and After 222.00\nIn excess of thirty (30) years, the benefit will be computed using the applicable Unit Benefit in effect in the thirty (30) years immediately preceding termination of employment.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.accruedBenefitFormula.value).toBe('Unit benefit $42.00–$222.00 per yr credited svc; max 30 yrs');
+    expect(r.provisions.accrualFactor.value).toBe('Unit benefit $42.00–$222.00 per yr credited svc');
+  });
+  it('reads actuarial equivalence from the definition sub-items', () => {
+    const r = scrapePlanText(
+      'Section 1.02 "Actuarial Equivalent" shall mean an amount or series of amounts whose actuarial present value is equal to the actuarial present value of a given amount or series of amounts. The actuarial present values shall be determined based on the following assumptions:\n(a) Pre-retirement mortality: Unisex Pension 1984 Mortality Table, set back 3 years;\n(b) Pre-retirement interest: 6% per annum, compounded annually.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.defaultActuarialEquivalence.value).toBe('Actuarial equiv.; UP-1984 set back 3 yrs, 6%');
+  });
+  it('reads both cash-out thresholds when amounts are spelled out', () => {
+    const r = scrapePlanText(
+      'Section 6.04 Payment of Small Amounts: If the lump sum Actuarial Equivalent of any benefit otherwise payable to a Participant is not greater than one thousand dollars ($1,000) upon the Participant\'s Early Retirement Date, or not greater than five thousand dollars ($5,000) upon the Participant\'s Normal or Postponed Retirement Date or death, the Committee may direct payment in a single lump sum.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.cashOutDeferred.value).toBe('Lump sum ≤$1,000 early; ≤$5,000 normal/postponed/death');
+  });
+  it('reads the deferred-vested early benefit from the distribution section', () => {
+    const r = scrapePlanText(
+      'Section 8.04 Distribution of Vested Accrued Benefit: If a Participant terminates employment for reasons other than Retirement, as provided in Article IV or death, payment of the Participant\'s Vested Accrued Benefit shall be deferred to a date no later than the date determined under Section 6.08 and then distributed in accordance with the provisions of Article VI. If a Participant or Former Participant terminated employment prior to his Early Retirement Age and had satisfied the other requirements for Early Retirement specified in Section 4.02, he shall be eligible to elect an Early Retirement Benefit upon attainment of his Early Retirement Age, provided he has not received a distribution of his Vested Accrued Benefit prior to such time.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.deferredVestedEarlyAgeService.status).toBe('present');
+  });
+  it('reads the 50/75/100 survivor percentages across a line break', () => {
+    const r = scrapePlanText(
+      'Section 6.03 Optional Forms of Retirement Benefit: The Optional Forms of Retirement Benefit shall include:\n(c) Joint and Survivor Annuity: This Optional Form of Retirement Benefit shall provide monthly payments to the Participant for his lifetime and continuing thereafter to his spouse, if surviving at the Participant\'s death, for the spouse\'s lifetime in an amount equal to fifty percent (50%), seventy-five percent (75%) or\none hundred percent (100%), as elected by the Participant, of the amount which had been payable to the Participant.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.postRetirementDeathBenefit.value).toBe('Survivor annuity 50/75/100% per elected form');
+  });
+  it('reads the normal form from "annuity which provides monthly payments"', () => {
+    const r = scrapePlanText(
+      'Section 6.01 Normal Form of Retirement Benefit: The Normal Form of Retirement Benefit shall be an annuity which provides monthly payments to the Participant or Former Participant, beginning on his Normal, Early, Postponed or Disability Retirement Date, as applicable, and continuing for his lifetime and terminating with the last payment due prior to the death of the Participant.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalSingleForm.value).toBe('Single life annuity; monthly for life');
+    expect(r.provisions.normalSingleForm.citation.section).toBe('6.01');
+  });
+  it('does not read a payment-timing floor as the Normal Retirement Age', () => {
+    const r = scrapePlanText(
+      'Section 1.37 Normal Retirement Age: "Normal Retirement Age" shall mean the attainment of age sixty-five (65).\nSection 6.09 When Benefits Are Payable: Notwithstanding any other provision in this Article VI to the contrary, no payment shall be made to a Participant prior to the later of his Normal Retirement Age or Age sixty (60).',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalRetirementAgeService.value).toBe('Age 65');
+  });
+  it('does not let a required-distribution sentence create a pre-retirement death benefit', () => {
+    const r = scrapePlanText(
+      'Section 7.01 Pre-Retirement Death Benefit: If a Participant dies before his Annuity Starting Date, his surviving spouse shall be entitled to a Qualified Pre-retirement Survivor Annuity equal to 50 percent of the Participant\'s Accrued Benefit.\nSection 7.04 Required Distributions: If a Participant or Former Participant dies before payment of his Vested Accrued Benefit has commenced, the entire death benefit payable to the Beneficiary or surviving spouse shall be distributed within five years.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.preRetirementDeathBenefit.status).toBe('present');
+    expect(r.provisions.preRetirementDeathBenefit.value).toBe('QPSA for spouse; 50% accrued benefit');
+  });
+  it('reads the top-heavy minimum service and average compensation across line breaks', () => {
+    const r = scrapePlanText(
+      'Section 6.2 Top-Heavy Provisions: (b) Minimum Benefit: The minimum Pension for a Participant terminating employment at or after age sixty-five (65) shall be equal to the product of (1) 2% of his Average Monthly Compensation during\nhis five (5) highest-paid consecutive calendar years of Service multiplied by (2) each of the first ten (10) years\nof his Service in Plan Years beginning after December 31, 1983 in which the Plan is a Top-Heavy Plan.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.topHeavyAverageCompensation.value).toBe('Avg monthly: highest 5 consecutive yrs');
+    expect(r.provisions.topHeavyService.value).toBe('Top-heavy svc: first 10 yrs in top-heavy yrs');
+  });
+  it('reads a short-service factor written "fewer than ten (10) years"', () => {
+    const r = scrapePlanText(
+      'Section 6.1 Maximum Pension: If the Participant has fewer than ten (10) years of Service at Retirement, the applicable maximum shall be multiplied by a fraction, of which the numerator is his Service and the denominator is ten (10).',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.shortServiceFactor.status).toBe('present');
+    expect(r.provisions.shortServiceFactor.value).toContain('svc/10');
   });
 });
