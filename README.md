@@ -13,8 +13,8 @@ office use must therefore be a **single HTML file, opened directly
 **The office deliverable is `r5-generator.html` (repo root).** It is one
 self-contained file: CSS in `<style>`, JavaScript in one `<script>`,
 all data embedded. No build step, no dev server, no `fetch()`, no CDN,
-no external files, no ES modules, no external fonts (Public Sans falls
-back to system fonts). Double-click it to open it; it works offline.
+no external files, no ES modules, no external fonts (Helvetica Neue /
+Arial — no font is downloaded). Double-click it to open it; it works offline.
 
 **Use it like this:**
 
@@ -61,13 +61,31 @@ the office constraint. Do not give it to an office user as the app.
 
 ## Design
 
-The UI is built with the PBGC Design System
-(`ErChulo/pbgc-design-system`, `docs/DESIGN.md` v1.0.0 RC) — see
-`docs/PBGC_DESIGN_SYSTEM_DESIGN.md` and `docs/tailwind.config.js` in this
-repo. React + Vite + Tailwind CSS, with a Storybook workbench for the UI
-components. Do not invent a design; if the design system is missing a
-component or token the R5 generator needs, propose the update to the
-design system — do not change it unilaterally.
+The UI is built with the PBGC Design System v1.1.0 **draft**
+(`ErChulo/pbgc-design-system`, fetched 2026-11-08 — see
+`docs/PBGC_DESIGN_SYSTEM_DESIGN.md`, `docs/PBGC_DESIGN_SYSTEM_tokens.json`,
+`docs/PBGC_DESIGN_SYSTEM_tokens.css`, `docs/PBGC_DESIGN_SYSTEM_CRITIQUE.md`,
+`docs/PBGC_DESIGN_SYSTEM_OPEN_QUESTIONS.md`, `docs/PBGC_DESIGN_SYSTEM_CHANGELOG.md`
+in this repo). **v1.1.0 is a DRAFT for COLA and Section 508 review, not
+approved** (v1.0.0 was labelled "Approved / Release Candidate" while
+missing its color tokens). Single source of truth is `tokens/tokens.json`;
+Tailwind, GSAP, and lucide were removed upstream. Tokens now in use:
+brand blue #002D72 (Pantone 288 C), brand red #E4002B (accent only,
+never error), medium blue #004B8D (hover / focus ring), error #B3001B
+(darker than brand red, deliberately), warning #8A5700, medium green
+#008065; font "Helvetica Neue", Arial, sans-serif (Public Sans withdrawn
+— it contradicted the brand and could not load offline); H1 36px / H2
+28px / H3 22px / Body 16px / Small 14px; weights 400/700 only; 8-point
+spacing grid; radius 4px; focus outline 3px solid, offset 2px, never
+box-shadow; links always underlined; status never by color alone.
+The dark theme in v1.1.0 is provisional — do not ship without COLA
+approval — so the app has no dark theme. Do not invent a design; if the
+design system is missing a component or token the R5 generator needs,
+propose the update to the design system — do not change it unilaterally.
+Mapping choices made where the system is silent or the app predates it
+(see `OPEN_ITEMS.md` §8): status badges keep a pill radius, the app
+container stays 1000px (system container max is 1400px), cards do not
+get the factsheet card's 4px red top border (factsheet-specific).
 
 ## The deterministic scraper (v0.3.0)
 
@@ -147,10 +165,96 @@ vesting tables, and top-heavy provisions it used to miss on
 app-extracted text. See `docs/SCRAPER_PATTERNS.md` ("App-path fix
 2026-11-08 (v0.4.6)") and `OPEN_ITEMS.md` items 5 and 7.
 
+## Flexible JSON import (v0.4.7)
+
+The user has a dedicated OCR app whose output "would most likely
+contain" the R5 header metadata (plan name/number, case number,
+actuary, auditor, DOPT, DOTR, NOD/NOIT, BPD, DOBF, employer status,
+successor plan, plan assets, SPARR, funding status). Its JSON schema
+is **unknown** — the import does not assume one. It is built in
+`packages/module-1-r5/src/flexImport.js` (plain JS, `globalThis.R5FlexImport`,
+inlined into `r5-generator.html`) and wired into the dev reference too.
+
+How it works: paste or upload any JSON object (or array of objects).
+R5 schema JSON passes through unchanged, as before. Any other payload
+is mapped flexibly: nested objects are flattened with dot paths, keys
+are matched case-insensitively to header fields and the 61 provisions
+by a synonym table (`planName` / `plan_name` / "Plan Name", `dopt` /
+`dateOfPlanTermination`, and so on — the exact R5 field name always
+matches too). Dates are read as YYYY-MM-DD, MM/DD/YYYY, YYYYMMDD, or
+Month D, YYYY; numbers read `$`, commas, and `%`; case number and plan
+number stay text so leading zeros survive. A bare word is only a
+synonym when it is unambiguous — bare "vesting" does not map (vesting
+service vs vesting schedule), bare "disability" does not map
+(eligibility vs benefit), bare "lumpsum" does not map (consensual
+lump sum vs cash-out).
+
+Source tagging: when importing JSON (or uploading a document) the user
+tags the source type — Plan Document, Amendment, Restatement, TWG
+Memo, Trusteeship Agreement, cms-screens, PIP, Other. TWG Memo /
+Trusteeship Agreement is the **preferred** source for DOPT, DOTR, BPD,
+NOD, NOIT (per plan-summary-rules 08/03/2023 and the rates spreadsheet
+note) — recorded in the UI and in the import warnings, never a silent
+override. If two sources disagree on a header field, **neither value
+is kept** — the field is left empty and the conflict is shown in
+Review for the human to choose. A provision conflict marks the item
+ambiguous, like the scraper.
+
+Unmapped keys are **not dropped**: they are listed in Review as
+"unmapped — map to a field or ignore", with a per-key target dropdown
+(header fields + all 61 provisions). Applying a mapping saves it
+(`localStorage`, key `r5-flex-mappings`) so the next payload from the
+same OCR app maps automatically. Rates from a payload are accepted
+only with BCV add-in provenance (PPALSRATE / RATETIER / SPARR) —
+otherwise the rate stays null with a warning.
+
+Guardrails unchanged: the import is validated, the human reviews and
+approves, only approved JSON generates the .docx; no guessing, no LLM.
+A flexible-import draft may lack plan name, case number, or DOPT —
+Generate stays locked until those three header fields are filled in
+Review. Tests in `packages/module-1-r5/src/flexImport.test.ts`
+(flat JSON, nested JSON, synonyms, unmapped keys, saved mappings,
+conflicting header sources → ambiguous, rate without provenance
+rejected, preferred-source warnings).
+
+## PBGC header rates — confirmed provenance (v0.4.7)
+
+The header rates file is confirmed by the user (2026-11-08): **"Yes!
+Thats the header rates file"** — `pbgc-rates-r5-header-v1.1.2.xlsx`
+(Drive ID `1zNYooy2xfot0JKyTZDyXZmWLd7UpKSZ2`, modified 2026-10-29).
+Its formulas are the **confirmed provenance mapping** for the R5
+header rates, not candidates — see `docs/RATES_PROVENANCE.md`:
+
+- Lump-sum segments = `PPALSRATE(lookupDate, stabilityPeriod,
+  lookbackPeriod, planAnniv, segment 1/2/3)`; lookupDate = first day
+  of the month following DOPT; standard stability `"M"`; lookback `1`.
+- Annuity = `RATETIER("N", DOPT, "SEL"/"DUR"/"ULT")`.
+- SPARR = `SPARR(TID, UNGB)`; TID derived: 4041(c) → last NOIT
+  issuance date, 4042 → NOD date else 4042 authorization date.
+- Preferred source for DOPT, DOTR, BPD, NOD, NOIT: TWG Memo /
+  Trusteeship Agreement (per the spreadsheet's source note and
+  plan-summary-rules 08/03/2023).
+
+**Data Dictionary 1.10.xlsm is NOT the helper file** — the user
+corrected that explicitly (2026-11-08). It happens to contain a sheet
+"ATPBGC Functions" (a 127-row catalog of the add-in functions), but it
+is not the rates file. Do not present it as such.
+
+The schema (`schema/r5.schema.json`, `definitions.rateProvenanceEntry`)
+accepts only the three confirmed function names, as a single entry or
+an array, and the app (`packages/module-1-r5/src/types.ts`,
+`generate.ts`, and the plain-JS copies in `r5-generator.html`) prints
+one provenance line per entry under the rates table, else the
+CALCULATED marker. **No rates calculator is built** — the ATPBGC add-in
+is Windows/Excel desktop software reading a live Oracle DB; it cannot
+run inside the single HTML file. Rates arrive with provenance (function
++ inputs + date) or are run by the user in Excel first.
+
 ## Status
 
-v0.4.6 — app-path recall fix (2026-11-08). `r5-generator.html` is the
-office deliverable: the whole app in one file (573,636 bytes), verified
+v0.4.7 — design-system v1.1.0 styles, flexible JSON import, confirmed
+rates provenance (2026-11-08). `r5-generator.html` is the office
+deliverable: the whole app in one file (624,808 bytes), verified
 locally (JS syntax checked with Node; 0 `fetch(`/`<script src`/`<link`;
 the only URLs in the file are OOXML namespace URIs inside the .docx
 writer, not network fetches; the generated .docx opened with
@@ -158,27 +262,37 @@ python-docx and checked for plan name + number, case number, provision
 values, the CALCULATED rate marker, and the 3-column rule; the scraper
 was run from the HTML file's own inlined code in Node and gave the
 same recall as the dev tests — St. Rose 39/0/15/7, Blond 41/0/19/1 on
-app-extracted text). 76 tests pass, 0 fail. A rebuild script now lives
-in the repo so the single file is not rebuilt from memory:
-`scripts/build_single_file.py` (replaces the lexicon / scraper /
-extractor regions with the current source files; the app code and the
-vendored compromise.js are left untouched).
+app-extracted text; the flexible import was driven end to end through
+the HTML file's own inlined code in Node — flat/nested OCR-style
+payloads, unmapped keys, header conflict → empty field, manual mapping
+remembered and re-applied on re-import). 95 tests pass, 0 fail. A
+rebuild script lives in the repo so the single file is not rebuilt
+from memory: `scripts/build_single_file.py` (replaces the lexicon /
+scraper / extractor / flex-import regions with the current source
+files; the app code and the vendored compromise.js are left untouched).
 
 What works in `r5-generator.html`: stepper Upload → Scrape → Review →
 Generate → Download with locked steps, first-run welcome + guided tour
 + Help centre, synthetic Riverbend demo case (3 documents, 61 items,
 1 deliberately ambiguous item), review queue with approve/edit/reject
 and a generate gate, JSON import validated with a plain-JS validator
-(no ajv), downloadable scraper prompt, Module 0 classification from
+(no ajv) — now also a **flexible import** for OCR-app JSON payloads
+(synonym mapping, source tagging, unmapped keys to map or ignore,
+mappings remembered, header conflicts never silently resolved),
+downloadable scraper prompt, Module 0 classification from
 file name / extracted text, deterministic scraper (compromise.js +
 PBGC lexicon) over uploaded (.docx/.pdf/.txt/.md) or pasted text,
 document text extraction (.docx + minimal PDF, no OCR), and **real
 client-side .docx generation with no libraries** — a minimal stored-ZIP
 writer (CRC-32, no compression) builds a valid .docx (11-row header,
 rates table, 78-row provisions table per block of ≤ 3 documents).
+The UI uses the PBGC Design System v1.1.0 draft tokens (brand blue
+#002D72, Helvetica Neue / Arial, 4px radius, 3px focus outline);
+v1.1.0 is a draft for COLA / Section 508 review, not approved.
 
 What does not work yet: see `OPEN_ITEMS.md` — no BCV add-in function
-is called (rates are marked CALCULATED with provenance required), the
+is called (rates are marked CALCULATED with provenance required; the
+provenance mapping is confirmed, the calculator is not built), the
 draft schema has one answer per provision (not per document), no OCR
 (scanned image-only PDFs have no text layer), and the latest-version
 check on the three shell copies is still open.

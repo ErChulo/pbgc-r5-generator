@@ -7,11 +7,12 @@ The HTML is one <script> with embedded regions, in order:
   2. lexicon.js   (packages/module-1-r5/src/lexicon.js)
   3. scrape.js   (packages/module-1-r5/src/scrape.js)
   4. extract.js  (packages/module-1-r5/src/extract.js)
-  5. app code    (the rest of the HTML — never touched by this script)
+  5. flexImport.js (packages/module-1-r5/src/flexImport.js)
+  6. app code    (the rest of the HTML — never touched by this script)
 
 Each region starts at a unique marker line (the first line of its source
 file) and ends just before the next region's marker. This script replaces
-regions 2–4 with the current source files and leaves everything else
+regions 2–5 with the current source files and leaves everything else
 byte-for-byte identical. Run from the repo root:
 
   python3 scripts/build_single_file.py [--version V]
@@ -28,11 +29,13 @@ HTML = ROOT / "r5-generator.html"
 LEXICON = ROOT / "packages/module-1-r5/src/lexicon.js"
 SCRAPE = ROOT / "packages/module-1-r5/src/scrape.js"
 EXTRACT = ROOT / "packages/module-1-r5/src/extract.js"
+FLEXIMPORT = ROOT / "packages/module-1-r5/src/flexImport.js"
 
 MARKERS = [
     ("lexicon", "// PBGC lexicon / \"world objects\" for compromise.js.", LEXICON),
     ("scrape", "// Deterministic R5 scraper — plain JavaScript, no modules, no fetch.", SCRAPE),
     ("extract", "// Document text extraction — plain JavaScript, no modules, no fetch,", EXTRACT),
+    ("flexImport", "// Flexible JSON import — plain JavaScript, no modules, no fetch.", FLEXIMPORT),
 ]
 APP_MARKER = "/* R5 Generator v"
 
@@ -57,7 +60,7 @@ def main() -> int:
     app_start = html.index(APP_MARKER)
 
     ordered = sorted(starts.items(), key=lambda kv: kv[1])
-    if not (ordered[0][1] < ordered[1][1] < ordered[2][1] < app_start):
+    if not (ordered[0][1] < ordered[1][1] < ordered[2][1] < ordered[3][1] < app_start):
         print("ERROR: regions out of order", file=sys.stderr)
         return 1
 

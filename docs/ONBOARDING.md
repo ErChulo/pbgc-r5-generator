@@ -9,9 +9,9 @@ JSON) produces a wrong work product. So the app must show the user
 around, not leave them to discover it.
 
 This is a design requirement, not a nice-to-have. It is built with the
-PBGC Design System (Public Sans, PBGC Blue #003366 / #035087, accent
-#0056b3, 44×44px touch targets, 3px focus outline, Section 508 /
-WCAG 2.1 AA & AAA).
+PBGC Design System v1.1.0 draft (Helvetica Neue / Arial, PBGC Blue
+#002D72, focus ring #004B8D, 44×44px touch targets, 3px focus outline,
+Section 508 / WCAG 2.2 AA target).
 
 ## 1. First-run welcome (shown once, skippable, re-openable)
 
@@ -36,9 +36,11 @@ Tour stops, in order:
 1. **Upload documents** — where plan documents, amendments, and
    restatements go. What formats are accepted. That the documents are
    classified first (Module 0).
-2. **Scraper** — the two ways to get JSON: the app's own deterministic
-   scraper, or "Download scraper prompt" to use an LLM and feed the
-   JSON back in.
+2. **Scraper** — the three ways to get JSON: the app's own deterministic
+   scraper, "Download scraper prompt" to use an LLM and feed the JSON
+   back in, or import a JSON payload from your OCR app (Step 2 → pick
+   the source type, paste or upload the JSON — keys are matched by
+   name, unmapped keys are listed in Review to map or ignore).
 3. **Review queue** — the 61 items, each with status (present / N/A /
    missing / ambiguous), citation, and audit. Approve, edit, or reject
    each one. Nothing generates until every item is approved or marked N/A.
@@ -80,9 +82,10 @@ A Help screen, reachable from the top bar at all times, with:
 
 - The 2-minute tour (re-runnable).
 - Short step-by-step guides, one per task: "Upload your first plan
-  document", "Use the scraper prompt with an LLM", "Review the 61
-  items", "Generate your first R5".
-- A glossary: R5, DOPT, BPD, DOTR, NOD, NOIT, SPARR, BCV, PA_AMB.
+  document", "Use the scraper prompt with an LLM", "Import an OCR-app
+  JSON payload", "Review the 61 items", "Generate your first R5".
+- A glossary: R5, DOPT, BPD, DOTR, NOD, NOIT, SPARR, BCV, PA_AMB,
+  TWG Memo, Trusteeship Agreement, OCR payload.
 - "What's new" notes when a feature is added, so a returning user is
   not surprised.
 

@@ -24,6 +24,7 @@ import {
 import { blockDocuments, citationCode, headerPlanNameCell } from './columns';
 import { PROVISION_ROWS } from './provisionRows';
 import type { ProvisionAnswer, R5Json } from './types';
+import { rateProvenanceEntries, rateProvenanceFor } from './types';
 
 export const RATE_NOT_CALCULATED =
   'CALCULATED — BCV add-in function, provenance required';
@@ -52,11 +53,24 @@ function fmt(value: string | number | null | undefined): string {
   return String(value);
 }
 
-function rateText(rate: number | null | undefined, prov: R5Json['coverPage']['rateProvenance']): string {
+function rateText(
+  rate: number | null | undefined,
+  prov: R5Json['coverPage']['rateProvenance'],
+  fn: 'PPALSRATE' | 'RATETIER',
+): string {
   if (rate === null || rate === undefined) return RATE_NOT_CALCULATED;
-  if (!prov) return RATE_NOT_CALCULATED;
-  const inputs = prov.inputs ? `, inputs: ${prov.inputs}` : '';
-  return `${rate}% (BCV add-in: ${prov.function}${inputs})`;
+  const entry = rateProvenanceFor(prov, fn);
+  if (!entry) return RATE_NOT_CALCULATED;
+  const inputs = entry.inputs ? `, inputs: ${entry.inputs}` : '';
+  return `${rate}% (BCV add-in: ${entry.function}${inputs})`;
+}
+
+/** One provenance line per entry, for the paragraph under the rates table. */
+export function rateProvenanceLines(prov: R5Json['coverPage']['rateProvenance']): string[] {
+  return rateProvenanceEntries(prov).map(
+    (e) =>
+      `PBGC rates calculated by BCV add-in function ${e.function}${e.inputs ? ` (inputs: ${e.inputs})` : ''}${e.appliesTo ? ` — ${e.appliesTo}` : ''}.`,
+  );
 }
 
 /** One provision cell, STE 100 style: the minimal value string, then —
@@ -109,8 +123,8 @@ function ratesTable(data: R5Json): Table {
   const c = data.coverPage;
   const prov = c.rateProvenance ?? null;
   return table([
-    row([cell('PBGC Lump Sum Rates:', true), cell(`Immediate Rate: ${rateText(c.pbgcLumpSumImmediateRate, prov)}`), cell('PBGC Annuity Rates:', true), cell(rateText(c.pbgcAnnuityRate, prov))]),
-    row([cell('PBGC Lump Sum Rates:', true), cell(`Deferral Rate: ${rateText(c.pbgcLumpSumDeferralRate, prov)}`), cell('PBGC Annuity Rates:', true), cell('')]),
+    row([cell('PBGC Lump Sum Rates:', true), cell(`Immediate Rate: ${rateText(c.pbgcLumpSumImmediateRate, prov, 'PPALSRATE')}`), cell('PBGC Annuity Rates:', true), cell(rateText(c.pbgcAnnuityRate, prov, 'RATETIER'))]),
+    row([cell('PBGC Lump Sum Rates:', true), cell(`Deferral Rate: ${rateText(c.pbgcLumpSumDeferralRate, prov, 'PPALSRATE')}`), cell('PBGC Annuity Rates:', true), cell('')]),
     row([cell('PBGC Lump Sum Rates:', true), cell(''), cell('PBGC Annuity Rates:', true), cell('')]),
   ]);
 }
@@ -167,12 +181,11 @@ export function buildR5Document(data: R5Json): Document {
     ratesTable(data),
   ];
 
-  if (data.coverPage.rateProvenance) {
-    children.push(
-      new Paragraph({
-        text: `PBGC rates calculated by BCV add-in function ${data.coverPage.rateProvenance.function}${data.coverPage.rateProvenance.inputs ? ` (inputs: ${data.coverPage.rateProvenance.inputs})` : ''}.`,
-      }),
-    );
+  const provLines = rateProvenanceLines(data.coverPage.rateProvenance);
+  if (provLines.length > 0) {
+    provLines.forEach((line) => {
+      children.push(new Paragraph({ text: line }));
+    });
   } else {
     children.push(
       new Paragraph({

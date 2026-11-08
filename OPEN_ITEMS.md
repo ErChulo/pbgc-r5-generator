@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.4.6 single-file build)
+# Open items — R5 Generator (v0.4.7 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -11,10 +11,10 @@ an SPA in one file, no build step, no dev server, no `fetch()`, no CDN,
 no external files, no ES modules, no external fonts.
 
 The office deliverable is `r5-generator.html` at the repo root
- (v0.4.6). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
+ (v0.4.7). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
 repo as **development reference only** and is NOT the office
-deliverable. Public Sans falls back to system fonts in the single file
-— no font is downloaded, by design.
+deliverable. Helvetica Neue / Arial in the single file — no font is
+downloaded, by design (PBGC Design System v1.1.0 draft).
 
 ## 1. Which Plan Summary shell is the latest? (OPEN)
 
@@ -69,8 +69,8 @@ On the synthetic test text: 38 present, 0 ambiguous, 14 N/A, 9 missing
 EEC, no PIA offset, no covered-comp integration, no additional
 provisions). Patterns are in `docs/SCRAPER_PATTERNS.md`.
 
-**Recall fix (2026-11-08, rebuilt into `r5-generator.html`, not yet
-pushed):** on the two sample plan documents the scraper went from
+**Recall fix (2026-11-08, rebuilt into `r5-generator.html`, pushed as
+commit c93afe66):** on the two sample plan documents the scraper went from
 unusable to reviewable — St. Rose 13 present / 1 ambiguous / 5 N/A /
 42 missing → **39 / 0 / 15 / 7**; Blond 17 / 5 / 0 / 40 → **41 / 0 /
 19 / 1**. Failure classes fixed: multi-line provisions (paragraph
@@ -90,7 +90,7 @@ pre-retirement death benefit). Full detail in
 tests added in `scrape.test.ts` (76 tests pass total, 0 fail).
 
 **App-path fix (2026-11-08, v0.4.6, rebuilt into
-`r5-generator.html`, not yet pushed):** the recall numbers above were
+`r5-generator.html`, pushed as commit 580cc9f3):** the recall numbers above were
 measured on **pdftotext** text. Re-running the scraper on the app's
 own extractor output showed worse recall (St. Rose: actuarial
 equivalence missing, 10 missing, 2 ambiguous; Blond: 6 missing, 2
@@ -144,13 +144,34 @@ What it still fails at (honest list):
   for human review.
 - **.docx/.pdf text**: now extracted in the app — see item 7.
 
-## 6. PBGC rates have no BCV add-in call yet (NOT BUILT)
+## 6. PBGC rates — provenance CONFIRMED, no add-in call yet (CONFIRMED 2026-11-08)
 
-Rate cells in the generated .docx read "CALCULATED — BCV add-in function,
-provenance required" unless the JSON carries `coverPage.rateProvenance`.
-No BCV add-in function is called by this build, and no rate is invented.
-Wiring the real BCV function (with its DOPT-era inputs and provenance)
-is a later milestone.
+The header rates file is confirmed by the user: **"Yes! Thats the
+header rates file"** — `pbgc-rates-r5-header-v1.1.2.xlsx` (Drive ID
+`1zNYooy2xfot0JKyTZDyXZmWLd7UpKSZ2`, modified 2026-10-29). Its formulas
+are the confirmed provenance mapping (see `docs/RATES_PROVENANCE.md`):
+lump-sum segments = `PPALSRATE(lookupDate, stabilityPeriod,
+lookbackPeriod, planAnniv, segment 1/2/3)`, lookupDate = first day of
+the month following DOPT, standard stability `"M"`, lookback `1`;
+annuity = `RATETIER("N", DOPT, "SEL"/"DUR"/"ULT")`; SPARR =
+`SPARR(TID, UNGB)`; TID derived: 4041(c) → last NOIT issuance date,
+4042 → NOD date else 4042 authorization date. The schema accepts only
+those three function names (`definitions.rateProvenanceEntry`, single
+or array), and the app prints one provenance line per entry under the
+rates table, else the CALCULATED marker. Tests in `r5.test.ts`
+("BCV add-in rate provenance") assert the mapping, including that the
+schema rejects any other function name.
+
+**Data Dictionary 1.10.xlsm is NOT the helper file** — the user
+corrected that explicitly. It contains a sheet "ATPBGC Functions" (a
+127-row catalog), but it is not the rates file. Do not present it as
+such.
+
+No BCV add-in function is called by this build, and no rate is
+invented — no rates calculator is built, because the ATPBGC add-in is
+Windows/Excel desktop software reading a live Oracle DB and cannot run
+inside the single HTML file. Rates arrive with provenance (function +
+inputs + date) or are run by the user in Excel first.
 
 ## 7. Document text extraction (BUILT 2026-11-08 — v0.4.0)
 
@@ -204,11 +225,31 @@ What still does not work (honest list):
 
 ## 8. Design-system gaps found while building (SUGGESTIONS, not changes)
 
-The PBGC Design System (v1.0.0 RC) has no component for: a provisions
-table row with citation + status, a document-column block, a
-present / N/A / ambiguous / missing status badge, or a review
-approve/edit/reject control. These were built in this repo's components
-instead. Propose them to the design system; do not change it unilaterally.
+The PBGC Design System is now **v1.1.0 DRAFT for COLA and Section 508
+review, not approved** (fetched 2026-11-08; see
+`docs/PBGC_DESIGN_SYSTEM_DESIGN.md`, `docs/PBGC_DESIGN_SYSTEM_tokens.json`,
+`docs/PBGC_DESIGN_SYSTEM_CRITIQUE.md`, `docs/PBGC_DESIGN_SYSTEM_OPEN_QUESTIONS.md`).
+The R5 generator's styles were updated to v1.1.0 in v0.4.7 (brand blue
+#002D72, Helvetica Neue / Arial, 4px radius, 3px focus outline; Tailwind
+removed upstream — `docs/tailwind.config.js` in this repo is now a
+WITHDRAWN note, kept only so the dev-reference GUI still builds).
+Mapping choices made where the system is silent or the app predates it,
+recorded here rather than guessed silently:
+
+- Status badges keep a pill radius (999px) though the system radius
+  token is 4px — a pill reads as a status, a 4px box reads as a button.
+- The app container stays 1000px though the system container max is
+  1400px — the R5 workflow is a narrow form, not a full-width page.
+- Cards do not get the factsheet card's 4px red top border — that
+  border is factsheet-specific in the system.
+- No dark theme: the v1.1.0 dark theme is provisional and must not ship
+  without COLA approval.
+
+The system still has no component for: a provisions table row with
+citation + status, a document-column block, a present / N/A /
+ambiguous / missing status badge, or a review approve/edit/reject
+control. These were built in this repo's components instead. Propose
+them to the design system; do not change it unilaterally.
 
 ## 9. STE 100 minimal style (APPLIED 2026-11-08)
 
@@ -221,3 +262,46 @@ rewritten; no numbers, dates, ages, or meanings changed. Banned filler
 `r5.test.ts`. The 61 r5-items *questions* themselves still contain
 those phrases — they are the source questions, not values — and the
 scraper prompt names the banned phrases in order to forbid them.
+
+## 10. Flexible JSON import (BUILT 2026-11-08 — v0.4.7)
+
+`packages/module-1-r5/src/flexImport.js` (plain JS, `globalThis.R5FlexImport`,
+inlined into `r5-generator.html`, exported from the module index and
+wired into the dev reference's `App.tsx` import fallback) accepts any
+JSON payload from the user's dedicated OCR app, whose schema is
+unknown: R5 schema JSON passes through unchanged; flat or nested
+key-value payloads are mapped by a synonym table (case-insensitive,
+dot-path flattening; the exact R5 field name always matches). Dates
+and numbers are normalised only into the formats the app already
+uses; case/plan numbers stay text. Source tagging (Plan Document,
+Amendment, Restatement, TWG Memo, Trusteeship Agreement, cms-screens,
+PIP, Other); TWG Memo / Trusteeship Agreement is the preferred source
+for DOPT, DOTR, BPD, NOD, NOIT — a preference, never an override.
+Header conflicts leave the field empty for the human to choose;
+provision conflicts mark the item ambiguous. Unmapped keys are listed
+in Review with a per-key target dropdown and Apply / Ignore; applied
+mappings are saved (`localStorage`, `r5-flex-mappings`) and re-applied
+on the next payload. Rates need BCV provenance (PPALSRATE / RATETIER /
+SPARR) or stay null with a warning. A flex draft may lack plan name,
+case number, or DOPT — Generate stays locked until those three header
+fields are filled. Tests in `flexImport.test.ts`; end-to-end drive of
+the HTML file's own inlined code in Node (flat/nested payloads,
+unmapped keys, header conflict, manual mapping remembered and
+re-applied on re-import) passes.
+
+What it still does not do (honest list):
+- **The OCR app's real schema has never been seen.** The synonym
+  table covers the header fields and common provision names; a key
+  phrased differently will surface as unmapped, not guessed — that is
+  the design, but the first payload from the real app will need a
+  round of manual mapping.
+- **No per-document values yet** — a flex import writes one answer
+  per provision, same as the scraper (see item 4). Its `documentColumns`
+  entry is a single placeholder ("OCR JSON payload") unless the caller
+  supplies columns.
+- **No automatic re-import.** A saved mapping applies when the user
+  imports the next payload; nothing watches a folder or polls the OCR
+  app (it cannot — the office constraint forbids server calls).
+- **Bare ambiguous words stay unmapped by design** ("vesting",
+  "disability", "lumpsum") — the user maps them once and the mapping
+  is remembered.
