@@ -69,16 +69,71 @@ components. Do not invent a design; if the design system is missing a
 component or token the R5 generator needs, propose the update to the
 design system — do not change it unilaterally.
 
+## The deterministic scraper (v0.3.0)
+
+The scraper is built, in `packages/module-1-r5/src/scrape.js` (plain JS,
+no build step) with a PBGC lexicon in `lexicon.js`, and inlined into
+`r5-generator.html` together with **compromise.js 14.14.4** (MIT,
+vendored at `vendor/compromise-14.14.4.js`, loaded as browser global
+`window.nlp`). The library is inlined, not fetched — the single file
+stays offline and self-contained (493 KB total).
+
+How it works: the pasted or uploaded (.txt/.md) document text is split
+into sentences, each carrying the plan section it sits under.
+compromise.js shape patterns (`#Value years of service`, `age #Value`,
+`#Value percent of average compensation`, money, dates) plus
+deterministic regex rules (dates, fractions, written numbers like
+"fifty-fifth (55)" and "five hundred") propose one STE 100 minimal
+value per R5 item, with a citation code (`D1 §x sN` — section +
+sentence number, since pasted text has no page numbers) and a minimal
+audit trail. If compromise.js is absent, the same regex rules run
+alone (tested). No match → `missing` (never guessed). Two conflicting
+values → `ambiguous` with both in the note. An explicit "no such
+provision" sentence → `notApplicable`. The scraper proposes only —
+the review queue and the generate gate are unchanged.
+
+Verbiage sources: the two user-provided sample plan documents (St. Rose
+1985, Blonder Tongue 2006 — patterns only, no real plan identity in
+the demo) and the Defined Benefit Answer Book (theory chapters 6–10,
+18, 20–21, 23, 26–27). Patterns and short example phrases with
+document/section citations are recorded in `docs/SCRAPER_PATTERNS.md`.
+No long passages are copied into the repo.
+
+Honest precision on the synthetic test text (50 sentences, invented
+Riverbend-style paragraphs in varied wording mirroring the real
+documents): **38 present, 0 ambiguous, 14 notApplicable, 9 missing**
+of the 61 items. The 9 missing are genuinely un-evidenced in that
+text (no early-unreduced provision, no EEC, no PIA offset, no
+covered-compensation integration, no additional provisions) — that is
+correct behaviour, not a bug. A second corpus of verbatim-style
+St. Rose / Blond excerpts found 10–11 of the items it evidences,
+including the graded and cliff vesting tables and the 1/15–1/30
+reduction.
+
 ## Status
 
-v0.2.0 — single-file rebuild (2026-11-08). `r5-generator.html` is the
+v0.3.0 — deterministic scraper (2026-11-08). `r5-generator.html` is the
 office deliverable: the whole app in one file, verified locally
 (JS syntax checked with Node; the generated .docx opened with
 python-docx and checked for plan name + number, case number, provision
 values, the CALCULATED rate marker, and the 3-column rule on a
-7-document variant). One bug was found and fixed during verification:
+7-document variant; the scraper was run from the HTML file itself in
+Node and gave the same 38/0/14/9 result as the dev tests). One bug was
+found and fixed during verification:
 the ZIP writer's `push.apply` overflowed the call stack on the large
 `document.xml` — it now pushes bytes in chunks.
+
+What works in `r5-generator.html`: stepper Upload → Scrape → Review →
+Generate → Download with locked steps, first-run welcome + guided tour
++ Help centre, synthetic Riverbend demo case (3 documents, 61 items,
+1 deliberately ambiguous item), review queue with approve/edit/reject
+and a generate gate, JSON import validated with a plain-JS validator
+(no ajv), downloadable scraper prompt, Module 0 classification from
+file name / pasted text, deterministic scraper (compromise.js +
+PBGC lexicon) over pasted or .txt/.md text, and **real client-side
+.docx generation with no libraries** — a minimal stored-ZIP writer
+(CRC-32, no compression) builds a valid .docx (11-row header, rates
+table, 78-row provisions table per block of ≤ 3 documents).
 
 What works in `r5-generator.html`: stepper Upload → Scrape → Review →
 Generate → Download with locked steps, first-run welcome + guided tour
@@ -91,12 +146,12 @@ no libraries** — a minimal stored-ZIP writer (CRC-32, no compression)
 builds a valid .docx (11-row header, rates table, 78-row provisions
 table per block of ≤ 3 documents).
 
-What does not work yet: see `OPEN_ITEMS.md` — the deterministic scraper
-is a date-only stub, document text extraction from .docx/.pdf is not
-built, no BCV add-in function is called (rates are marked CALCULATED
-with provenance required), the draft schema has one answer per
-provision (not per document), and the latest-version check on the
-three shell copies is still open.
+What does not work yet: see `OPEN_ITEMS.md` — document text extraction
+from .docx/.pdf is not built (paste text or use .txt/.md), no BCV
+add-in function is called (rates are marked CALCULATED with provenance
+required), the draft schema has one answer per provision (not per
+document), and the latest-version check on the three shell copies is
+still open.
 
 v0.1.0 (Vite/Node walking skeleton, `apps/r5-gui/`, `packages/`) is
 kept in the repo as development reference only. It does not meet the

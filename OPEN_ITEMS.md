@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.2.0 single-file build)
+# Open items — R5 Generator (v0.3.0 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -11,7 +11,7 @@ an SPA in one file, no build step, no dev server, no `fetch()`, no CDN,
 no external files, no ES modules, no external fonts.
 
 The office deliverable is `r5-generator.html` at the repo root
-(v0.2.0). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
+ (v0.3.0). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
 repo as **development reference only** and is NOT the office
 deliverable. Public Sans falls back to system fonts in the single file
 — no font is downloaded, by design.
@@ -57,12 +57,36 @@ of each block. A real R5 needs per-document provision values (e.g. the
 formula before and after an amendment). Fixing this is a schema change
 (additive: v1.1.0) — it must not be worked around by inventing values.
 
-## 5. Deterministic scraper is a stub (NOT BUILT)
+## 5. Deterministic scraper (BUILT 2026-11-08 — v0.3.0)
 
-`Run deterministic scraper` in the GUI extracts document dates only.
-Full provision extraction (section headings, regex, compromise.js with a
-PBGC lexicon) is not built yet. Until then, provision JSON comes from the
-downloadable scraper prompt (LLM proposal → human review) or a JSON import.
+`Run deterministic scraper` now reads pasted or uploaded (.txt/.md)
+document text with compromise.js 14.14.4 (inlined) + a PBGC lexicon and
+proposes one STE 100 value per item, with citation and minimal audit.
+On the synthetic test text: 38 present, 0 ambiguous, 14 N/A, 9 missing
+(the 9 are genuinely un-evidenced — no early-unreduced provision, no
+EEC, no PIA offset, no covered-comp integration, no additional
+provisions). Patterns are in `docs/SCRAPER_PATTERNS.md`.
+
+What it still fails at (honest list):
+- **Cash balance** (items 26–31): rules exist from DB Answer Book
+  ch. 18 phrasing, but no cash-balance text was in either sample plan
+  document, so the rules are untested against real cash-balance
+  wording. A document with a cash-balance formula may return missing
+  instead of a value — it will not guess.
+- **Unit-benefit formulas** (Blond §5.01, "$42.00 … $210.00" table by
+  period): the rule returns "Unit benefit $X per yr credited svc
+  (table)" from the first table row only; the full period table is
+  not captured.
+- **Per-document values**: the scraper runs once per document and
+  merges (later documents fill missing fields; a conflict marks the
+  item ambiguous), but the schema still holds one answer per
+  provision — see item 4. A value that changed by amendment is
+  flagged ambiguous, not stored per document.
+- **OCR noise**: the sample documents are scans. Ligatures, curly
+  quotes, hyphenation, and written numbers are normalised, but a
+  badly OCR'd sentence simply fails to match and is reported missing
+  for human review.
+- **.docx/.pdf text**: still not extracted — see item 7.
 
 ## 6. PBGC rates have no BCV add-in call yet (NOT BUILT)
 
@@ -76,7 +100,7 @@ is a later milestone.
 
 Upload classifies files from their file names only (Module 0 stub).
 Reading text out of uploaded .docx / .pdf files is not built yet.
-In the single-file app (v0.2.0), text is read from .txt / .md files
+In the single-file app  (v0.3.0), text is read from .txt / .md files
 only (FileReader, local only); .docx / .pdf files are classified from
 the file name only, and the user can paste document text instead. This
 limitation is stated in the app's Upload step and in its Help centre.
