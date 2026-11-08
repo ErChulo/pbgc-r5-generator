@@ -453,6 +453,110 @@ cause, not per document:
 | 48–50 Mandatory EEC | missing — "mandatory" occurs once, in a Form 5300 question, not a provision | N/A ("No contributions are required", §9.01) |
 | 53 Top-heavy minimum applies to key | missing — "Non-Key" does not appear in §6.2; §6.2(b) states the minimum for "a Participant" without restricting it | present ("Non-key only", §20.03) |
 
+## Start-date fix 2026-11-08 (v0.4.8) — items 7 and 10
+
+The old item-7 rule matched exactly one phrasing in one sentence
+("normal retirement" + "first day of the (calendar) month coinciding
+with or next following") and returned the HARDCODED value "1st day of
+month after age 65". It missed four classes of real wording, and the
+hardcoded age was wrong for any plan whose Normal Retirement Age is
+not 65 (St. Rose item 6 itself reads "Age 65; or 10th yr
+participation, if later"). Item 10 had the same shape, hardcoded "1st
+day of month after early retirement".
+
+### Failure classes now covered
+
+1. **The NRD definition form.** Blond §1.38: '"Normal Retirement
+   Date" shall mean the first day of the month coincident with or
+   next following a Participant's Normal Retirement Age' — note
+   "coincident", not "coinciding". The rule now reads a definition
+   sentence ("shall mean" / "means") with a first-day rule, accepting
+   "coincident" as well as "coinciding", "following" as well as
+   "next following", and "calendar month".
+2. **Commencement with no first-day phrase.** "Payment of the Normal
+   Retirement Benefit shall commence as of his Normal Retirement
+   Date" (Blond §4.01) and "benefits shall commence on the
+   Participant's Normal Retirement Date" state the start without a
+   first-day rule. These are now INFERRED (see below), never
+   silently treated as a direct quotation.
+3. **The date split across two sentences.** The NRD definition states
+   the rule; the NRA definition (Blond §1.37) or item 6 states the
+   age. A post-pass after the sentence rules fills the age from the
+   plan: item 6's resolved value in the same run, else the NRA
+   definition sentence — exactly one evidenced age, else the value
+   stays "1st day of month after NRA" for the human. The age is
+   never a constant: a plan with NRA 62 reads 62.
+4. **An early-retirement sentence masquerading as the normal rule.**
+   Blond §4.02's early start rule ("... the date he satisfies ...
+   (a) Attained the Age of forty-five (45) ("Early Retirement Age")
+   ... (d) Is within ten (10) years of his Normal Retirement Date")
+   mentions the Normal Retirement Date and carries a first-day rule,
+   so the old rule took its age 45 as the normal start age. The
+   item-7 rule now rejects any sentence containing "early
+   retirement" unless it is itself an NRD definition. (The old
+   hardcoded 65 accidentally masked this: the wrong sentence gave
+   the right number.)
+5. **OCR noise in the stock phrase.** Blond §1.38 on app-extracted
+   text reads "the first of day the month coincident with or next
+   following" (words swapped). `firstDayRuleKind` normalises the
+   known variants ("first of day the month", "first of the month",
+   "1st day of the month") to the canonical phrase before matching.
+   The normalisation affects only the match, never the stored text
+   or the value.
+
+### The inference rule, and how it is flagged
+
+When the plan states benefits commence ON the (Normal / Early)
+Retirement Date (or the date is defined) but no first-day-of-month
+rule exists anywhere in the document, the post-pass infers the start
+date: value "On Normal Retirement Date (age 65)" / "On Early
+Retirement Date (age 55)", status present, note
+"Inferred: benefits commence on the Normal Retirement Date; no
+first-day-of-month rule stated in the plan.", audit
+"inferred from D1 §x sN". The inference runs ONLY when no direct
+candidate exists, so a direct value and an inferred value can never
+collide into a false ambiguity. It never invents an age: the age
+comes only from the NRD/NRA definition or item 6 / 9 in the same
+document; with no evidenced age the value is "On Normal Retirement
+Date" with no age. Item 10 is treated the same way (early-retirement
+commencement + Early Retirement Date/Age definition + inference from
+item 9).
+
+### Age reading (root fix, shared)
+
+`ageServiceValue` could only read the ages 55 and 65 in word form
+("fifty-fifth" / "sixty-fifth") and could not read "(62nd) birthday"
+(the closing paren after the ordinal suffix). It now reads any
+tens + ordinal 1st–9th in word form ("sixty-second (62nd) birthday"
+→ 62) and any digit ordinal with the paren after the suffix
+("(65th) birthday"). The item-6 rule's hardcoded fallback ("age 65
+| sixty-fifth | sixtyfifth | sixty five" → "Age 65") is replaced
+by a general compound reader, and the first age pattern now tries
+the compound before the bare tens word, so "age sixty five" reads
+65, not 60. Regression tests in `scrape.test.ts` ("start-date rules
+(items 7 and 10)"): NRD definition with "coincident", St. Rose
+definition + commencement phrasings, inferred "On NRD (age 65)",
+NRA 62 reads 62 (never 65), ERD definition + early commencement,
+inferred "On ERD (age 55)", the Blond §4.02 early-age trap, and the
+OCR word-swap form.
+
+### Measured effect (app-extracted text, both documents)
+
+Recall totals unchanged: St. Rose 39 / 0 / 15 / 7, Blond 41 / 0 /
+19 / 1. Item 7 and item 10 values unchanged on both documents —
+St. Rose item 7 "1st day of month after age 65" (§Art 2), item 10
+"1st day of month after early retirement" (§4.2); Blond item 7 "1st
+day of month after age 65" (now cited from the §1.38 definition
+sentence, section label "Art I" — the old citation §5.02 was the
+§4.02 early-retirement sentence, misattributed by section; the §1.38
+heading line itself reads "1.3 8" in the OCR layer, so the section
+label stays "Art I" and the sentence number locates it), item 10
+"1st day of month after early retirement" (§5.02). The fix was
+verified end to end through the app's own merged path (St. Rose +
+Blond, Blond twice, Blond + shell): merged item 7 and item 10
+present in all three runs, and the generated .docx "b. Start Date:"
+row carries the merged item 7 value in every document column.
+
 ## What the scraper does NOT do
 - It reads .docx/.pdf text only through the app's extractor (v0.4.0,
   reading-order fix v0.4.6 — see `docs/EXTRACTION.md`);

@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.4.7 single-file build)
+# Open items — R5 Generator (v0.4.8 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -11,7 +11,7 @@ an SPA in one file, no build step, no dev server, no `fetch()`, no CDN,
 no external files, no ES modules, no external fonts.
 
 The office deliverable is `r5-generator.html` at the repo root
- (v0.4.7). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
+ (v0.4.8). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
 repo as **development reference only** and is NOT the office
 deliverable. Helvetica Neue / Arial in the single file — no font is
 downloaded, by design (PBGC Design System v1.1.0 draft).
@@ -48,7 +48,7 @@ Documents 4–6 go in a repeated provisions block underneath the first
 three, then 7–9, and so on. This build assumes the same chronological
 order (oldest three on top, next three underneath). Not yet confirmed.
 
-## 4. One approved answer per provision, not one per document (KNOWN GAP)
+## 4. One approved answer per provision, not one per document (KNOWN GAP — MECHANICS SPECIFIED BY USER 2026-11-08, NOT YET BUILT)
 
 The draft schema (`schema/r5.schema.json`) carries a single answer per
 provision field, not one answer per document column. The generator
@@ -56,6 +56,28 @@ therefore repeats the single approved value across the document columns
 of each block. A real R5 needs per-document provision values (e.g. the
 formula before and after an amendment). Fixing this is a schema change
 (additive: v1.1.0) — it must not be worked around by inventing values.
+
+User-specified mechanics (2026-11-08): each plan document / amendment /
+restatement gets its own column (D1, D2, D3 in the first block; D4–D6 in
+the repeated block underneath, etc.). The scraper runs per document, so
+each document produces its own 61 answers, each with its own citation
+(that document's section/sentence). The generator writes each document's
+own value into its own column. If document N's value is identical to
+document N−1's value, the cell says just the word "same" (lowercase, user
+confirmed 2026-11-08) AND keeps that document's own location reference
+(e.g. "same / D2 §5.02 s196") — the reader can verify the provision is
+unchanged and find it in that document. If it differs,
+the cell shows the new value + its own citation. "Same" is judged on the
+STE-100 minimized value string; if the scraper produced two different
+wordings for the same content, the reviewer can mark "Same" manually in
+review. A document with no such provision shows "N/A" (no citation); a
+document where the scraper found nothing shows "— missing —" for review,
+never guessed. Cross-document differences are NOT ambiguous — ambiguity
+is only within one document (two conflicting values in the same
+document). The first document's column always shows the full value.
+The review queue must become per-document (at least the differing items
+flagged). Build queued after the item-7 fix (v0.4.8) to avoid two builds
+editing scrape.js / the HTML at once.
 
 ## 5. Deterministic scraper (BUILT 2026-11-08 — v0.3.0; RECALL FIX 2026-11-08)
 
@@ -118,6 +140,33 @@ numbered section). Full detail in `docs/SCRAPER_PATTERNS.md`
 ("App-path fix 2026-11-08 (v0.4.6)"). Regression tests added in
 `scrape.test.ts` (10 new) and `extract.test.ts` (2 new: reading
 order, `Td` glyph-space units).
+
+**Start-date fix (2026-11-08, v0.4.8, rebuilt into
+`r5-generator.html`, not pushed):** items 7 and 10 (Normal / Early
+Retirement Start Date) no longer match a single phrasing with a
+hardcoded age 65. The rule now reads the NRD / ERD definition form
+("coincident" as well as "coinciding"), commencement sentences, and
+— when the plan states benefits commence ON the retirement date but
+no first-day rule exists anywhere — infers the start date, flagged
+in the note ("Inferred: …") and the audit ("inferred from D1 §x
+sN"), never inventing an age. The age is derived from the plan
+(item 6 / 9 or the NRA definition in the same run, via a post-pass),
+never a constant; `ageServiceValue` now reads any word-form ordinal
+age ("sixty-second (62nd) birthday" → 62) and the item-6 hardcoded
+65 fallback is gone. Two traps found while fixing: Blond §4.02's
+early start rule mentions the Normal Retirement Date and would have
+handed item 7 the Early Retirement Age 45 (the old hardcoded 65
+masked it), and Blond §1.38 reads "first of day the month" in the
+OCR layer (word swap — now normalised for matching). Recall
+unchanged on app-extracted text (St. Rose 39 / 0 / 15 / 7, Blond
+41 / 0 / 19 / 1); item 7 and item 10 values unchanged on both
+documents, and the merged two-document runs (St. Rose + Blond,
+Blond twice, Blond + shell) plus the generated .docx "b. Start
+Date:" row were verified end to end. Full detail in
+`docs/SCRAPER_PATTERNS.md` ("Start-date fix 2026-11-08 (v0.4.8)").
+Regression tests added in `scrape.test.ts` (8 new; 103 tests pass
+total, 0 fail). The build script's `--version` regex was also fixed
+(it matched only "v0.4", which would have produced "v0.4.8.7").
 
 Still missing after the fix (every one checked in the document text,
 not assumed): **St. Rose** — adoption date (no signature date),

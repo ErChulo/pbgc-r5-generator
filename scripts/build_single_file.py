@@ -76,8 +76,11 @@ def main() -> int:
     out = "".join(parts)
 
     if version:
-        out, n1 = re.subn(r"R5 Generator v0\.4(?= —)", lambda _: f"R5 Generator {version}", out)
-        out, n2 = re.subn(r"What\\u2019s new \\u2014 v0\.4", lambda _: f"What\\u2019s new \\u2014 {version}", out)
+        # Labels carry a patch number ("v0.4.7"), so the pattern must
+        # consume it — matching only "v0.4" would leave ".7" behind
+        # ("v0.4.8.7"). Fixed 2026-11-08 (v0.4.8 build).
+        out, n1 = re.subn(r"R5 Generator v0\.4(?:\.\d+)?(?= —)", lambda _: f"R5 Generator {version}", out)
+        out, n2 = re.subn(r"What\\u2019s new \\u2014 v0\.4(?:\.\d+)?", lambda _: f"What\\u2019s new \\u2014 {version}", out)
         if n1 != 2 or n2 != 1:
             print(f"ERROR: version labels replaced: footer/header={n1} (want 2), whats-new={n2} (want 1)", file=sys.stderr)
             return 1

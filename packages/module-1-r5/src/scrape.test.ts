@@ -95,6 +95,7 @@ describe('scraper on synthetic plan text (with compromise.js)', () => {
   });
   it('finds normal / early / late / deferred retirement', () => {
     expect(p.normalRetirementAgeService.value).toBe('Age 65; 5 yrs service');
+    expect(p.normalRetirementStartDate.value).toBe('1st day of month after age 65');
     expect(p.earlyReducedAgeService.value).toBe('Age 55; 10 yrs service');
     expect(p.earlyRetirementAdjustment.value).toContain('1/15');
     expect(p.earlyRetirementAdjustment.value).toContain('1/30');
@@ -136,6 +137,9 @@ describe('scraper on synthetic plan text (with compromise.js)', () => {
     expect(p.coveredCompensationIntegrated.status).toBe('notApplicable');
     expect(p.piaOffset.status).toBe('notApplicable');
     expect(p.mandatoryEECContributions.status).toBe('missing');
+    // The synthetic text names no Early Retirement Date and no early
+    // commencement rule, so item 10 is missing — never guessed.
+    expect(p.earlyRetirementStartDate.status).toBe('missing');
   });
   it('cites with minimal codes and no full document name in values', () => {
     const present = Object.values(p).filter((a: any) => a.status === 'present');
@@ -277,6 +281,92 @@ describe('scraper recall fixes', () => {
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.shortServiceFactor.status).toBe('present');
     expect(r.provisions.shortServiceFactor.value).toContain('svc/10');
+  });
+});
+
+// Start-date rules, items 7 and 10 (2026-11-08): the old rule matched
+// exactly one phrasing ("normal retirement" + "first day of the month
+// coinciding with or next following") and hardcoded the age 65. The new
+// rules read the NRD / ERD definition form ("coincident" as well as
+// "coinciding"), commencement sentences, and — when the plan states
+// benefits commence ON the retirement date but no first-day rule exists
+// anywhere — infer the start date, flagged, with the age taken from the
+// plan (item 6 / 9 or the definition), never a constant.
+describe('start-date rules (items 7 and 10)', () => {
+  it('reads item 7 from the NRD definition with "coincident" (Blond §1.38 form)', () => {
+    const r = scrapePlanText(
+      'Section 1.37 "Normal Retirement Age" shall mean the Age of a Participant on his sixty-fifth (65th) birthday.\n' +
+      'Section 1.38 "Normal Retirement Date" shall mean the first day of the month coincident with or next following a Participant\'s Normal Retirement Age.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalRetirementStartDate.status).toBe('present');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+    expect(r.provisions.normalRetirementStartDate.citation.section).toBe('1.38');
+  });
+  it('reads item 7 from the NRD definition despite OCR word-swap ("first of day the month", Blond app text)', () => {
+    const r = scrapePlanText(
+      'Section 1.37 "Normal Retirement Age" shall mean the Age of a Participant on his sixty-fifth (65th) birthday.\n' +
+      'Section 1.38 "Normal Retirement Date" shall mean the first of day the month coincident with or next following a Participant\'s Normal Retirement Age.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalRetirementStartDate.status).toBe('present');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+  });
+  it('reads item 7 from the St. Rose definition + commencement phrasings', () => {
+    const r = scrapePlanText(
+      'Section 2 Definitions: (q) Normal Retirement Date (or Age): The Participant\'s sixty-fifth (65) birthday or the tenth (10) anniversary of participation in the Plan, if later. Pension payments will begin the first day of the month coinciding with or next following the Normal Retirement Date. ' +
+      'Section 4.1 Payment of a Pension shall commence as of the first day of the month coinciding with or next following the Normal Retirement Date or actual Retirement, if later.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalRetirementStartDate.status).toBe('present');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+  });
+  it('infers item 7, flagged, when benefits commence ON the NRD with no first-day rule', () => {
+    const r = scrapePlanText(
+      'Section 1.37 "Normal Retirement Age" shall mean the Age of a Participant on his sixty-fifth (65th) birthday.\n' +
+      'Section 5.02 Normal Retirement Benefit shall commence as of his Normal Retirement Date, unless the Participant elects a later date.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const a = r.provisions.normalRetirementStartDate;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('On Normal Retirement Date (age 65)');
+    expect(a.note).toContain('Inferred:');
+    expect(a.audit[0]).toContain('inferred from D1');
+  });
+  it('derives the age from the plan: NRA 62 reads 62, never 65', () => {
+    const r = scrapePlanText(
+      'Section 1.37 "Normal Retirement Age" shall mean the Age of a Participant on his sixty-second (62nd) birthday.\n' +
+      'Section 1.38 "Normal Retirement Date" shall mean the first day of the month coincident with or next following a Participant\'s Normal Retirement Age.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalRetirementAgeService.value).toBe('Age 62');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 62');
+    expect(r.provisions.normalRetirementStartDate.value).not.toContain('65');
+  });
+  it('does not read the early-retirement age as the normal start age (Blond §4.02 form)', () => {
+    const r = scrapePlanText(
+      'Section 4.02 Early Retirement: A Participant who incurs a Termination of Employment prior to his Normal Retirement Date shall be eligible for an Early Retirement Benefit, as specified in Section 5.02, on the first day of the calendar month coincident with or next following the date he satisfies all of the following requirements: (a) Attained the Age of forty-five (45) ("Early Retirement Age"), and (b) Completed fifteen (15) Years of Credited Service, and (d) Is within ten (10) years of his Normal Retirement Date.\n' +
+      'Section 1.37 "Normal Retirement Age" shall mean the Age of a Participant on his sixty-fifth (65th) birthday.\n' +
+      'Section 1.38 "Normal Retirement Date" shall mean the first day of the month coincident with or next following a Participant\'s Normal Retirement Age.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+    expect(r.provisions.normalRetirementStartDate.value).not.toContain('45');
+    expect(r.provisions.earlyRetirementStartDate.value).toBe('1st day of month after early retirement');
+  });
+  it('reads item 10 from the ERD definition and from early commencement', () => {
+    const r = scrapePlanText(
+      'Section 3.2 Early Retirement. A Participant shall be eligible for Early Retirement if his employment is terminated on or after his fifty-fifth (55) birthday and after he has completed ten (10) or more years of Service.\n' +
+      'Section 1.40 "Early Retirement Date" shall mean the first day of the month coincident with or next following the date a Participant retires early.\n' +
+      'Section 5.02 Payment of the Early Retirement Benefit shall commence as of the first day of the calendar month coincident with or next following the date he retires early.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.earlyRetirementStartDate.status).toBe('present');
+    expect(r.provisions.earlyRetirementStartDate.value).toBe('1st day of month after early retirement');
+  });
+  it('infers item 10, flagged, when early benefits commence ON the ERD with no first-day rule', () => {
+    const r = scrapePlanText(
+      'Section 3.2 Early Retirement. A Participant shall be eligible for Early Retirement if his employment is terminated on or after his fifty-fifth (55) birthday and after he has completed ten (10) or more years of Service.\n' +
+      'Section 5.02 Payment of the Early Retirement Benefit shall commence as of the Participant\'s Early Retirement Date.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const a = r.provisions.earlyRetirementStartDate;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('On Early Retirement Date (age 55)');
+    expect(a.note).toContain('Inferred:');
+    expect(a.audit[0]).toContain('inferred from D1');
   });
 });
 

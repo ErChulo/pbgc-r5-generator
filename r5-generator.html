@@ -105,7 +105,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.4.7 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.4.8 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -416,20 +416,35 @@ function ageServiceValue(sent) {
   // Also: "his fifty-fifth (55) birthday", "on or after his 55th birthday".
   var age = null, yrs = null;
   // "sixty-five" must be tried before "sixty": "age sixty-five" otherwise
-  // matches the "sixty" prefix and reports 60.
-  var m = sent.lower.match(/age\s+(?:of\s+)?(sixty-five|forty-five|fifty-five|sixty|forty|fifty|\d+)\b/);
+  // matches the "sixty" prefix and reports 60. The same holds for the
+  // space form: "age sixty five" must read as the compound 65, not 60.
+  var m = sent.lower.match(/age\s+(?:of\s+)?((?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]?(?:one|two|three|four|five|six|seven|eight|nine)|sixty-five|forty-five|fifty-five|sixty|forty|fifty|\d+)\b/);
   if (m) age = numWord(m[1]);
   if (age === null) {
     m = sent.lower.match(/attained the age of (forty-five|fifty-five|sixty-five|sixty|fifty|\d+)/);
     if (m) age = numWord(m[1]);
   }
   if (age === null) {
-    m = sent.lower.match(/\(?(\d+)\)?\s*(?:st|nd|rd|th)\s+birthday/);
+    // "(62nd) birthday" / "(65th) birthday" / "62nd birthday": the
+    // closing paren may follow the ordinal suffix (Blond §1.37 reads
+    // "sixty-fifth (65th) birthday").
+    m = sent.lower.match(/\(?(\d+)\)?\s*(?:st|nd|rd|th)\)?\s+birthday/);
     if (m) age = parseInt(m[1], 10);
   }
   if (age === null) {
-    m = sent.lower.match(/(fifty-fifth|fifty fifth|fiftyfifth|sixty-fifth|sixty fifth|sixtyfifth)\s*(?:\(\d+\))?\s+birthday/);
-    if (m) age = m[1].indexOf('fifty') === 0 ? 55 : 65;
+    // Word-form ordinal birthday: "sixty-fifth (65) birthday",
+    // "sixty-second (62nd) birthday", "fifty fifth birthday",
+    // "sixtyfifth birthday" (OCR merged hyphen). Any tens + ordinal
+    // 1st–9th, read as a compound number — never a constant: a plan
+    // with NRA 62 must read 62, never 65.
+    m = sent.lower.match(/((?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth))\s*(?:\(\d+(?:st|nd|rd|th)?\))?\s+birthday/);
+    if (m) {
+      var card = m[1].toLowerCase()
+        .replace('first', 'one').replace('second', 'two').replace('third', 'three')
+        .replace('fourth', 'four').replace('fifth', 'five').replace('sixth', 'six')
+        .replace('seventh', 'seven').replace('eighth', 'eight').replace('ninth', 'nine');
+      age = numWord(card);
+    }
   }
   m = sent.lower.match(/(\d+|five|ten|fifteen|twenty)\s*(?:\(?\d+\)?\s*)?(?:or more\s+)?years? of (?:credited |vesting |benefit )?service/);
   if (m) yrs = numWord(m[1]);
@@ -454,6 +469,39 @@ function hoursValue(sent) {
   if (!m) return null;
   var period = sent.lower.match(/12-month|12 month|twelve-month|plan year|computation period/) ? '12-mo period' : null;
   return m[1] + ' hrs' + (period ? ' in ' + period : '');
+}
+
+// First-day-of-month start rule reader: "first day of the (calendar)
+// month coincident/coinciding with (or next following) X" / "first day
+// of the month (next) following X" / "first day of the month coincident
+// with X". Returns 'after' for the coincident-or-next-following and
+// following forms (the established rendering "1st day of month after
+// ..."), 'coincident' only for a bare coincident-with rule, or null.
+// "coincident" and "coinciding" are both accepted (Blond §1.38 uses
+// "coincident"), and so is "calendar month".
+function firstDayRuleKind(text) {
+  // OCR noise in the extracted text swaps or drops words in the stock
+  // phrase: Blond §1.38 reads "the first of day the month coincident
+  // with or next following" (words swapped). Normalise the known
+  // variants to the canonical phrase before matching — this only
+  // affects the match, never the stored text or the value.
+  var t = String(text || '')
+    .replace(/\bfirst of day the (calendar )?month\b/i, 'first day of the month')
+    .replace(/\bfirst of the (calendar )?month\b/i, 'first day of the month')
+    .replace(/\b1st day of the (calendar )?month\b/i, 'first day of the month');
+  if (/first day of the (?:calendar )?month\s+coincid\w+\s+with\s+or\s+next\s+following/i.test(t)) return 'after';
+  if (/first day of the (?:calendar )?month\s+(?:coincid\w+\s+with\s+or\s+)?next\s+following/i.test(t)) return 'after';
+  if (/first day of the (?:calendar )?month\s+following/i.test(t)) return 'after';
+  if (/first day of the (?:calendar )?month\s+coincid\w+\s+with/i.test(t)) return 'coincident';
+  return null;
+}
+
+// Age (digits) carried by a sentence's age reading, e.g. "Age 65; 5 yrs
+// service" -> 65. The age comes from the document, never a constant.
+function ageNumberFromValue(v) {
+  if (!v) return null;
+  var m = String(v).match(/Age (\d+)/);
+  return m ? parseInt(m[1], 10) : null;
 }
 
 // Actuarial-equivalence value reader, shared by the sentence rule
@@ -619,16 +667,47 @@ var RULES = [
       if (/tenth.*anniversary of participation/i.test(s.lower)) v += '; or 10th yr participation, if later';
       return { value: v };
     }
-    if (/age 65|sixty-fifth|sixtyfifth|sixty five/i.test(s.lower)) return { value: 'Age 65' };
+    // Word-form age with no digits anywhere ("age sixty-five",
+    // "Age sixty five", "age sixtyfive"): read the compound number,
+    // never a constant.
+    var wm = s.lower.match(/age\s+(?:of\s+)?(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]?(one|two|three|four|five|six|seven|eight|nine)\b/);
+    if (wm) return { value: 'Age ' + (numWord(wm[1]) + numWord(wm[2])) };
     return null;
   } },
-  // 7 Normal retirement start date
+  // 7 Normal retirement start date — direct forms:
+  // (a) the NRD DEFINITION: '"Normal Retirement Date" shall mean the
+  // first day of the month coincident with or next following a
+  // Participant's Normal Retirement Age' (Blond §1.38 — note
+  // "coincident", not "coinciding");
+  // (b) a commencement sentence: 'Payment ... shall commence as of the
+  // first day of the month coinciding with or next following the Normal
+  // Retirement Date' (St. Rose §4.1) or 'Pension payments will begin
+  // the first day of the month coinciding with or next following the
+  // Normal Retirement Date' (St. Rose §2(q)).
+  // The age is NOT a constant: it is read from the sentence when stated
+  // there, else left as "NRA" for the post-pass to fill from item 6 /
+  // the NRD definition in the same document. A plan with NRA 62 must
+  // read 62, never 65. Commencement "on the Normal Retirement Date"
+  // with no first-day phrase is NOT a direct hit — the post-pass infers
+  // it, flagged, so a direct value and an inferred value never collide
+  // into a false ambiguity.
   { field: 'normalRetirementStartDate', test: function (s) {
     if (!/normal retirement/i.test(s.lower)) return null;
-    if (/first day of the (calendar )?month (coincid\w+ with or )?next following/i.test(s.text)) {
-      return { value: '1st day of month after age 65' };
-    }
-    return null;
+    // An early-retirement sentence that merely mentions the Normal
+    // Retirement Date is NOT the normal start date: Blond §4.02's early
+    // start rule ("... the date he satisfies all of the following
+    // requirements: (a) Attained the Age of forty-five (45) ...
+    // (d) Is within ten (10) years of his Normal Retirement Date")
+    // would otherwise hand item 7 the Early Retirement Age, 45. The
+    // NRD definition itself is the exception: it defines the normal
+    // date even if the sentence also names an early date.
+    var isDefinition = /normal retirement date[^.!?]*\b(shall mean|means)\b/i.test(s.text);
+    if (/early retirement/i.test(s.lower) && !isDefinition) return null;
+    var kind = firstDayRuleKind(s.text);
+    if (!kind) return null;
+    var age = ageNumberFromValue(ageServiceValue(s));
+    var ref = age !== null ? 'age ' + age : 'NRA';
+    return { value: kind === 'coincident' ? '1st day of month coincident with ' + ref : '1st day of month after ' + ref };
   } },
   // 8 Early unreduced
   { field: 'earlyUnreducedAgeService', test: function (s) {
@@ -649,13 +728,23 @@ var RULES = [
     if (v) return { value: v };
     return null;
   } },
-  // 10 Early start date
+  // 10 Early start date — same treatment as item 7: the Early
+  // Retirement Date definition ('"Early Retirement Date" shall mean the
+  // first day of the month coincident with or next following ...') and
+  // early-retirement commencement sentences with a first-day rule
+  // (Blond §5.02: 'Payment of the Early Retirement Benefit shall
+  // commence as of the first day of the calendar month coincident with
+  // or next following ...'). The established value keeps the "early
+  // retirement" wording — the start is the first day of the month after
+  // the participant retires early, not automatically at the early
+  // retirement age — so no age is baked in here. Commencement "on the
+  // Early Retirement Date" with no first-day phrase is inferred by the
+  // post-pass, flagged, with the age from item 9 when evidenced.
   { field: 'earlyRetirementStartDate', test: function (s) {
     if (!/early retirement/i.test(s.lower) && !/early retirement/i.test(s.sectionText)) return null;
-    if (/first day of the (calendar )?month (coincid\w+ with or )?next following/i.test(s.text)) {
-      return { value: '1st day of month after early retirement' };
-    }
-    return null;
+    var kind = firstDayRuleKind(s.text);
+    if (!kind) return null;
+    return { value: kind === 'coincident' ? '1st day of month coincident with early retirement' : '1st day of month after early retirement' };
   } },
   // 11/12 Deferred vested
   { field: 'deferredVestedNormalAgeService', test: function (s) {
@@ -1888,6 +1977,91 @@ function scrapePlanText(text, opts) {
       candidates.vestingScheduleDeferred.push({ value: vt, note: null, sentence: sentences[0] || makeSentence('', null, 0) });
     }
   }
+  // --- start-date post-pass (items 7 and 10) ---
+  // (a) Derive the age from the plan. A direct item-7 value may carry a
+  // bare "NRA" (the NRD definition states the rule but not the age — the
+  // age lives in the NRA definition, Blond §1.37 / St. Rose §2(q)).
+  // Replace it with the age from item 6's candidates (or the block
+  // candidate for item 9), or from an NRA definition sentence, when
+  // exactly one age is evidenced in the document. The age is never a
+  // constant: a plan with NRA 62 must read 62. Conflicting ages mean no
+  // substitution — "NRA" stays, for the human to resolve.
+  // (b) Inference. If the plan states benefits commence ON the (Normal /
+  // Early) Retirement Date but no first-day-of-month rule exists
+  // anywhere, infer the start date from the commencement + the
+  // definition. An inferred value is flagged in the note and the audit
+  // ("inferred from D1 §x sN") so the human reviewer sees it is an
+  // inference, not a quotation — and it never invents an age: the age
+  // comes only from the definition or item 6 / 9 in the same document.
+  // The inference runs only when NO direct candidate exists, so a direct
+  // value and an inferred value can never collide into a false ambiguity.
+  function distinctAges(field) {
+    var ages = [];
+    function take(v) {
+      var a = ageNumberFromValue(v);
+      if (a !== null && ages.indexOf(a) < 0) ages.push(a);
+    }
+    (candidates[field] || []).forEach(function (c) { take(c.value); });
+    if (blockCandidates[field]) take(blockCandidates[field].value);
+    return ages;
+  }
+  function ageFromDefinition(dateRe) {
+    for (var i = 0; i < sentences.length; i++) {
+      var s = sentences[i];
+      if (!dateRe.test(s.lower)) continue;
+      if (!/shall mean|means|birthday|attainment of age/i.test(s.lower)) continue;
+      var a = ageNumberFromValue(ageServiceValue(s));
+      if (a !== null) return a;
+    }
+    return null;
+  }
+  function resolveRetirementAge(field, dateRe) {
+    var ages = distinctAges(field);
+    if (ages.length === 1) return ages[0];
+    if (ages.length > 1) return null; // conflicting ages: do not pick one
+    return ageFromDefinition(dateRe);
+  }
+  var nraAge = resolveRetirementAge('normalRetirementAgeService', /normal retirement (age|date)/);
+  var eraAge = resolveRetirementAge('earlyReducedAgeService', /early retirement (age|date)/);
+  if (nraAge !== null && candidates.normalRetirementStartDate) {
+    candidates.normalRetirementStartDate.forEach(function (c) {
+      c.value = String(c.value).replace(/\bNRA\b/g, 'age ' + nraAge);
+    });
+  }
+  function findStartDateEvidence(dateRe) {
+    var i, s;
+    // The definition itself first ("Normal Retirement Date shall mean ...").
+    for (i = 0; i < sentences.length; i++) {
+      s = sentences[i];
+      if (!dateRe.test(s.lower)) continue;
+      if (/shall mean|means/i.test(s.lower)) return s;
+    }
+    // Then a commencement sentence naming the date ("Payment ... shall
+    // commence as of his Normal Retirement Date"). Disability / death /
+    // survivor commencement is not a retirement start date.
+    for (i = 0; i < sentences.length; i++) {
+      s = sentences[i];
+      if (!dateRe.test(s.lower)) continue;
+      if (!/commence|payable as of|effective (on|as of)|shall begin|will begin/i.test(s.lower)) continue;
+      if (/disability|death|survivor|beneficiary/i.test(s.lower)) continue;
+      return s;
+    }
+    return null;
+  }
+  function inferStartDate(field, dateRe, age, onLabel) {
+    if ((candidates[field] && candidates[field].length) || blockCandidates[field]) return;
+    var ev = findStartDateEvidence(dateRe);
+    if (!ev) return;
+    var code = docCode + (ev.section ? ' §' + ev.section : '') + ' s' + (ev.index + 1);
+    candidates[field] = [{
+      value: 'On ' + onLabel + (age !== null ? ' (age ' + age + ')' : ''),
+      note: 'Inferred: benefits commence on the ' + onLabel + '; no first-day-of-month rule stated in the plan.',
+      sentence: ev,
+      audit: ['inferred from ' + code],
+    }];
+  }
+  inferStartDate('normalRetirementStartDate', /normal retirement date/, nraAge, 'Normal Retirement Date');
+  inferStartDate('earlyRetirementStartDate', /early retirement date/, eraAge, 'Early Retirement Date');
   // Document-level N/A: when a whole provision GROUP is absent from the
   // document, the honest answer is notApplicable, not missing. Only groups
   // whose trigger terms are entirely absent qualify; a single stray mention
@@ -1981,13 +2155,13 @@ function scrapePlanText(text, opts) {
     var first = cands[0];
     var cit = { document: docName, page: null, section: first.sentence.section, imageViewerDocumentNumber: null };
     if (distinct.length === 1) {
-      provisions[field] = { status: 'present', value: first.value, citation: cit, note: first.note || null, audit: [code(first.sentence)] };
+      provisions[field] = { status: 'present', value: first.value, citation: cit, note: first.note || null, audit: first.audit || [code(first.sentence)] };
     } else {
       provisions[field] = {
         status: 'ambiguous', value: first.value,
         citation: cit,
         note: distinct.slice(0, 2).join(' vs ') + ' — disagree; R1 Interpretations of Note.',
-        audit: cands.slice(0, 2).map(function (c) { return code(c.sentence); }),
+        audit: cands.slice(0, 2).map(function (c) { return (c.audit && c.audit[0]) || code(c.sentence); }),
       };
     }
   });
@@ -3065,7 +3239,7 @@ if (typeof globalThis !== 'undefined') {
   };
 }
 
-/* R5 Generator v0.4.7 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.4.8 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -3073,7 +3247,10 @@ if (typeof globalThis !== 'undefined') {
    equivalence, vesting tables, top-heavy). v0.4.7 restyles the UI to the
    PBGC Design System v1.1.0 draft, adds flexible JSON import for OCR-app
    payloads (R5FlexImport), and records the confirmed BCV add-in rate
-   provenance (PPALSRATE / RATETIER / SPARR, pbgc-rates-r5-header-v1.1.2.xlsx). */
+   provenance (PPALSRATE / RATETIER / SPARR, pbgc-rates-r5-header-v1.1.2.xlsx).
+   v0.4.8 fixes items 7 and 10 (start dates): NRD/ERD definition and
+   commencement phrasings, flagged inference when the plan only says
+   benefits commence on the retirement date, age derived from the plan. */
 var RATE_NOT_CALCULATED = "CALCULATED \u2014 BCV add-in function, provenance required";
 var STEPS = ["Upload", "Scrape", "Review", "Generate", "Download"];
 var STEP_DONE = [
@@ -3877,7 +4054,7 @@ function showHelp(){
     +'<li><strong>Try the demo first.</strong> Press Try the demo (top right). It loads an invented Riverbend plan \u2014 no upload needed \u2014 and takes you straight to Review.</li>'
     +'<li><strong>Import an OCR-app JSON payload.</strong> Step 2 \u2192 pick the source document type (TWG Memo, Trusteeship Agreement, cms-screens, PIP, or Other), paste or upload the JSON, and press Validate and import JSON. Keys are matched to R5 fields by name \u2014 flat or nested, synonyms included. Keys that match nothing are listed in Review: map each one to a field or Ignore it; a mapping you apply is remembered for the next payload. Rates are accepted only with BCV add-in provenance (PPALSRATE / RATETIER / SPARR). If two sources disagree on a header field, neither value is kept \u2014 you choose in Review.</li></ol>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
-    +'<h3>What\u2019s new \u2014 v0.4.7</h3><p class="small">Three things. (1) The UI now uses the PBGC Design System v1.1.0 draft tokens (brand blue #002D72, Helvetica Neue / Arial, 4px radius, 3px focus outline) \u2014 v1.1.0 is a draft for COLA / Section 508 review, not approved. (2) Flexible JSON import: paste or upload a JSON payload from your OCR app \u2014 flat or nested, any key names \u2014 and the app maps keys to R5 fields by synonym; unmapped keys are listed in Review to map or ignore, and your mappings are remembered. Source types include TWG Memo, Trusteeship Agreement, cms-screens, and PIP; header conflicts are never silently resolved. (3) The BCV add-in rate provenance is confirmed (pbgc-rates-r5-header-v1.1.2.xlsx): PPALSRATE for lump-sum segments, RATETIER for annuity rates, SPARR for SPARR \u2014 a rate without that provenance is never typed in. This version also fixes scraper recall on the app\u2019s own extracted text: the PDF reader now reassembles fragments in visual reading order (tables come out row by row, not column by column), and the scraper reads actuarial equivalence, vesting tables, and top-heavy provisions that it used to miss on app-extracted text. Document text extraction (v0.4, docs/EXTRACTION.md) is unchanged: .docx files are read as ZIPs and their paragraphs extracted; text-based PDFs are read with a minimal FlateDecode/Tj extractor \u2014 no pdf.js, no server, no OCR. A scanned image-only PDF has no text layer, so paste its text instead. Still a single HTML file: double-click to open, no install, no server, no internet. The Vite/Node app in the repo is development reference only. PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'
+    +'<h3>What\u2019s new \u2014 v0.4.8</h3><p class="small">Start dates fixed: items 7 and 10 (Normal / Early Retirement Start Date) now read the retirement-date definition (\u201ccoincident\u201d as well as \u201ccoinciding\u201d), commencement sentences, and \u2014 when the plan only says benefits commence on the retirement date \u2014 infer the start date, flagged as \u201cInferred:\u201d in Review so you can see it is an inference, not a quotation. The age comes from the plan itself: a plan with Normal Retirement Age 62 now reads 62, never 65. Recall on the two sample plans is unchanged. What v0.4.7 added: (1) The UI now uses the PBGC Design System v1.1.0 draft tokens (brand blue #002D72, Helvetica Neue / Arial, 4px radius, 3px focus outline) \u2014 v1.1.0 is a draft for COLA / Section 508 review, not approved. (2) Flexible JSON import: paste or upload a JSON payload from your OCR app \u2014 flat or nested, any key names \u2014 and the app maps keys to R5 fields by synonym; unmapped keys are listed in Review to map or ignore, and your mappings are remembered. Source types include TWG Memo, Trusteeship Agreement, cms-screens, and PIP; header conflicts are never silently resolved. (3) The BCV add-in rate provenance is confirmed (pbgc-rates-r5-header-v1.1.2.xlsx): PPALSRATE for lump-sum segments, RATETIER for annuity rates, SPARR for SPARR \u2014 a rate without that provenance is never typed in. This version also fixes scraper recall on the app\u2019s own extracted text: the PDF reader now reassembles fragments in visual reading order (tables come out row by row, not column by column), and the scraper reads actuarial equivalence, vesting tables, and top-heavy provisions that it used to miss on app-extracted text. Document text extraction (v0.4, docs/EXTRACTION.md) is unchanged: .docx files are read as ZIPs and their paragraphs extracted; text-based PDFs are read with a minimal FlateDecode/Tj extractor \u2014 no pdf.js, no server, no OCR. A scanned image-only PDF has no text layer, so paste its text instead. Still a single HTML file: double-click to open, no install, no server, no internet. The Vite/Node app in the repo is development reference only. PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'
     +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="primary" id="hTour">Take the 2-minute tour</button><button type="button" id="hWelcome">Show the welcome again</button><button type="button" id="hClose">Close</button></div>');
   $("hTour").addEventListener("click", function(){ hideOverlay(); startTour(); });
   $("hWelcome").addEventListener("click", function(){ hideOverlay(); showWelcome(); });
