@@ -10,7 +10,11 @@
 //     cells appear as their own lines, which is what the scraper wants).
 //   .pdf  — a MINIMAL extractor for text-based PDFs: it finds content
 //     streams, inflates FlateDecode streams, and reads Tj / TJ / ' / "
-//     text operators, using Tm/Td positions for line breaks. It handles
+//     text operators, using Tm/Td positions to rebuild lines in READING
+//     order (fragments are re-ordered by Tm y, then x, within each
+//     content stream — stream order is column order, not reading order,
+//     so a two-column table otherwise comes out as two separate columns;
+//     see orderFragsByLine). It handles
 //     literal strings (with PDF escapes and octal codes), hex strings
 //     (UTF-16BE when the bytes look like it, else WinAnsi/latin-1),
 //     and WinAnsi byte mapping. It does NOT do OCR: a scanned image-only
@@ -276,7 +280,16 @@ function parseHex(s, i) {
 }
 // Extract the strings (with their Tm x/y) from one decoded content stream.
 function parseContentStream(s) {
-  var frags = [], i = 0, x = 0, y = 0, inText = false;
+  var frags = [], i = 0, x = 0, y = 0, inText = false, fontSize = 12;
+  // Estimated width of shown text, in points: the text position advances
+  // by the string's width after each Tj/TJ, and a following Td is relative
+  // to that advanced position — not to the last Tm. Without advancing,
+  // a Td-placed word (OCR layers use Td for a small kerning nudge, e.g.
+  // "-30.273 -0.91 Td") lands ~30pt left of where it belongs and an
+  // x-sort then swaps it with the previous word ("derived Employer from").
+  // Td operands are unscaled text-space (glyph) units: 1 em = 1000, so
+  // the device displacement is tx * fontSize / 1000.
+  function estWidth(t) { return t.length * 0.5 * fontSize; }
   // Tokenise loosely: strings, arrays, numbers, names, operators.
   while (i < s.length) {
     var ch = s[i];
@@ -289,14 +302,14 @@ function parseContentStream(s) {
       // The operator follows: Tj, ', or " — look ahead.
       var rest = s.slice(i, i + 12);
       var op = /^\s*(Tj|'|")/.exec(rest);
-      if (op) { frags.push({ text: lit.text, x: x, y: y, nl: op[1] !== "Tj" }); i += op[0].length; }
+      if (op) { frags.push({ text: lit.text, x: x, y: y, nl: op[1] !== "Tj" }); x += estWidth(lit.text); i += op[0].length; }
       continue;
     }
     if (ch === "<" && s[i + 1] !== "<") {
       var hx = parseHex(s, i); i = hx.next;
       var rest2 = s.slice(i, i + 12);
       var op2 = /^\s*(Tj|'|")/.exec(rest2);
-      if (op2) { frags.push({ text: hx.text, x: x, y: y, nl: op2[1] !== "Tj" }); i += op2[0].length; }
+      if (op2) { frags.push({ text: hx.text, x: x, y: y, nl: op2[1] !== "Tj" }); x += estWidth(hx.text); i += op2[0].length; }
       continue;
     }
     if (ch === "[") {
@@ -311,18 +324,41 @@ function parseContentStream(s) {
       }
       i = j + 1; // past the closing ']'
       var after = s.slice(i, i + 12);
-      if (/^\s*TJ/.test(after)) { frags.push({ text: parts.join(""), x: x, y: y, nl: false }); i += after.match(/^\s*TJ/)[0].length; }
+      if (/^\s*TJ/.test(after)) { frags.push({ text: parts.join(""), x: x, y: y, nl: false }); x += estWidth(parts.join("")); i += after.match(/^\s*TJ/)[0].length; }
       continue;
     }
     // Tm: six numbers then Tm — track the text position.
     var tm = /^([\d.+-]+)\s+([\d.+-]+)\s+([\d.+-]+)\s+([\d.+-]+)\s+([\d.+-]+)\s+([\d.+-]+)\s+Tm/.exec(s.slice(i, i + 120));
-    if (tm) { x = parseFloat(tm[5]); y = parseFloat(tm[6]); i += tm[0].length; continue; }
-    // Td / TD: relative move.
+    if (tm) { x = parseFloat(tm[5]); y = parseFloat(tm[6]); fontSize = parseFloat(tm[4]) || fontSize; i += tm[0].length; continue; }
+    // Td / TD: relative move, in glyph-space units (see estWidth note).
     var td = /^([\d.+-]+)\s+([\d.+-]+)\s+T[ dD]/.exec(s.slice(i, i + 60));
-    if (td) { x += parseFloat(td[1]); y += parseFloat(td[2]); i += td[0].length; continue; }
+    if (td) { x += parseFloat(td[1]) * fontSize / 1000; y += parseFloat(td[2]) * fontSize / 1000; i += td[0].length; continue; }
     i++;
   }
   return frags;
+}
+
+// Re-order fragments into reading order: a PDF content stream draws
+// text in stream order, which is NOT reading order — an OCR layer draws
+// a table's left column first, then its right column, so the raw
+// fragment order for a two-column table is "all years, then all
+// percentages" (Blond §5.01, St. Rose §5.4). Group fragments into
+// visual lines by their Tm y (tolerance 4pt: line spacing is ~12pt,
+// superscript offsets ~3pt), sort lines top-to-bottom (PDF y grows
+// upward), and sort fragments within a line left-to-right (x).
+// Returns an array of lines; each line is an array of fragments.
+// Fragments with no usable position keep their stream order (stable
+// sort by original index).
+function orderFragsByLine(frags) {
+  var idx = frags.map(function (f, i) { return { f: f, i: i }; });
+  idx.sort(function (a, b) { return (b.f.y - a.f.y) || (a.f.x - b.f.x) || (a.i - b.i); });
+  var lines = [], cur = null;
+  idx.forEach(function (it) {
+    if (!cur || Math.abs(it.f.y - cur.y) > 4) { cur = { y: it.f.y, frags: [] }; lines.push(cur); }
+    cur.frags.push(it.f);
+  });
+  lines.forEach(function (l) { l.frags.sort(function (a, b) { return (a.x - b.x) || 0; }); });
+  return lines.map(function (l) { return l.frags; });
 }
 
 function extractPdf(bytes) {
@@ -335,7 +371,7 @@ function extractPdf(bytes) {
     }
     latin = out.join("");
     var pages = (latin.match(/\/Type\s*\/Page(?![A-Za-z])/g) || []).length;
-    var textParts = [], streamsWithText = 0, lastY = null;
+    var textParts = [], streamsWithText = 0;
     var re = /stream\r?\n/g, m;
     while ((m = re.exec(latin)) !== null) {
       var start = m.index + m[0].length;
@@ -366,15 +402,20 @@ function extractPdf(bytes) {
       });
       if (!frags.length) continue;
       streamsWithText++;
-      frags.forEach(function (f) {
-        if (lastY !== null && Math.abs(f.y - lastY) > 2) textParts.push("\n");
-        else if (textParts.length && !/\s$/.test(textParts[textParts.length - 1]) && f.text && !/^\s/.test(f.text)) textParts.push(" ");
-        textParts.push(f.text);
-        if (f.nl) textParts.push("\n");
-        lastY = f.y;
+      // Reading order, not stream order (see orderFragsByLine): each
+      // visual line becomes one text line, so table rows come out as
+      // "Less than 4  0%" instead of two separate columns.
+      var lines = orderFragsByLine(frags);
+      lines.forEach(function (line) {
+        var parts = [];
+        line.forEach(function (f) {
+          if (parts.length && f.text && !/^\s/.test(f.text) && !/\s$/.test(parts[parts.length - 1])) parts.push(" ");
+          parts.push(f.text);
+        });
+        textParts.push(parts.join(""));
+        textParts.push("\n");
       });
       textParts.push("\n");
-      lastY = null;
     }
     // Page count fallback: some PDFs (Blonder Tongue) keep the page tree
     // in compressed object streams, so /Type /Page is not visible in the
@@ -406,9 +447,9 @@ if (typeof globalThis !== "undefined") {
   globalThis.R5Extract = {
     inflate: inflate, inflateZlib: inflateZlib, readZip: readZip,
     extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile,
-    decodeXmlText: decodeXmlText
+    decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine
   };
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText };
+  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine };
 }

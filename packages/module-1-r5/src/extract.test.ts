@@ -82,6 +82,39 @@ describe('extractPdf', () => {
     expect(r.text).toContain('Average');
     expect(r.text).toContain('Vesting: 5-year cliff.');
   });
+  it('reassembles fragments in visual reading order, not content-stream order', () => {
+    // An OCR layer draws a two-column table column by column: the right
+    // column ("Percent") is drawn first in the stream, the left column
+    // ("Years") second. Stream order would read "Percent Years".
+    // (Real OCR layers put the size in the text matrix, "/F1 1 Tf" with
+    // Tm "12 0 0 12 x y" — the 6-number Tm is required; a 2-number Tm
+    // is not a Tm at all and leaves the position at 0,0.)
+    const stream = Buffer.from(
+      'BT /F1 1 Tf 12 0 0 12 300 700 Tm (Percent) Tj ET\n' +
+      'BT /F1 1 Tf 12 0 0 12 100 700 Tm (Years) Tj ET\n',
+    );
+    const c = zlib.deflateSync(stream);
+    const pdf = '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n4 0 obj\n<< /Length ' + c.length + ' /Filter /FlateDecode >>\nstream\n' + c.toString('latin1') + '\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n';
+    const r = extractPdf(new Uint8Array(Buffer.from(pdf, 'latin1')));
+    expect(r.error).toBeNull();
+    expect(r.text).toContain('Years Percent');
+    expect(r.text).not.toContain('Percent Years');
+  });
+  it('reads Td offsets in glyph-space units, not device points', () => {
+    // "-30.273 -0.91 Td" is a kerning nudge: 30.273 glyph units at 12pt
+    // is 0.36pt, not 30pt. Reading it as points used to move "Employer"
+    // ~30pt left, past "from", so the line read "derived Employer from".
+    const stream = Buffer.from(
+      'BT /F1 1 Tf 12 0 0 12 100 700 Tm (derived) Tj -30.273 -0.91 Td (Employer) Tj ET\n' +
+      'BT /F1 1 Tf 12 0 0 12 130 700 Tm (from) Tj ET\n',
+    );
+    const c = zlib.deflateSync(stream);
+    const pdf = '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n4 0 obj\n<< /Length ' + c.length + ' /Filter /FlateDecode >>\nstream\n' + c.toString('latin1') + '\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n';
+    const r = extractPdf(new Uint8Array(Buffer.from(pdf, 'latin1')));
+    expect(r.error).toBeNull();
+    expect(r.text).toContain('derived from Employer');
+    expect(r.text).not.toContain('derived Employer from');
+  });
   it('reports an image-only PDF honestly instead of inventing text', () => {
     const img = Buffer.concat([
       Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 20 >>\nstream\nq /Im0 Do Q\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n'),

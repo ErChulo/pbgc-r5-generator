@@ -104,10 +104,27 @@ stays synthetic Riverbend).
   been payable at his Normal Retirement Date" — S2 §5.03.
 
 ### Actuarial equivalence (items 37, 58)
-- "based on the UP-1984 Mortality Table, set back two (2) years,
-  with 8% interest. For purposes of determining any lump sum …
-  the rates which would be used by the Pension Benefit Guaranty
-  Corporation" — S1 §2(b). STE: "Actuarial equiv.; UP-1984, 8%".
+- "Actuarial (or Actuarially) Equivalent: Equality in value of the
+  aggregate amounts expected to be received under different forms of
+  payment, based on the UP-1984 Mortality Table, set back two (2)
+  years, with 8% interest" — S1 §2.1(b). STE: "Actuarial equiv.;
+  UP-1984 set back 2 yrs, 8%". (Earlier drafts cited this as
+  "§2(b)" and "§6.2(b)"; both are wrong. §6.2(b) is only a
+  cross-reference inside the Accrued Benefit definition — "Subject
+  to the provisions of Section 6.2(b)" — and the §6.1 sentence
+  "Solely for the purposes of Sections 6.1(b) and (c), Actuarial
+  Equivalent shall be based on the mortality table described in
+  Section 2.1(b), with 5% interest" is the 415-limit equivalence,
+  not the plan default. The block rule reads the definition from
+  the (b) sub-item of the definitions section — S1 §2.1, S2 §1.02 —
+  and the sentence rule excludes the 415-limit wording.)
+- Blond §1.02: "Actuarial Equivalent … based on the following
+  assumptions: (a) Pre-retirement mortality: Unisex Pension 1984
+  Mortality Table, set back 3 years; (b) Pre-retirement interest:
+  6% per annum". STE: "Actuarial equiv.; UP-1984 set back 3 yrs,
+  6%". The value reader (`actuarialEquivalenceValue`) is shared by
+  both: any mortality table + set-back (digits or words, optional
+  parenthetical digit) + interest rate.
 
 ### Forms, death, disability, suspension (items 35–36, 41–43, 40)
 - Normal form: "payable for three (3) years certain and life
@@ -157,6 +174,26 @@ stays synthetic Riverbend).
   is or becomes Top-Heavy for any Plan Year" — S2 Art. XX.
   "Super Top-Heavy … if the Plan would be Top-Heavy if 'ninety
   percent (90%)'" — S2 §20.01(i).
+- The determination, not the conditional: "The Plan will be
+  considered a Top-Heavy Plan for the Plan Year if, as of the last
+  day of the preceding Plan Year …, (1) the Actuarial Equivalent
+  of the Accrued Benefits of Participants who are Key Employees
+  exceeds 60% … (the "60% Test") or (2) the Plan is part of a
+  required aggregation group …" — S1 §6.2(a). STE: "If 60% test
+  met". The companion sentence ("the Plan shall not be considered
+  a Top-Heavy Plan for any Plan Year in which [the aggregation
+  group] is not Top-Heavy") is a conditional exclusion, not a
+  determination — it returns nothing.
+- The definition: "(j) "Top-Heavy": For any Plan Year … this Plan
+  is Top-Heavy if any of the following conditions apply: (1) If
+  the Top-Heavy Ratio … exceeds sixty percent (60%) …" — S2
+  §20.02(j). Also "If 60% test met", not "Top-heavy": a definition
+  states the test, not a finding.
+- The conditional that is NOT a determination: "For any Plan Year
+  in which this Plan is Top-Heavy, the following vesting schedule
+  shall automatically apply" — S2 §20.06. It returns nothing for
+  item 52 (the vesting table itself is read by the §20.06 block
+  rule for item 57).
 
 ### Freeze / termination (item 60)
 - Blond: "The Accrued Benefit shall be frozen effective August 1,
@@ -164,6 +201,24 @@ stays synthetic Riverbend).
   "Accruals frozen 2006-08-01".
 - DB ch. 26/27: "plan freeze", "hard freeze", "termination date …
   established by resolution of the plan sponsor's board".
+
+## Measurement note — app-extracted text, not pdftotext
+
+The v0.4.5 recall numbers were measured on **pdftotext**-extracted
+text (`~/workspace/pbgc_review/plan_docs/*.txt`). The user runs the
+**app**, whose own minimal PDF extractor produces **different text**
+— and on that text recall was worse (St. Rose: actuarial equivalence
+missing, 10 missing, 2 ambiguous; Blond: 6 missing, 2 ambiguous).
+From v0.4.6 on, recall is measured on **app-extracted text**
+(regenerated with `extract.js` `extractPdf` on the two sample PDFs),
+and the target is: no item present on pdftotext text is still
+missing on app-extracted text. That target is met in v0.4.6 — the
+app and pdftotext counts are identical on both documents (St. Rose
+39 / 0 / 15 / 7; Blond 41 / 0 / 19 / 1), with the same values; the
+only remaining app-vs-pdftotext differences are citation-only
+(Blond values cited "Art I" where pdftotext cites a numbered
+section, because the reading-order reassembly attaches definition
+sentences to the article heading). Values are identical everywhere.
 
 ## Recall fix 2026-11-08 — failure classes found on S1/S2
 
@@ -266,6 +321,128 @@ found:
     longest candidate; on a tie it prefers the candidate with a
     section citation.
 
+## App-path fix 2026-11-08 (v0.4.6) — failure classes found on app-extracted text
+
+The recall fix above was measured on pdftotext text. Re-running the
+same scraper on the app's own extractor output exposed a second set
+of failures — the extractor's text differs from pdftotext's in
+layout, not in content. Each class below was fixed at its root
+cause, not per document:
+
+17. **Actuarial equivalence: the parenthetical.** The defined term
+    is written "Actuarial (or Actuarially) Equivalent" (S1 §2.1(b)),
+    so the trigger `/actuarial (equivalent|equivalence)/i` never
+    matched. Fix: the trigger allows an optional parenthetical —
+    `/actuarial\s+(?:\([^)]*\)\s*)?equiva\s*len/i` — which also
+    covers an OCR-split "Equiva lent". (Soft hyphens, U+00AD, were
+    already stripped by `cleanText` — not a cause.)
+18. **Actuarial equivalence: the 415-limit look-alike.** On
+    pdftotext text the item came back present but DEGRADED — value
+    "Actuarial equiv.; plan mortality + rate" with the wrong section
+    §6.1 — from the §6.1 sentence "Solely for the purposes of
+    Sections 6.1(b) and (c), Actuarial Equivalent shall be based on
+    the mortality table described in Section 2.1(b), with 5%
+    interest." That is the 415-limit equivalence, not the plan
+    default; on app text the same sentence reads "Actuarial Equiva
+    lent", so its trigger failed too — a double failure, hence
+    missing. Fix: the sentence rule excludes 415-limit context
+    ("dollar limitation", "maximum pension", "described in section",
+    "solely for the purposes of"), and the value reader now parses
+    the word-form set-back ("set back two (2) years") so the real
+    definition reads "UP-1984 set back 2 yrs, 8%".
+19. **Actuarial equivalence: the hardcoded block rule.** The Blond
+    §1.02 block rule hardcoded UP-1984 / set back three years / %
+    per annum. Fix: a shared `actuarialEquivalenceValue(text)` —
+    any mortality table (UP-1984, Unisex Pension 1984, 1983 GAM,
+    RP-2000, RP-2014, "applicable mortality table") + set-back
+    (digits or words, optional parenthetical) + interest rate — used
+    by the sentence rule and by the §1.02 / §2.1 block rules.
+20. **Extractor emits text in stream order, not reading order.**
+    The app's PDF extractor concatenated `Tj` fragments in
+    content-stream order. An OCR layer draws a two-column table
+    column by column — Blond §5.01 came out as all period labels
+    first, then all dollar amounts; St. Rose §5.4 / Blond §8.02 /
+    §20.06 vesting tables came out as years column, then %
+    column. pdftotext reconstructs rows by y-coordinate, so the
+    same scraper worked on pdftotext text. Fix: `orderFragsByLine`
+    in `extract.js` groups fragments into visual lines by `Tm` y
+    (tolerance 4pt; line spacing ~12pt, superscript offsets ~3pt),
+    sorts lines top-to-bottom, fragments within a line left-to-right.
+21. **Extractor `Td` bug.** `Td` operands are glyph-space units
+    (1 em = 1000), but the parser added them as device points — a
+    "-30.273 -0.91 Td" kerning nudge moved a word ~30pt left, so an
+    x-sort swapped words ("derived Employer from", "whether a
+    One-Year"). Fix: track font size from `Tm` and scale `Td` by
+    fontSize/1000, plus advance x by estimated text width after
+    each `Tj`/`TJ`. (Real OCR layers put the size in the text
+    matrix — `/F1 1 Tf` with Tm "12 0 0 12 x y" — so the size comes
+    from `Tm`'s d component, not from `Tf`.)
+22. **Vesting tables: token-pairing, not row-scanning.** The old
+    row-only scan failed on column form (years column, then %
+    column) and on jumbled form (two rows on one baseline because
+    the years and % columns have different row spacing — St. Rose
+    §5.4 cannot be reconstructed by y-grouping alone). Fix:
+    `vestingTablesIn` tokenises each line into year-values and
+    percentage-values in order and pairs them by index. Three
+    sub-bugs found while doing it: (a) the year alternative matched
+    the digits of a percentage ("0%" tokenised as bare year 0) and
+    a prefix of a longer number ("10" inside "100%") — fixed with
+    `(?!\d)` and `(?!\s*%)` guards; (b) a single-pass classifier
+    misread "6" in "5 6 so" as a percentage the moment "5" was
+    counted as a year — fixed with two passes (unambiguous tokens
+    first: %-marked, year-expressions, bare numbers over 30; then
+    bare numbers are years unless too big to be the next year in
+    the sequence, since vesting years step by one); (c) a bare
+    number alone on a line ("4") was skipped as a page number —
+    fixed by skipping bare numbers as page numbers only when no
+    table is in progress; and a trailing "( d)" subsection marker
+    broke the table-like check — the strip now tolerates spaces
+    inside the parens.
+23. **False ambiguities, each traced to one sentence.**
+    - St. Rose participationDate "Immediately": a break-in-service
+      crediting sentence whose running header "Participation and
+      Service, continued" supplied "Participation" and "immediately
+      following Plan Year" supplied "immediately" ~150 chars apart.
+      Fix: the "Immediately" branch needs "participat" and
+      "immediately" within 60 chars and excludes break-in-service
+      sentences.
+    - Blond vestingService "1 hrs": the §7.02(d) grandfather
+      sentence "at least one (1) Hour of Service in the first Plan
+      Year…" — `hoursValue` read the singular "one (1) Hour" as
+      the crediting rule. Fix: the digit and word-form branches
+      require plural "Hours of Service"; a singular "one (1) Hour
+      of Service" is a de minimis threshold, not the rule.
+    - Blond topHeavy "Top-heavy": the §20.06 sentence "For any Plan
+      Year in which this Plan is Top-Heavy, the following vesting
+      schedule shall automatically apply…" — a conditional, not a
+      determination. Fix: the rule returns nothing for "for any
+      plan year in which" sentences (see the Top-heavy section
+      above).
+24. **cleanText gaps.** Section numbers split as "3. 4" (7
+    occurrences in St. Rose app text: 3.3, 3.4, 6.2, 7.5, 7.6) were
+    not rejoined — the old rule `(\d)\s+\.(\d)` required the digit
+    immediately after the dot. Dates split as "2/ 6/04" in the
+    §5.01 table. Fix: `(\d)\s*\.\s*(\d)` and `(\d)\/\s+(\d)`.
+25. **Benefit-service table in column form.** Blond §1.58 comes out
+    as hours entries, then year-values ("1,800 or More 1,350 to
+    1,799 / 1,000 to 1,349 Less than 1,000 / Credited Future
+    Service / 1 Year 3/4 Year 1/2 Year 0"). The old row-form regex
+    required hours and year-value adjacent. Fix: the §1.58 block
+    rule extracts the two ordered lists from the flattened block
+    and pairs them by index (works for row form too; OCR "l,OOOto
+    1,349" and "I Year" are handled by cleanText / the pairing).
+26. **Block-rule phrases need flattening.** Phrase-based block
+    rules used literal spaces, but app text breaks lines at
+    different places than pdftotext ("eligible\nto elect an Early
+    Retirement Benefit upon attainment\nof his Early Retirement
+    Age" in Blond §8.04 defeated the deferredVestedEarly block
+    regex; same class hit the §1.58 heading, earlyReduced,
+    disability, lateRetirement, cash-out, and top-heavy block
+    rules). Fix: the shared `flat(s)` helper collapses all
+    whitespace to single spaces; phrase-based block rules run on
+    the flattened block. Line-based rules (unit-benefit tables,
+    vesting tables) are NOT flattened.
+
 ### Still missing after the fix (honest list)
 
 | Item | St. Rose | Blond |
@@ -277,7 +454,8 @@ found:
 | 53 Top-heavy minimum applies to key | missing — "Non-Key" does not appear in §6.2; §6.2(b) states the minimum for "a Participant" without restricting it | present ("Non-key only", §20.03) |
 
 ## What the scraper does NOT do
-- It reads .docx/.pdf text only through the app's extractor (v0.4.0);
+- It reads .docx/.pdf text only through the app's extractor (v0.4.0,
+  reading-order fix v0.4.6 — see `docs/EXTRACTION.md`);
   the scraper itself takes plain text.
 - It does not resolve a provision from a single word: a match needs
   its numbers and its context (age + years, percent + "of average

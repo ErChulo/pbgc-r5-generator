@@ -5,7 +5,7 @@
 // No real plan identity is in this file.
 import { describe, it, expect } from 'vitest';
 import nlp from 'compromise';
-import { scrapePlanText, minimise, parseDate, vestingTableValue } from './scrape.js';
+import { scrapePlanText, minimise, parseDate, vestingTableValue, vestingTablesIn } from './scrape.js';
 
 const DOC_NAME = 'Riverbend Manufacturing Pension Plan (full plan document)';
 
@@ -190,6 +190,22 @@ describe('scraper recall fixes', () => {
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.eligibilityRequirements.value).toBe('1 hr service');
   });
+  it('does not read an "employed prior to age 60" ceiling as the eligibility age', () => {
+    const r = scrapePlanText(
+      'Section 3.1 Participation: An Employee, who is employed prior to the attainment of age sixty (60), shall become a Participant in this Plan as follows. (b) Effective July 1, 1985, the participation of any Employee eligible thereafter to become a Participant shall commence as of the earliest July 1 or January 1 as of which he has attained age twenty-one (21) provided that he has completed a 12-month period ending prior to said date of not less than 1,000 Hours of Service.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.eligibilityRequirements.status).toBe('present');
+    expect(r.provisions.eligibilityRequirements.value).toContain('Age 21');
+    expect(r.provisions.eligibilityRequirements.value).toContain('1 yr service');
+    expect(r.provisions.eligibilityRequirements.value).toContain('1,000 hrs');
+  });
+  it('rejoins a word split by a soft hyphen at a line break', () => {
+    const r = scrapePlanText(
+      'Section 3.1 Participation: An Employee, who is employed prior to the attain\u00ad\nment of age sixty (60), shall become a Participant in this Plan as follows. (b) Effective July 1, 1985, the participation of any Employee eligible thereafter to become a Participant shall commence as of the earliest July 1 or January 1 as of which he has attained age twenty-one (21) provided that he has completed a 12-month period ending prior to said date of not less than 1,000 Hours of Service.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.eligibilityRequirements.status).toBe('present');
+    expect(r.provisions.eligibilityRequirements.value).toContain('Age 21');
+  });
   it('reads the (c) vesting-service alternative with no space after "of"', () => {
     const r = scrapePlanText(
       'Section 4.02 Early Retirement: A Participant who incurs a Termination of Employment prior to his Normal Retirement Date shall be eligible for an Early Retirement Benefit on the first day of the calendar month coincident with or next following the date he satisfies all of the following requirements: (a) Attained the Age of forty-five (45), and (b) Completed fifteen (15) Years of Credited Service; or (c) Completed ten (10) Years ofVesting Service, and (d) Is within ten (10) years of his Normal Retirement Date.',
@@ -261,5 +277,78 @@ describe('scraper recall fixes', () => {
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.shortServiceFactor.status).toBe('present');
     expect(r.provisions.shortServiceFactor.value).toContain('svc/10');
+  });
+});
+
+// App-path regressions (2026-11-08): items that were present on
+// pdftotext-extracted text but missing or ambiguous on the app's own
+// minimal PDF extractor output. The extractor now reassembles fragments
+// in visual reading order (see extract.js), and the scraper below was
+// fixed at the root cause, not per document. Each test uses a short
+// verbatim-style excerpt — no long passages, no real plan identity.
+describe('app-path regressions', () => {
+  it('reads actuarial equivalence with a parenthetical, word-form set-back and a soft hyphen', () => {
+    const r = scrapePlanText(
+      'Section 2.1 Definitions: (b) Actuarial (or Actuarially) Equivalent: Equality in value of the aggregate amounts expected to be received under differ\u00adent forms of payment, based on the UP-1984 Mortality Table, set back two (2) years, with 8% interest.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.defaultActuarialEquivalence.value).toBe('Actuarial equiv.; UP-1984 set back 2 yrs, 8%');
+    expect(r.provisions.defaultActuarialEquivalence.citation.section).toBe('2.1');
+  });
+  it('does not read the 415-limit equivalence as the plan default', () => {
+    const r = scrapePlanText(
+      'Section 6.1 Maximum Pension: Solely for the purposes of Sections 6.1(b) and (c), Actuarial Equivalent shall be based on the mortality table described in Section 2.1(b), with 5% interest.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.defaultActuarialEquivalence.status).toBe('missing');
+  });
+  it('reads a vesting table jumbled by column-first OCR order', () => {
+    const t = 'Less than 4 0%\n4 40\n5 6 so\n60\n7 70 80 90\n8 9\n10 or more 100\n';
+    expect(vestingTableValue(t)).toBe('Graded: 0% <4 yrs; 40% at 4 yrs; 50% at 5 yrs; 60% at 6 yrs; 70% at 7 yrs; 80% at 8 yrs; 90% at 9 yrs; 100% at 10 yrs');
+  });
+  it('reads a vesting table split into a years column then a % column', () => {
+    const t = 'Less than 4\n4\n5\n6\n7\n8\n9\n10 or more\nVested Percentage\n0%\n40\n50\n60\n70\n80\n90\n100\n';
+    expect(vestingTablesIn(t)).toHaveLength(1);
+    expect(vestingTableValue(t)).toContain('Graded');
+    expect(vestingTableValue(t)).toContain('100% at 10 yrs');
+  });
+  it('reads a top-heavy vesting table whose rows are split across lines', () => {
+    const t = 'Less than 2 2 0%\n20\n3 4 5 40 60\n80\n6 or more 100 ( d)\n';
+    expect(vestingTableValue(t)).toBe('Graded: 0% <2 yrs; 20% at 2 yrs; 40% at 3 yrs; 60% at 4 yrs; 80% at 5 yrs; 100% at 6 yrs');
+  });
+  it('reads "will be considered a Top-Heavy Plan" as the 60% test determination', () => {
+    const r = scrapePlanText(
+      'Section 6.2 Top-Heavy Provisions: (a) Determination of Top-Heavy: The Plan will be considered a Top-Heavy Plan for the Plan Year if, as of the last day of the preceding Plan Year, (1) the Actuarial Equivalent of the Accrued Benefits of Participants who are Key Employees exceeds 60% of the Actuarial Equivalent of the Accrued Benefits of all Participants (the "60% Test") or (2) the Plan is part of a required aggregation group and the required aggregation group is Top-Heavy.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.topHeavy.value).toBe('If 60% test met');
+    expect(r.provisions.topHeavy.citation.section).toBe('6.2');
+  });
+  it('does not read a conditional top-heavy vesting sentence as a determination', () => {
+    const r = scrapePlanText(
+      'Section 20.06 Minimum Vesting Provision: For any Plan Year in which this Plan is Top-Heavy, the following vesting schedule shall automatically apply to each Participant in the Plan.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.topHeavy.status).toBe('missing');
+  });
+  it('reads the top-heavy definition as the 60% test, not as "Top-heavy"', () => {
+    const r = scrapePlanText(
+      'Section 20.02 Definitions: (j) "Top-Heavy": For any Plan Year beginning after December 31, 1983, this Plan is Top-Heavy if any of the following conditions apply: (1) If the Top-Heavy Ratio for this Plan exceeds sixty percent (60%) and this Plan is not part of any Required Aggregation Group.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.topHeavy.value).toBe('If 60% test met');
+  });
+  it('does not read a break-in-service crediting sentence as the participation date', () => {
+    const r = scrapePlanText(
+      'Section 3.3 Participation and Service: A Participant who incurs a One Year Break in Service shall have his Years of Service credited immediately following the Plan Year in which such Break in Service occurred.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.participationDate.status).toBe('missing');
+  });
+  it('does not read a one-hour grandfather threshold as the vesting-service rule', () => {
+    const r = scrapePlanText(
+      'Section 7.02 Vesting: (d) This Section shall not apply to a Former Participant who terminated employment before January 1, 1989 unless: (1) such Former Participant is credited with at least one (1) Hour of Service in the first Plan Year beginning after December 31, 1988.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.vestingService.status).toBe('missing');
+  });
+  it('reads benefit service from a column-form hours/years table', () => {
+    const r = scrapePlanText(
+      'Section 1.58 "Year of Credited Service": The term "Year of Credited Service" shall mean a Plan Year during which a Participant completes the number of Hours of Service specified below:\n1,800 or More 1,350 to 1,799 1,000 to 1,349 Less than 1,000\nCredited Future Service\n1 Year 3/4 Year 1/2 Year 0',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.benefitService.value).toBe('1,800 hrs = 1 yr; 1,350 hrs = 3/4 yr; 1,000 hrs = 1/2 yr');
   });
 });

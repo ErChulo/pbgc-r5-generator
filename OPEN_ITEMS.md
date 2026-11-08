@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.4.0 single-file build)
+# Open items — R5 Generator (v0.4.6 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -11,7 +11,7 @@ an SPA in one file, no build step, no dev server, no `fetch()`, no CDN,
 no external files, no ES modules, no external fonts.
 
 The office deliverable is `r5-generator.html` at the repo root
- (v0.4.0). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
+ (v0.4.6). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
 repo as **development reference only** and is NOT the office
 deliverable. Public Sans falls back to system fonts in the single file
 — no font is downloaded, by design.
@@ -87,7 +87,37 @@ and look-alike sentences (payment-timing floor vs NRA, 415-limit vs
 plan-default actuarial equivalence, required distributions vs
 pre-retirement death benefit). Full detail in
 `docs/SCRAPER_PATTERNS.md` ("Recall fix 2026-11-08"). Regression
-tests added in `scrape.test.ts` (57 tests pass total).
+tests added in `scrape.test.ts` (76 tests pass total, 0 fail).
+
+**App-path fix (2026-11-08, v0.4.6, rebuilt into
+`r5-generator.html`, not yet pushed):** the recall numbers above were
+measured on **pdftotext** text. Re-running the scraper on the app's
+own extractor output showed worse recall (St. Rose: actuarial
+equivalence missing, 10 missing, 2 ambiguous; Blond: 6 missing, 2
+ambiguous). Root causes, all fixed at the root rather than per
+document: the PDF extractor emitted fragments in content-stream
+order instead of visual reading order (now `orderFragsByLine`: lines
+by `Tm` y, fragments left-to-right); `Td` operands were added as
+device points instead of glyph-space units (now scaled by
+fontSize/1000); the actuarial-equivalence trigger missed
+"Actuarial (or Actuarially) Equivalent" and the 415-limit
+look-alike degraded the value (now a shared
+`actuarialEquivalenceValue` reader + exclusions, definition read
+from §2.1(b) / §1.02); vesting tables in column and jumbled form
+(now token-pairing in `vestingTablesIn`); false ambiguities from a
+break-in-service "Immediately", a one-hour grandfather threshold,
+and a conditional top-heavy vesting sentence; `cleanText` not
+rejoining "3. 4" section numbers and "2/ 6/04" dates; the §1.58
+benefit-service table in column form; phrase-based block rules
+needing `flat()` for line breaks. Recall is now measured on
+**app-extracted text** and is identical to pdftotext on both
+documents — St. Rose 39 / 0 / 15 / 7, Blond 41 / 0 / 19 / 1, same
+values; the only remaining app-vs-pdftotext differences are
+citation-only (Blond values cited "Art I" where pdftotext cites a
+numbered section). Full detail in `docs/SCRAPER_PATTERNS.md`
+("App-path fix 2026-11-08 (v0.4.6)"). Regression tests added in
+`scrape.test.ts` (10 new) and `extract.test.ts` (2 new: reading
+order, `Td` glyph-space units).
 
 Still missing after the fix (every one checked in the document text,
 not assumed): **St. Rose** — adoption date (no signature date),
@@ -136,11 +166,30 @@ decision and honest limits, in `docs/EXTRACTION.md`.
 
 End-to-end (same JS as the HTML file inlines): Plan Summary Shell
 .docx 2,760 chars; synthetic text PDF 443 chars, 3 scraper items;
-St. Rose 1985 (71 pp, scanned with OCR layer) 139,326 chars, scraper
+St. Rose 1985 (71 pp, scanned with OCR layer) 139,396 chars after
+the v0.4.6 reading-order reassembly (was 139,326), scraper
 **39 present / 0 ambiguous / 15 N/A / 7 missing** after the 2026-11-08
 recall fix (was 13 / 1 / 5 / 42); Blonder Tongue 2006
-(106 pp, scanned with OCR layer) 244,159 chars, scraper **41 / 0 / 19
-/ 1** after the fix (was 17 / 5 / 0 / 40).
+(106 pp, scanned with OCR layer) 244,264 chars after the reassembly
+(was 244,159), scraper **41 / 0 / 19 / 1** after the fix (was 17 / 5 /
+0 / 40). **Measurement note (v0.4.6):** those recall numbers are now
+measured on app-extracted text, not pdftotext — the v0.4.5 numbers
+were pdftotext-measured and overstated what the app itself found.
+The app and pdftotext counts are now identical on both documents.
+
+**Reading-order reassembly (v0.4.6):** fragments are grouped into
+visual lines by `Tm` y and sorted left-to-right (`orderFragsByLine`,
+exported for tests), so two-column tables come out row by row
+instead of column by column; `Td` offsets are scaled by
+fontSize/1000 (glyph-space units, not device points) and x advances
+by estimated text width after each `Tj`/`TJ`. Known imperfection:
+St. Rose §5.4's vesting table is jumbled even after y-sorting — the
+OCR layer puts two rows on one baseline because the years and %
+columns have different row spacing — so pure y-grouping cannot
+reconstruct it; the scraper's token-pairing (`vestingTablesIn`)
+reads it anyway. `'`/`"` line operators are effectively unused for
+real text in these two PDFs (a `'`-shown fragment would keep its
+stale y) — a known limitation, not yet hit.
 
 What still does not work (honest list):
 - **No OCR.** A scanned image-only PDF has no text layer and returns

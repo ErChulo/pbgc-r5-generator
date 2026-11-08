@@ -106,6 +106,11 @@ function cleanText(t) {
   return String(t || '')
     .replace(/[ﬁﬂ]/g, function (c) { return c === 'ﬁ' ? 'fi' : 'fl'; })
     .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+    // A soft hyphen at a line break ("attain­\nment") splits a word across
+    // lines: remove the soft hyphen AND the break so the word rejoins
+    // ("attainment"), before the plain soft-hyphen strip below. Without
+    // this, "attain\nment" joins as "attain ment" and no pattern matches.
+    .replace(/\u00ad\s*\n\s*/g, '')
     .replace(/\u00ad/g, '')
     .replace(/0£/g, 'of')
     .replace(/\bNOH-CONTRACT\b/g, 'NON-CONTRACT')
@@ -118,7 +123,12 @@ function cleanText(t) {
     .replace(/l,OOO/g, '1,000')
     .replace(/I ,000/g, '1,000')
     .replace(/\bSection S\.(\d)/g, 'Section 5.$1')
-    .replace(/(\d)\s+\.(\d)/g, '$1.$2')
+    // OCR splits section numbers ("3 . 4", "2 .1") and dates ("2/ 6/04")
+    // with spaces around the separator; rejoin them so headings and
+    // table rows parse. A space around a dot between two digits in plan
+    // text is a broken number, never a sentence boundary.
+    .replace(/(\d)\s*\.\s*(\d)/g, '$1.$2')
+    .replace(/(\d)\/\s+(\d)/g, '$1/$2')
     .replace(/^(\s*\d+\.\d+)\s+(\d)(\s+")/gm, '$1$2$3')
     .replace(/([a-z])-\s*\n\s*([a-z])/g, '$1$2')
     .replace(/([a-z])- ([a-z])/g, '$1$2')
@@ -225,15 +235,41 @@ function ageServiceValue(sent) {
 
 function hoursValue(sent) {
   // "at least one thousand (1,000) Hours of Service" — the digits sit in
-  // parentheses; "1,000 Hours" also occurs bare.
-  var m = sent.lower.match(/\(?\s*([\d,]+)\s*\)?\s+hours? of service/);
+  // parentheses; "1,000 Hours" also occurs bare. The match must be the
+  // PLURAL "Hours": a singular "one (1) Hour of Service" is a de minimis
+  // applicability threshold (Blond §7.02(d) grandfather rule), not the
+  // crediting rule — reading it as the rule invents "1 hrs".
+  var m = sent.lower.match(/\(?\s*([\d,]+)\s*\)?\s+hours of service/);
   if (!m) {
-    var w = sent.lower.match(/(one thousand|five hundred)\s+hours? of service/);
+    var w = sent.lower.match(/(one thousand|five hundred)\s+hours of service/);
     if (w) m = [null, w[1] === 'one thousand' ? '1,000' : '500'];
   }
   if (!m) return null;
   var period = sent.lower.match(/12-month|12 month|twelve-month|plan year|computation period/) ? '12-mo period' : null;
   return m[1] + ' hrs' + (period ? ' in ' + period : '');
+}
+
+// Actuarial-equivalence value reader, shared by the sentence rule
+// (item 58) and the §1.02 / §2.1 block rule: mortality table + set-back
+// (digits or words, optional parenthetical digit: "set back two (2)
+// years", "set back 3 years") + interest rate. A table + rate without
+// a set-back still reads ("UP-1984, 8%"); a bare "mortality table"
+// with no rate reads the generic fallback. Returns the STE value or
+// null (a bare mention of "Actuarial Equivalent" with no basis is not
+// a value — e.g. "the Actuarial Equivalent of the Accrued Benefit").
+function actuarialEquivalenceValue(text) {
+  var t = String(text || '');
+  var table = t.match(/(UP-1984|Unisex Pension 1984|1983 GAM|RP-2000|RP-2014|applicable mortality table)/i);
+  var setback = t.match(/set\s+back\s+(one|two|three|four|five|six|\d+)\s*(?:\(\s*\d+\s*\))?\s*years?/i);
+  var rate = t.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)/i);
+  if (table && rate) {
+    var name = table[1].replace(/Unisex Pension 1984/i, 'UP-1984');
+    var sb = '';
+    if (setback) { var n = numWord(setback[1]); sb = n !== null ? ' set back ' + n + ' yrs' : ''; }
+    return 'Actuarial equiv.; ' + name + sb + ', ' + rate[1] + '%';
+  }
+  if (/mortality table/i.test(t)) return 'Actuarial equiv.; plan mortality + rate';
+  return null;
 }
 
 // --- the rules ------------------------------------------------------------
@@ -303,6 +339,12 @@ var RULES = [
   { field: 'eligibilityRequirements', test: function (s, ctx) {
     // Blond §3.01 says "shall become a Participant", not "eligible to
     // participate" — the gate must accept the become-a-Participant wording.
+    // St. Rose §3.1 intro: "employed prior to the attainment of age sixty
+    // (60), shall become a Participant" — age 60 is a CEILING (must be
+    // employed before 60), not the eligibility age (21, in §3.1(b)).
+    // An age introduced by "prior to the attainment of" is never the
+    // eligibility threshold, so skip such sentences outright.
+    if (/prior to (the )?attainment of age|before (attaining|attainment)/i.test(s.lower)) return null;
     if (!/eligible to participate|attained age (21|twenty-one)|age 21 and|shall become a participant|become a participant/i.test(s.lower)) return null;
     var age = null, yrs = null, hrs = null;
     var m = s.lower.match(/age\s+(\d+|twenty-one)/);
@@ -314,7 +356,7 @@ var RULES = [
     // Blond §3.01: eligible on first Entry Date after first Hour of Service.
     if (age === null && yrs === null && hrs === null && /first (earned an )?hour of service/i.test(s.lower)) return { value: '1 hr service' };
     // St. Rose §3.1(b): age 21 + a 12-month period of employment.
-    if (yrs === null && hrs === null && /12-month period|twelve-month period|twelve \(12\) consecutive month period/i.test(s.lower)) yrs = 1;
+    if (yrs === null && /12-month period|twelve-month period|twelve \(12\) consecutive month period/i.test(s.lower)) yrs = 1;
     if (ctx.nlp) {
       var cm = compMatch(ctx.nlp, s.text, 'age #Value');
       if (cm && age === null) { var n = firstNumber(cm.replace(/age/i, '')); if (n !== null) age = n; }
@@ -339,10 +381,18 @@ var RULES = [
     if (/earliest july 1 or january 1|earliest january 1 or july 1/i.test(s.lower)) {
       return { value: 'Jan 1 / Jul 1 entry' };
     }
-    if (/participation.*immediately|immediately.*participat/i.test(s.lower)) {
+    // "Immediately" as a participation date: the words must be close
+    // together and about entry. A break-in-service sentence ("a
+    // Participant would be prevented from incurring a One-Year
+    // Break-in-Service ... in the immediately following Plan Year",
+    // St. Rose §3.3) has "Participant" and "immediately" ~150 chars
+    // apart and is about service crediting, not entry — it used to
+    // read as "Immediately" and contradict the real entry date.
+    if (/participat[^.]{0,60}?immediately|immediately[^.]{0,60}?participat/i.test(s.lower)) {
       // Not a re-entry rule ("become a Participant effective for the Plan
-      // Year immediately after...") or an election not to participate.
-      if (/immediately after|re-?employ|not to participate/i.test(s.lower)) return null;
+      // Year immediately after...") or an election not to participate,
+      // and not a break-in-service crediting sentence.
+      if (/immediately after|re-?employ|not to participate|break-in-service|break in service/i.test(s.lower)) return null;
       return { value: 'Immediately' };
     }
     return null;
@@ -905,12 +955,27 @@ var RULES = [
     // not a determination that the plan was not top-heavy.
     if (/shall not be considered a top-heavy plan/i.test(s.lower)) return null;
     if (/was not top-heavy|is not top-heavy|never top-heavy|not top-heavy in any/i.test(s.lower)) return { value: 'Not top-heavy' };
+    // "The Plan will be considered a Top-Heavy Plan for the Plan Year
+    // if ... [the 60% test] ..." (St. Rose §6.2(a)): the determination
+    // itself — the 60% test in the same sentence decides. No earlier
+    // branch matched it: it is neither "is or becomes" nor "is
+    // Top-Heavy if" (the words are "considered a Top-Heavy Plan for
+    // the Plan Year if"), and it must sit AFTER the "shall not be
+    // considered" exclusion above, which fires on the companion
+    // sentence ("...shall not be considered a Top-Heavy Plan for any
+    // Plan Year in which [the aggregation group] is not Top-Heavy").
+    if (/will be considered a top-heavy plan/i.test(s.lower)) return { value: 'If 60% test met' };
     // "If this Plan is or becomes Top-Heavy" (Blond §20.01, St. Rose §6.2):
     // a conditional provision, not a determination — the 60% test decides.
     if (/is or becomes top-heavy/i.test(s.lower)) return { value: 'If 60% test met' };
     // "this Plan is Top-Heavy if any of the following conditions apply"
     // (Blond §20.02(j)) is the definition — the 60% test decides.
     if (/is top-heavy if|top-heavy if any/i.test(s.lower)) return { value: 'If 60% test met' };
+    // "For any Plan Year in which this Plan is Top-Heavy, the following
+    // vesting schedule shall automatically apply" (Blond §20.06) is a
+    // conditional ("IF top-heavy, THEN this schedule"), not a
+    // determination that the plan was top-heavy.
+    if (/for any plan year in which/i.test(s.lower)) return null;
     if (/plan is top-heavy/i.test(s.lower)) return { value: 'Top-heavy' };
     return null;
   } },
@@ -947,16 +1012,30 @@ var RULES = [
     if (/top-heavy vesting/i.test(s.lower)) return { value: 'Top-heavy vesting per plan' };
     return null;
   } },
-  // 58 Default actuarial equivalence
+  // 58 Default actuarial equivalence — shared value reader, also used
+  // by the §1.02 / §2.1 block rule below: mortality table + set-back
+  // (digits or words, with an optional parenthetical digit: "set back
+  // two (2) years") + interest rate. The definition lives in the
+  // definitions article/section (St. Rose §2.1(b), Blond §1.02).
+  // Two traps, both found on the app-extracted text: (a) the defined
+  // term is written "Actuarial (or Actuarially) Equivalent" — a
+  // parenthetical sits between the words, so a plain /actuarial
+  // (equivalent|equivalence)/ never matches; (b) OCR splits the word
+  // ("Actuarial Equiva lent", §6.1). And the §6.1 sentence ("Actuarial
+  // Equivalent of the Dollar Limitation ... with 5% interest") is the
+  // 415-limit equivalence, not the plan default — it used to win and
+  // report a generic value with the wrong section.
   { field: 'defaultActuarialEquivalence', test: function (s) {
-    if (!/actuarial (equivalent|equivalence)/i.test(s.lower)) return null;
+    if (!/actuarial\s+(?:\([^)]*\)\s*)?equiva\s*len/i.test(s.lower)) return null;
     // §19.02/§20.02 sentences are the 415-limit actuarial equivalence,
     // not the plan's default (§1.02) — the block rule owns this field.
     if (s.section === '19.02' || s.section === '20.02') return null;
-    var m = s.text.match(/(UP-1984|Unisex Pension 1984|1983 GAM|RP-2000|applicable mortality table)[^.]{0,50}?(\d+(?:\.\d+)?)\s*(?:%|percent)/i);
-    if (m) return { value: 'Actuarial equiv.; ' + m[1].replace('Unisex Pension 1984', 'UP-1984') + ', ' + m[2] + '%' };
-    if (/mortality table/i.test(s.lower)) return { value: 'Actuarial equiv.; plan mortality + rate' };
-    return null;
+    // A pointer to the definition ("based on the mortality table
+    // described in Section 2.1(b)") or to the Dollar Limitation is not
+    // the definition itself.
+    if (/dollar limitation|maximum pension|described in section|solely for the purposes of/i.test(s.lower)) return null;
+    var v = actuarialEquivalenceValue(s.text);
+    return v ? { value: v } : null;
   } },
   // 59 Consensual lump sum
   { field: 'consensualLumpSum', test: function (s) {
@@ -1017,6 +1096,9 @@ var BLOCK_RULES = [
   { field: 'earlyReducedAgeService', run: function (text) {
     var b = sectionBlock(text, [/4\.02[\s\S]{0,40}?early retirement/i, /4\.2\s+early retirement/i]);
     if (!b) return null;
+    // Phrases span OCR line breaks ("within ten (10) years\nof his
+    // Normal Retirement Date"), and .* does not match \n — flatten first.
+    b = flat(b);
     var age = null, yrs = [];
     var am = b.match(/age\s+(?:of\s+)?(\d+|forty-five|fifty-five)/i);
     if (am) age = numWord(am[1]);
@@ -1053,6 +1135,7 @@ var BLOCK_RULES = [
   { field: 'disabilityEligibility', run: function (text) {
     var b = sectionBlock(text, [/4\.04[\s\S]{0,40}?disability/i, /4\.3\s+disability/i, /4\.04\s+disability/i]);
     if (!b) return null;
+    b = flat(b);
     var age = null, yrs = null;
     var am = b.match(/attained age\s+(\d+|forty)/i);
     if (am) age = numWord(am[1]);
@@ -1072,6 +1155,11 @@ var BLOCK_RULES = [
   { field: 'deferredVestedEarlyAgeService', run: function (text) {
     var b = sectionBlock(text, [/5\.4\s+deferred/i, /8\.04\s+distribution of vested/i]);
     if (!b) return null;
+    // Blond §8.04 in the app-extracted text breaks the phrase across
+    // lines ("eligible\nto elect an Early Retirement Benefit upon
+    // attainment\nof his Early Retirement Age") — the literal spaces in
+    // the pattern never matched. Flatten first.
+    b = flat(b);
     if (/within the ten-year \(10\) period preceding/i.test(b)) {
       return { value: 'Within 10 yrs of NRD; 10 yrs service', section: '5.4' };
     }
@@ -1084,22 +1172,43 @@ var BLOCK_RULES = [
   { field: 'lateRetirement', run: function (text) {
     var b = sectionBlock(text, [/4\.03[\s\S]{0,40}?postponed/i]);
     if (!b) return null;
+    b = flat(b);
     if (/postponed retirement/i.test(b)) return { value: 'After age 65; accrues to retirement', section: '4.03' };
     return null;
   } },
   // 17 Benefit service — Blond §1.58 hours table (1,800 hrs = 1 yr, etc.).
+  // The table comes in two forms: row form (pdftotext: "1,800 or More 1
+  // Year ...") and column form (app extractor: the hours column, then
+  // the values column — "1,800 or More 1,350 to 1,799 ... I Year 3/4
+  // Year 1/2 Year"). Read the hours entries and the year-values as two
+  // ordered lists and pair them by index, so both forms read the same.
   { field: 'benefitService', run: function (text) {
-    var b = sectionBlock(text, [/1\.58[\s\S]{0,60}?year of credited service/i]);
+    var b = sectionBlock(text, [/1\.58[\s\S]{0,60}?year\s+of\s+credited\s+service/i]);
     if (!b) return null;
-    var rows = b.match(/(\d[,\d]*)\s*(?:or more|to [\d,]+)?\s+(\d\/\d|1|I)\s*year/i);
-    if (!rows) return null;
-    var parts = [];
-    var all = b.match(/([\d,]+)\s*(?:or more|to [\d,]+)\s+([\d\/I]+)\s*year/gi) || [];
-    all.forEach(function (r) {
-      var mm = r.match(/([\d,]+)\s*(?:or more|to [\d,]+)\s+([\d\/I]+)\s*year/i);
-      if (mm) parts.push(mm[1] + ' hrs = ' + (mm[2] === 'I' ? '1' : mm[2]) + ' yr');
+    var bf = flat(b);
+    // Hours entries, in order: "1,800 or More", "1,350 to 1,799",
+    // "1,000 to 1,349" (OCR "l,OOOto 1,349" is rejoined by cleanText to
+    // "1,000to 1,349", so the space before "to" is optional), "Less
+    // than 1,000".
+    var hours = [];
+    var hm = bf.match(/([\d,]+)\s+or more|([\d,]+)\s*to\s+([\d,]+)|less than\s+([\d,]+)/gi) || [];
+    hm.forEach(function (h) {
+      var mm = h.match(/([\d,]+)\s+or more|([\d,]+)\s*to\s+([\d,]+)|less than\s+([\d,]+)/i);
+      if (mm) hours.push(mm[1] || mm[2] || mm[4]);
     });
-    if (!parts.length) return null;
+    // Year-values, in order: "1 Year", "3/4 Year", "1/2 Year" (OCR "I"
+    // for "1"). A trailing bare "0" row ("Less than 1,000 ... 0") has
+    // no year-value and is not paired — same as the row-form reading.
+    var values = [];
+    var vm = bf.match(/(\d+\/\d+|1|I)\s*years?/gi) || [];
+    vm.forEach(function (v) {
+      var mm = v.match(/(\d+\/\d+|1|I)\s*years?/i);
+      if (mm) values.push(mm[1] === 'I' ? '1' : mm[1]);
+    });
+    var n = Math.min(hours.length, values.length);
+    if (n < 2) return null;
+    var parts = [];
+    for (var i = 0; i < n; i++) parts.push(hours[i] + ' hrs = ' + values[i] + ' yr');
     return { value: parts.join('; '), section: '1.58' };
   } },
   // 19 Unit-benefit table — Blond §5.01: first and last table amounts +
@@ -1138,13 +1247,25 @@ var BLOCK_RULES = [
   // 58 Default actuarial equivalence — Blond §1.02 states the definition
   // in the main sentence but the mortality table and interest only in the
   // (a)–(d) sub-items below it, so the sentence rule never sees them.
+  // Generalised: any mortality table + set-back (words or digits) +
+  // interest rate, in any definition section — §1.02 (Blond) or the (b)
+  // sub-item of a §2.1 definitions section (St. Rose). The block
+  // candidate beats sentence candidates, so a wrong block value would
+  // hide the right sentence value; the shared reader returns null
+  // unless table + rate are both present.
   { field: 'defaultActuarialEquivalence', run: function (text) {
     var b = sectionBlock(text, [/1\.02\s+["']?actuarial equivalent/i]);
-    if (!b) return null;
-    var mort = b.match(/(Unisex Pension 1984|UP-1984)[^.]{0,60}?set\s+back\s+(three|3)\s+years/i);
-    var rate = b.match(/(\d+(?:\.\d+)?)\s*%\s*per annum/i);
-    if (!mort || !rate) return null;
-    return { value: 'Actuarial equiv.; UP-1984 set back 3 yrs, ' + rate[1] + '%', section: '1.02' };
+    if (b) {
+      var v = actuarialEquivalenceValue(flat(b));
+      if (v) return { value: v, section: '1.02' };
+    }
+    var def = sectionBlock(text, [/2\.1\s+definitions/i]);
+    var sb = subBlock(def, 'b', ['c', 'd']);
+    if (sb) {
+      var v2 = actuarialEquivalenceValue(flat(sb));
+      if (v2) return { value: v2, section: '2.1' };
+    }
+    return null;
   } },
   // "Annual Compensation taken into account for any year shall not exceed
   // two hundred thousand dollars ($200,000)".
@@ -1162,6 +1283,7 @@ var BLOCK_RULES = [
   { field: 'cashOutDeferred', run: function (text) {
     var b = sectionBlock(text, [/6\.04[\s\S]{0,40}?payment of small amounts/i]);
     if (!b) return null;
+    b = flat(b);
     var early = b.match(/not greater than[^.]{0,80}?\(\$([\d,]+)\)[^.]{0,120}?early retirement/i);
     var normal = b.match(/not greater than[^.]{0,80}?\(\$([\d,]+)\)[^.]{0,120}?(?:normal|postponed)/i);
     if (!early && !normal) return null;
@@ -1175,10 +1297,10 @@ var BLOCK_RULES = [
   // not say so in the plan text, so it stays missing there (honest).
   { field: 'topHeavyMinimumAppliesToKey', run: function (text) {
     var b = sectionBlock(text, [/20\.03\s+top-heavy minimum/i]);
-    if (b && /non-key employee/i.test(b)) return { value: 'Non-key only', section: '20.03' };
+    if (b && /non-key employee/i.test(flat(b))) return { value: 'Non-key only', section: '20.03' };
     var s62 = sectionBlock(text, [/6\.2\s+top-heavy/i]);
     var sb = subBlock(s62, 'b', ['c', 'd']);
-    if (sb && /non-key employee/i.test(sb)) return { value: 'Non-key only', section: '6.2' };
+    if (sb && /non-key employee/i.test(flat(sb))) return { value: 'Non-key only', section: '6.2' };
     return null;
   } },
   // 54 Top-heavy service — Blond §20.02(o), St. Rose §6.2(b).
@@ -1222,6 +1344,7 @@ var BLOCK_RULES = [
       sb = subBlock(s62, 'b', ['c', 'd']);
     }
     if (!sb) return null;
+    sb = flat(sb);
     var pct = sb.match(/(two|2)\s*(?:percent|%)[^.]{0,120}?multiplied[^.]{0,80}?years of top-heavy service/i) ||
       sb.match(/(two|2)\s*(?:percent|%)[^.]{0,120}?average monthly compensation[^.]{0,140}?first ten/i);
     if (!pct) return null;
@@ -1288,12 +1411,32 @@ var BLOCK_RULES = [
   } },
 ];
 
-// Vesting schedule table rule: reads a schedule table spread over several
-// lines ("Less than 4  0% / 4  40 / 5  50 ... 10 or more  100"). A document
-// can hold SEVERAL tables (operative schedule, an earlier schedule, a
-// top-heavy minimum schedule): tables are split into blocks of consecutive
-// rows and the LAST block wins — it is the operative one (e.g. Blond §8.02:
-// 10-yr cliff, then 5-yr cliff for service after 1988).
+// Vesting schedule table rule: reads a schedule table spread over
+// several lines ("Less than 4  0% / 4  40 / 5  50 ... 10 or more  100").
+// A document can hold SEVERAL tables (operative schedule, an earlier
+// schedule, a top-heavy minimum schedule): tables are split into blocks
+// of consecutive rows and the LAST block wins — it is the operative one
+// (e.g. Blond §8.02: 10-yr cliff, then 5-yr cliff for service after
+// 1988).
+//
+// Tables arrive in three shapes, and the reader handles all three by
+// tokenising lines into year-values and percentage-values in order and
+// pairing them by index:
+//   (a) row form (pdftotext): "Less than 4  0%" — one row per line.
+//   (b) column form (app extractor before the y-sort, .docx tables):
+//       the years column first, then the percentages column.
+//   (c) jumbled form (app extractor after the y-sort, St. Rose §5.4):
+//       the OCR layer puts two rows on one baseline ("5 6 so",
+//       "7 70 80 90"), so a line can hold several years and several
+//       percentages at once.
+// A bare number is a year unless it carries a % sign, is the word "so"
+// (OCR for 50), is over 30 (no vesting schedule runs past 30 years),
+// or the table so far is owed percentages (more years than percentages
+// collected — the % column of a split table). A line is table-like only
+// if, after removing year-expressions, %-values and header words,
+// nothing alphanumeric is left — so prose, dates and dollar amounts
+// can never be mistaken for table rows. Page-number lines are skipped
+// without ending a table (a table may span pages).
 function vestingTableValue(text) {
   var tables = vestingTablesIn(text);
   if (!tables.length) return null;
@@ -1301,15 +1444,78 @@ function vestingTableValue(text) {
 }
 function vestingTablesIn(text) {
   var lines = String(text).split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
-  var tables = [], cur = [];
-  function flush() { if (cur.length) { tables.push(cur); cur = []; } }
-  for (var i = 0; i < lines.length; i++) {
-    var row = vestingTableRow(lines[i]);
-    if (row) { cur.push(row); continue; }
-    flush();
+  var tables = [], years = [], pcts = [];
+  function flush() {
+    if (years.length >= 2 && years.length === pcts.length) {
+      tables.push(years.map(function (y, i) { return [y, pcts[i]]; }));
+    }
+    years = []; pcts = [];
   }
+  lines.forEach(function (rawLine) {
+    var line = rawLine
+      .replace(/\bso\b/gi, '50')
+      .replace(/\b8O\b/g, '80').replace(/\b9O\b/g, '90').replace(/\b7O\b/g, '70');
+    // Page markers ("- 13 -", "20-5") are never table rows. A bare
+    // number alone ("4") IS a table value while a table is in progress
+    // (the % column of a split table); only outside a table is it read
+    // as a page number.
+    if (/^\s*-\s*\d{1,3}\s*-\s*$/.test(line) || /^\s*\d{1,3}-\d{1,2}\s*$/.test(line)) return;
+    if (/^\s*\d{1,3}\s*$/.test(line) && years.length === 0 && pcts.length === 0) return;
+    // Header lines ("Number of Completed Years of Service", "Vested
+    // Percentage") carry no numbers; they neither start nor end a table.
+    var noHeaders = line.replace(/number of completed|years of service|vested|percentage|·/gi, '').trim();
+    if (!noHeaders) return;
+    // Table-like only: nothing alphanumeric left after removing
+    // year-expressions, %-values and bare numbers (a trailing
+    // "( d)" subsection marker is tolerated). A "$", "/" or letters
+    // left over means prose, a date or a dollar table — end the table.
+    var rest = noHeaders
+      .replace(/\(\s*[a-zA-Z]\s*\)/g, '')
+      .replace(/less than\s+(ten|five|fifty|\d+)/gi, '')
+      .replace(/(ten|five|fifty|\d+)\s+or more/gi, '')
+      .replace(/\d+\s*%/g, '')
+      .replace(/\b(ten|five|fifty|\d+)\b/g, '');
+    if (/[A-Za-z0-9]/.test(rest)) { flush(); return; }
+    // Tokenise the line left to right. The year alternative must not
+    // swallow the digits of a percentage ("0%" must read as a % token,
+    // not a bare year 0) and must not match a prefix of a longer number
+    // ("10" inside "100%") — hence the (?!\d) and (?!...) guards.
+    // ("so" was already rewritten to 50 above, so it tokenises as a
+    // bare 50 and the >30 rule below reads it as a percentage.)
+    var tokens = [];
+    var re = /(less than\s+)?(ten|five|fifty|\d+)(?!\d)(\s+or more)?(?!\s*%)|(\d+)\s*%/gi, m;
+    while ((m = re.exec(line)) !== null) {
+      if (m[4] !== undefined) tokens.push({ kind: 'pct', n: parseInt(m[4], 10) });
+      else tokens.push({ kind: (m[1] || m[3]) ? 'year' : 'bare', n: numWord(m[2]) });
+    }
+    if (!tokens.length) { flush(); return; }
+    // Two passes. Pass 1 takes the unambiguous tokens: %-marked values,
+    // year-expressions ("Less than 4", "10 or more"), and bare numbers
+    // over 30 (no vesting schedule runs past 30 years). Pass 2 takes
+    // the remaining bare numbers (30 or under): they are years — unless
+    // they are too big to be the next year in the sequence (years step
+    // by one in a vesting schedule), in which case they are percentages.
+    // That one rule separates the two hard cases: a lone "20" after
+    // years [2, 2] is the 20% for year 2, while a lone "4" after year
+    // [4] is the next year's row. A single pass gets this wrong: in
+    // "5 6 so" the "6" looks "owed" the moment "5" is counted as a
+    // year, before "so" is seen.
+    var lineHasYear = false, lineHasPct = false;
+    tokens.forEach(function (t) {
+      if (t.kind === 'year') { years.push(t.n); lineHasYear = true; }
+      else if (t.kind === 'pct') { pcts.push(t.n); lineHasPct = true; }
+      else if (t.n > 30) { pcts.push(t.n); lineHasPct = true; }
+    });
+    tokens.forEach(function (t) {
+      if (t.kind !== 'bare' || t.n > 30) return;
+      if (years.length > 0 && t.n > years[years.length - 1] + 1) pcts.push(t.n);
+      else years.push(t.n);
+    });
+  });
   flush();
-  return tables.filter(function (tb) { return tb.length >= 2; });
+  return tables.filter(function (tb) {
+    return tb.length >= 2 && tb[0][1] === 0 && tb[tb.length - 1][1] === 100;
+  });
 }
 function vestingTableToValue(rows) {
   if (!rows || rows.length < 2) return null;
@@ -1343,6 +1549,13 @@ function subBlock(block, label, nextLabels) {
   });
   return rest.slice(0, end);
 }
+
+// Collapse all whitespace (including OCR line breaks) to single spaces:
+// block rules match phrases, and a phrase split across an OCR line break
+// ("eligible\nto elect", "set back\nthree years") otherwise fails a
+// literal-space pattern. Line-based rules (tables) must NOT use flat() —
+// they need the line breaks.
+function flat(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
 
 // Section-scoped block: text from the first heading matching any of the
 // regexes up to the next plan-section heading (or end of text). Block rules

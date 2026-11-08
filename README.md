@@ -126,27 +126,43 @@ name, and the error is shown with paste as the fallback.
 
 End-to-end (same JS as the HTML file inlines): Plan Summary Shell
 .docx 2,760 chars; synthetic text PDF 443 chars, 3 scraper items;
-St. Rose 1985 (71 pp, scanned with OCR layer) 139,326 chars, scraper
+St. Rose 1985 (71 pp, scanned with OCR layer) 139,396 chars after
+the v0.4.6 reading-order reassembly, scraper
 39 present / 0 ambiguous / 15 N/A / 7 missing after the 2026-11-08
 recall fix (was 13 / 1 / 5 / 42); Blonder Tongue 2006
-(106 pp, scanned with OCR layer) 244,159 chars, scraper 41 / 0 / 19 / 1
+(106 pp, scanned with OCR layer) 244,264 chars after the reassembly,
+scraper 41 / 0 / 19 / 1
 after the fix (was 17 / 5 / 0 / 40).
 A scanned image-only PDF has no text layer — that is reported plainly,
 not hidden.
 
+**Measurement note (v0.4.6):** those recall numbers are measured on
+app-extracted text — the app's own minimal PDF extractor — not on
+pdftotext. The v0.4.5 numbers were pdftotext-measured and overstated
+what the app itself found; v0.4.6 closes the gap (app and pdftotext
+counts identical on both documents, same values). The fixes: the PDF
+reader reassembles fragments in visual reading order and reads `Td`
+offsets in glyph-space units; the scraper reads actuarial equivalence,
+vesting tables, and top-heavy provisions it used to miss on
+app-extracted text. See `docs/SCRAPER_PATTERNS.md` ("App-path fix
+2026-11-08 (v0.4.6)") and `OPEN_ITEMS.md` items 5 and 7.
+
 ## Status
 
-v0.4.0 — document text extraction (2026-11-08). `r5-generator.html` is the
-office deliverable: the whole app in one file (517,042 bytes), verified
-locally (JS syntax checked with Node; 0 `fetch(`/`<script src`/`<link`/
-external URLs; the generated .docx opened with python-docx and checked
-for plan name + number, case number, provision values, the CALCULATED
-rate marker, and the 3-column rule on a 7-document variant; the scraper
-was run from the HTML file itself in Node and gave the same 38/0/14/9
-result as the dev tests). One bug was found and fixed during
-verification:
-the ZIP writer's `push.apply` overflowed the call stack on the large
-`document.xml` — it now pushes bytes in chunks.
+v0.4.6 — app-path recall fix (2026-11-08). `r5-generator.html` is the
+office deliverable: the whole app in one file (573,636 bytes), verified
+locally (JS syntax checked with Node; 0 `fetch(`/`<script src`/`<link`;
+the only URLs in the file are OOXML namespace URIs inside the .docx
+writer, not network fetches; the generated .docx opened with
+python-docx and checked for plan name + number, case number, provision
+values, the CALCULATED rate marker, and the 3-column rule; the scraper
+was run from the HTML file's own inlined code in Node and gave the
+same recall as the dev tests — St. Rose 39/0/15/7, Blond 41/0/19/1 on
+app-extracted text). 76 tests pass, 0 fail. A rebuild script now lives
+in the repo so the single file is not rebuilt from memory:
+`scripts/build_single_file.py` (replaces the lexicon / scraper /
+extractor regions with the current source files; the app code and the
+vendored compromise.js are left untouched).
 
 What works in `r5-generator.html`: stepper Upload → Scrape → Review →
 Generate → Download with locked steps, first-run welcome + guided tour
