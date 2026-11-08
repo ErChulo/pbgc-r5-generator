@@ -105,7 +105,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.4.10 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.4.11 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -3242,7 +3242,7 @@ if (typeof globalThis !== 'undefined') {
   };
 }
 
-/* R5 Generator v0.4.10 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.4.11 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -3476,21 +3476,25 @@ function formatProvisionCell(ans, docs){
    value equals document N-1's, and both documents have a value. */
 function sameAsPrevious(answers, docIndex){
   if(!answers || docIndex<=0) return false;
+  if(docIndex%3===0) return false; // first column of a block: full value, never "same"
   var a=answers[docIndex], p=answers[docIndex-1];
   if(!a || !p) return false;
   if((a.status!=="present"&&a.status!=="ambiguous")||(p.status!=="present"&&p.status!=="ambiguous")) return false;
   return String(a.value)===String(p.value);
 }
-/* One provision cell for one document column (v1.1.0). D1 shows the full
-   value + its own citation. A later document whose value is identical
-   to the previous document's (or the reviewer marked it "same") shows
-   just the word "same" (lowercase) + that document's own citation. A
-   later document whose value differs shows the new value + its own
+/* One provision cell for one document column (v1.1.0). The first column of
+   each block (D1, D4, D7, ...) shows the full value + its own citation,
+   even when identical to the previous document's: each repeated provisions
+   block stands on its own, so its first column anchors the block (user
+   correction, 2026-11-08). A later column INSIDE a block whose value is
+   identical to the previous document's (or the reviewer marked it "same")
+   shows just the word "same" (lowercase) + that document's own citation.
+   A later column whose value differs shows the new value + its own
    citation. No such provision: "N/A" (no citation). Nothing found:
    "\u2014 missing \u2014" (never guessed). Cross-document differences
-   are NOT ambiguous. A manual "same" mark only applies when the
-   previous document has a value to be the same as; otherwise the cell
-   shows the document's own value. */
+   are NOT ambiguous. A manual "same" mark only applies when the previous
+   document has a value to be the same as AND the column is not a block's
+   first column; otherwise the cell shows the document's own value. */
 function formatProvisionCellForDoc(answers, docIndex, docs, sameMarked){
   var ans=answers?answers[docIndex]:undefined;
   if(!ans) return "\u2014 missing \u2014";
@@ -3498,7 +3502,8 @@ function formatProvisionCellForDoc(answers, docIndex, docs, sameMarked){
   if(ans.status==="missing") return "\u2014 missing \u2014";
   var prev=docIndex>0&&answers?answers[docIndex-1]:undefined;
   var prevHasValue=prev&&(prev.status==="present"||prev.status==="ambiguous")&&prev.value!==null&&prev.value!==undefined;
-  var same=sameMarked?prevHasValue:sameAsPrevious(answers,docIndex);
+  var blockStart=(docIndex%3===0);
+  var same=!blockStart&&(sameMarked?prevHasValue:sameAsPrevious(answers,docIndex));
   var lines=[same?"same":fmt(ans.value)];
   if(ans.status==="ambiguous"&&ans.note) lines.push("[AMBIGUOUS: "+ans.note+"]");
   if(ans.citation&&ans.citation.document){ var code=citationCode(ans.citation,docs); if(code) lines.push(code); }
@@ -3887,7 +3892,7 @@ function reviewHtml(){
       var val = a.status==="notApplicable"?"N/A":(a.status==="missing"?"\u2014 missing \u2014":fmt(a.value));
       var sameMarked=!!state.sameMarks[key];
       var prev=di>0?arr[di-1]:null;
-      var autoSame = di>0 && prev && (prev.status==="present"||prev.status==="ambiguous") && (a.status==="present"||a.status==="ambiguous") && String(a.value)===String(prev.value);
+      var autoSame = di>0 && di%3!==0 && prev && (prev.status==="present"||prev.status==="ambiguous") && (a.status==="present"||a.status==="ambiguous") && String(a.value)===String(prev.value);
       out+='<div style="margin-top:8px;border-top:1px solid #E0E0E0;padding-top:8px"><strong>D'+(di+1)+'</strong> '
         +'<span class="badge '+esc(a.status)+'">'+esc(a.status)+'</span> '
         +'<span class="badge '+esc(dec)+'">'+esc(dec)+'</span> '
@@ -3904,7 +3909,7 @@ function reviewHtml(){
         out+='<div class="row"><button type="button" data-decide="'+esc(key)+'|approved">Approve</button>'
           +'<button type="button" data-edit="'+esc(key)+'">Edit</button>'
           +'<button type="button" data-decide="'+esc(key)+'|rejected">Reject</button>';
-        if(di>0){
+        if(di>0 && di%3!==0){
           if(sameMarked) out+='<button type="button" data-unmark-same="'+esc(key)+'">Unmark same</button>';
           else if(!autoSame) out+='<button type="button" data-mark-same="'+esc(key)+'">Mark same</button>';
         }
@@ -4309,7 +4314,7 @@ function showHelp(){
     +'<li><strong>Try the demo first.</strong> Press Try the demo (top right). It loads an invented Riverbend plan \u2014 no upload needed \u2014 and takes you straight to Review.</li>'
     +'<li><strong>Import an OCR-app JSON payload.</strong> Step 2 \u2192 pick the source document type (TWG Memo, Trusteeship Agreement, cms-screens, PIP, or Other), paste or upload the JSON, and press Validate and import JSON. Keys are matched to R5 fields by name \u2014 flat or nested, synonyms included. Keys that match nothing are listed in Review: map each one to a field or Ignore it; a mapping you apply is remembered for the next payload. Rates are accepted only with BCV add-in provenance (PPALSRATE / RATETIER / SPARR). If two sources disagree on a header field, neither value is kept \u2014 you choose in Review.</li></ol>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
-    +'<h3>What\u2019s new \u2014 v0.4.10</h3><p class="small">After a bulk approval the page now scrolls itself to the Continue to Generate button and puts the focus on it, so there is no long scroll back through the 61 items. The scroll happens even when the gate is still blocked (for example after \u201CApprove found only\u201D left items pending) \u2014 the button is there with its blocking reason, so you land exactly where the next action is. Individual Approve / Edit / Reject never scrolls. Download on iPhone: a \u201CShare the .docx\u2026\u201D button now sits next to Download on the Download step. It opens the iPhone share sheet (Save to Files, AirDrop, Mail) and only appears when the browser can share the file; the shared file is the same document the Download button saves, and Download itself is unchanged for desktop. On iPhone the Download step also says plainly where the file should land (Files app, under Downloads, in Safari) and to use Share if it does not appear \u2014 inside another app a download may not save anywhere at all. The audit log has a Share button too, on the same terms. What v0.4.9 added: per-document provision values: each document now keeps its own 61 answers, each with its own citation. A later document no longer overwrites or merges into an earlier one, and a difference between documents is a change, not an ambiguity. In the Word document, a value identical to the previous document renders as just the word \u201Csame\u201D (lowercase) with that document\u2019s own location reference (e.g. \u201Csame / D2 \u00a75.02 s196\u201D); a changed value renders in full with its own citation; no provision renders \u201CN/A\u201D; nothing found renders \u201C\u2014 missing \u2014\u201D, never guessed. The demo shows it: Amendment 1 raises the accrual factor to 2.0%, so that cell shows the new value in D2, while every unchanged item shows \u201Csame\u201D in D2 and D3. Review is per document too: each item shows one row per document with its own Approve / Edit / Reject, and a \u201CMark same\u201D button when the scraper worded the same content differently. Two bulk buttons sit above the 61 items: \u201CApprove all\u201D approves every item in every column (missing items still render as \u201C\u2014 missing \u2014\u201D, never invented), and \u201CApprove found only\u201D approves only the items the scraper found, leaving ambiguous and missing items for individual review. Both are recorded in the audit log. Header gate fixed: typing a case number or DOPT now reaches the app as you type (the old \u201Cchange\u201D-only saving missed keystrokes on iOS and left the next step locked), and the locked message now names the missing field in plain words (\u201CDOPT\u201D, \u201CCase number\u201D, \u201CPlan name\u201D) instead of a raw key. The gate itself is unchanged: plan name, case number, and DOPT are all still required before Generate. The schema is now v1.1.0: provisions carry one answer per document column; an old single-answer JSON still imports, read as the D1 answer. What v0.4.8 added: start dates fixed (items 7 and 10 read the retirement-date definition and commencement sentences, with flagged inference when the plan only says benefits commence on the retirement date). Recall on the two sample plans is unchanged. Still a single HTML file: double-click to open, no install, no server, no internet. PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'
+    +'<h3>What\u2019s new \u2014 v0.4.11</h3><p class="small">Correction to \u201Csame\u201D: the first column of every repeated provisions block (D1, D4, D7, \u2026) now always shows the full summary value with its own citation, even when the provision is identical to the previous document\u2019s. \u201CSame\u201D only happens inside a block (D2 vs D1, D3 vs D2, D5 vs D4, D6 vs D5, \u2026), so each block stands on its own and its first column anchors it \u2014 a \u201Csame\u201D in D4 would have sent you flipping back to the previous block to find out what it means. The \u201CMark same\u201D button is likewise not offered on a block\u2019s first column. What v0.4.10 added: After a bulk approval the page now scrolls itself to the Continue to Generate button and puts the focus on it, so there is no long scroll back through the 61 items. The scroll happens even when the gate is still blocked (for example after \u201CApprove found only\u201D left items pending) \u2014 the button is there with its blocking reason, so you land exactly where the next action is. Individual Approve / Edit / Reject never scrolls. Download on iPhone: a \u201CShare the .docx\u2026\u201D button now sits next to Download on the Download step. It opens the iPhone share sheet (Save to Files, AirDrop, Mail) and only appears when the browser can share the file; the shared file is the same document the Download button saves, and Download itself is unchanged for desktop. On iPhone the Download step also says plainly where the file should land (Files app, under Downloads, in Safari) and to use Share if it does not appear \u2014 inside another app a download may not save anywhere at all. The audit log has a Share button too, on the same terms. What v0.4.9 added: per-document provision values: each document now keeps its own 61 answers, each with its own citation. A later document no longer overwrites or merges into an earlier one, and a difference between documents is a change, not an ambiguity. In the Word document, a value identical to the previous document renders as just the word \u201Csame\u201D (lowercase) with that document\u2019s own location reference (e.g. \u201Csame / D2 \u00a75.02 s196\u201D) \u2014 except the first column of each block, which always shows the full value (see v0.4.11 above); a changed value renders in full with its own citation; no provision renders \u201CN/A\u201D; nothing found renders \u201C\u2014 missing \u2014\u201D, never guessed. The demo shows it: Amendment 1 raises the accrual factor to 2.0%, so that cell shows the new value in D2, while every unchanged item shows \u201Csame\u201D in D2 and D3. Review is per document too: each item shows one row per document with its own Approve / Edit / Reject, and a \u201CMark same\u201D button when the scraper worded the same content differently. Two bulk buttons sit above the 61 items: \u201CApprove all\u201D approves every item in every column (missing items still render as \u201C\u2014 missing \u2014\u201D, never invented), and \u201CApprove found only\u201D approves only the items the scraper found, leaving ambiguous and missing items for individual review. Both are recorded in the audit log. Header gate fixed: typing a case number or DOPT now reaches the app as you type (the old \u201Cchange\u201D-only saving missed keystrokes on iOS and left the next step locked), and the locked message now names the missing field in plain words (\u201CDOPT\u201D, \u201CCase number\u201D, \u201CPlan name\u201D) instead of a raw key. The gate itself is unchanged: plan name, case number, and DOPT are all still required before Generate. The schema is now v1.1.0: provisions carry one answer per document column; an old single-answer JSON still imports, read as the D1 answer. What v0.4.8 added: start dates fixed (items 7 and 10 read the retirement-date definition and commencement sentences, with flagged inference when the plan only says benefits commence on the retirement date). Recall on the two sample plans is unchanged. Still a single HTML file: double-click to open, no install, no server, no internet. PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'
     +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="primary" id="hTour">Take the 2-minute tour</button><button type="button" id="hWelcome">Show the welcome again</button><button type="button" id="hClose">Close</button></div>');
   $("hTour").addEventListener("click", function(){ hideOverlay(); startTour(); });
   $("hWelcome").addEventListener("click", function(){ hideOverlay(); showWelcome(); });

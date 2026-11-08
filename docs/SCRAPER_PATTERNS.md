@@ -590,3 +590,17 @@ superseded as a description of the app — the recall numbers themselves
 are unchanged (St. Rose 39 / 0 / 15 / 7, Blond 41 / 0 / 19 / 1 on
 app-extracted text), now measured per document in a two-document run
 as well as alone, with no previously-present item flipping to missing.
+
+### "Same" — block rule (CORRECTED 2026-11-08, v0.4.11)
+
+The user corrected the first version of this rule: "same" is judged
+document N vs document N−1 **only inside one block of three columns**.
+The first column of **every** block (D1, D4, D7, …) always shows the
+full value + its own citation, even when identical to the previous
+document's — each repeated provisions block stands on its own in the
+Word document, so its first column anchors the block instead of
+sending the reader back to the previous block. A manual "Mark same"
+likewise never applies to a block's first column (the button is not
+offered there). Verified with a 6-document .docx from the HTML's own
+code: D4 full value + D4 citation, D5/D6 "same" inside the block, a
+changed D6 showing the new value.

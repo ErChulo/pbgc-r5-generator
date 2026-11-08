@@ -316,29 +316,47 @@ describe('per-document provisions (v1.1.0)', () => {
       'Accruals frozen 2020-01-01; no COLA\nD2 §1 p1',
     );
   });
-  it('D4 (second block) still says "same" when it repeats D3 — the chain crosses the block boundary', () => {
-    // A fourth document, identical to D3 except one changed provision.
-    const four = JSON.parse(JSON.stringify(DEMO_R5_JSON));
-    const d4 = JSON.parse(JSON.stringify(four.documentColumns[2]));
-    d4.documentName = 'Second Amendment (2024-03-01)';
-    d4.effectiveDate = '2024-03-01';
-    d4.adoptionDate = '2024-02-15';
-    four.documentColumns.push(d4);
-    for (const answers of Object.values(four.provisions) as never[][]) {
-      const a3 = answers[2] as never;
-      const a4 = JSON.parse(JSON.stringify(a3));
-      if (a4.citation) a4.citation = { ...a4.citation, document: d4.documentName };
-      answers.push(a4);
+  it('D4 (second block) shows the FULL value when it repeats D3 — the first column of a block never says "same"', () => {
+    // User correction 2026-11-08: each repeated provisions block stands on
+    // its own, so its first column (D4, D7, ...) anchors the block with the
+    // full value. "same" only happens inside a block (D5 vs D4, D6 vs D5).
+    const six = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    const mkDoc = (n) => {
+      const d = JSON.parse(JSON.stringify(six.documentColumns[2]));
+      d.documentName = 'Amendment ' + n + ' — synthetic';
+      d.effectiveDate = '2024-0' + n + '-01';
+      d.adoptionDate = '2024-0' + n + '-15';
+      return d;
+    };
+    for (let n = 4; n <= 6; n++) {
+      const dn = mkDoc(n);
+      six.documentColumns.push(dn);
+      for (const answers of Object.values(six.provisions) as never[][]) {
+        const a3 = answers[2] as never;
+        const an = JSON.parse(JSON.stringify(a3));
+        if (an.citation) an.citation = { ...an.citation, document: dn.documentName };
+        answers.push(an);
+      }
     }
-    four.provisions.accrualFactor[3].value = '2.5% per yr benefit svc';
-    const docs4 = four.documentColumns;
-    // Unchanged: D4 is compared against D3 (index 3 vs 2), not treated as a fresh start.
-    expect(isSameAsPrevious(four.provisions.groupsCovered, 3)).toBe(true);
-    expect(formatProvisionCellForDoc(four.provisions.groupsCovered, 3, docs4)).toBe('same\nD4 §2.1 p3');
-    // Changed in D4: the new value + D4's own citation.
-    expect(isSameAsPrevious(four.provisions.accrualFactor, 3)).toBe(false);
-    expect(formatProvisionCellForDoc(four.provisions.accrualFactor, 3, docs4)).toBe(
-      '2.5% per yr benefit svc\nD4 §2 p2',
+    // D6 changes one provision so the chain can be checked end to end.
+    six.provisions.accrualFactor[5].value = '2.5% per yr benefit svc';
+    const docs6 = six.documentColumns;
+    // D4 identical to D3 yet shows the full value, never "same".
+    expect(isSameAsPrevious(six.provisions.groupsCovered, 3)).toBe(false);
+    expect(formatProvisionCellForDoc(six.provisions.groupsCovered, 3, docs6)).toBe(
+      'Hourly employees; excl. union (separate plan)\nD4 §2.1 p3',
+    );
+    // D5 identical to D4 says "same"; D6 identical to D5 says "same" too.
+    expect(isSameAsPrevious(six.provisions.groupsCovered, 4)).toBe(true);
+    expect(formatProvisionCellForDoc(six.provisions.groupsCovered, 4, docs6)).toBe('same\nD5 §2.1 p3');
+    expect(formatProvisionCellForDoc(six.provisions.groupsCovered, 5, docs6)).toBe('same\nD6 §2.1 p3');
+    // D6 changed: the new value + D6's own citation.
+    expect(formatProvisionCellForDoc(six.provisions.accrualFactor, 5, docs6)).toBe(
+      '2.5% per yr benefit svc\nD6 §2 p2',
+    );
+    // A manual "same" mark on a block's first column is ignored.
+    expect(formatProvisionCellForDoc(six.provisions.groupsCovered, 3, docs6, true)).toBe(
+      'Hourly employees; excl. union (separate plan)\nD4 §2.1 p3',
     );
   });
   it('N/A in D2 renders "N/A" with no citation; missing in D2 renders "— missing —"', () => {

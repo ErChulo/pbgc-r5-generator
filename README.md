@@ -252,10 +252,14 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.4.11 — "same" block rule corrected (2026-11-08): the first column of
+every repeated provisions block (D1, D4, D7, …) always shows the full
+value + its own citation, even when identical to the previous document's;
+"same" only happens inside a block (D2 vs D1, D3 vs D2, D5 vs D4, …).
 v0.4.10 — bulk-approve auto-scroll to Continue to Generate, iPhone
 Share-the-.docx button + iPhone download note (2026-11-08).
 `r5-generator.html` is the office deliverable: the whole app in one
-file (687,512 bytes), verified locally (JS syntax checked with Node;
+file (688,673 bytes), verified locally (JS syntax checked with Node;
 0 `fetch(`/`<script src`/`<link`; the only URLs in the file are OOXML
 namespace URIs inside the .docx writer, not network fetches; the
 generated .docx opened with python-docx and checked for plan name +

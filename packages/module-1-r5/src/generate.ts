@@ -105,9 +105,15 @@ export function formatProvisionCell(
 }
 
 /** "Same" is judged on the STE-100 minimized value string: document N's
- * value equals document N−1's, and both documents have a value. */
+ * value equals document N−1's, and both documents have a value — BUT only
+ * inside one block of three columns. The first column of every block
+ * (D1, D4, D7, …) always shows the full value: each repeated provisions
+ * block stands on its own in the Word document, so its first column must
+ * carry the value instead of sending the reader back to the previous
+ * block to find out what "same" means (user correction, 2026-11-08). */
 export function isSameAsPrevious(answers: ProvisionAnswers | undefined, docIndex: number): boolean {
   if (!answers || docIndex <= 0) return false;
+  if (docIndex % 3 === 0) return false; // first column of a block: full value, never "same"
   const a = answers[docIndex];
   const p = answers[docIndex - 1];
   if (!a || !p) return false;
@@ -117,18 +123,23 @@ export function isSameAsPrevious(answers: ProvisionAnswers | undefined, docIndex
 }
 
 /** One provision cell for one document column (v1.1.0).
- * - First document (D1): the full value + its own citation.
- * - Later document, value identical to the previous document's (or the
- *   reviewer marked it "same" — `sameMarked`): just the word "same"
- *   (lowercase) + that document's own citation, so the reader can verify
- *   the provision is unchanged and find it in that document.
- * - Later document, value differs: the new value + its own citation.
+ * - First column of each block (D1, D4, D7, …): the full value + its own
+ *   citation, even when the value is identical to the previous document's.
+ *   Each repeated provisions block stands on its own, so its first column
+ *   anchors the block (user correction, 2026-11-08).
+ * - Later column inside a block, value identical to the previous
+ *   document's (or the reviewer marked it "same" — `sameMarked`): just
+ *   the word "same" (lowercase) + that document's own citation, so the
+ *   reader can verify the provision is unchanged and find it in that
+ *   document. A manual "same" mark likewise never applies to a block's
+ *   first column.
+ * - Later column, value differs: the new value + its own citation.
  * - No such provision in that document: "N/A" (no citation).
  * - Nothing found in that document: "— missing —" (never guessed).
  * Cross-document differences are NOT ambiguous — ambiguity is only
  * within one document. A manual "same" mark only applies when the
- * previous document has a value to be the same as; otherwise the cell
- * shows the document's own value. */
+ * previous document has a value to be the same as AND the column is not
+ * a block's first column; otherwise the cell shows the document's own value. */
 export function formatProvisionCellForDoc(
   answers: ProvisionAnswers | undefined,
   docIndex: number,
@@ -145,7 +156,8 @@ export function formatProvisionCellForDoc(
     (prev.status === 'present' || prev.status === 'ambiguous') &&
     prev.value !== null &&
     prev.value !== undefined;
-  const same = sameMarked ? prevHasValue : isSameAsPrevious(answers, docIndex);
+  const blockStart = docIndex % 3 === 0;
+  const same = !blockStart && (sameMarked ? prevHasValue : isSameAsPrevious(answers, docIndex));
   const lines = [same ? 'same' : fmt(answer.value)];
   if (answer.status === 'ambiguous' && answer.note) {
     lines.push(`[AMBIGUOUS: ${answer.note}]`);
