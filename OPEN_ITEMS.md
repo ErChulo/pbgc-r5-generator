@@ -1,6 +1,20 @@
-# Open items — R5 Generator (v0.1.0 walking skeleton)
+# Open items — R5 Generator (v0.2.0 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
+
+## 0. OFFICE CONSTRAINT — single HTML file (HARD, applies to all office projects)
+
+In the office, only the file protocol is available: no serving, no
+server calls, no Node, no Python, no npm, nothing else. Any app for
+office use must be a **single HTML file, opened directly (file://)** —
+an SPA in one file, no build step, no dev server, no `fetch()`, no CDN,
+no external files, no ES modules, no external fonts.
+
+The office deliverable is `r5-generator.html` at the repo root
+(v0.2.0). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
+repo as **development reference only** and is NOT the office
+deliverable. Public Sans falls back to system fonts in the single file
+— no font is downloaded, by design.
 
 ## 1. Which Plan Summary shell is the latest? (OPEN)
 
@@ -62,6 +76,10 @@ is a later milestone.
 
 Upload classifies files from their file names only (Module 0 stub).
 Reading text out of uploaded .docx / .pdf files is not built yet.
+In the single-file app (v0.2.0), text is read from .txt / .md files
+only (FileReader, local only); .docx / .pdf files are classified from
+the file name only, and the user can paste document text instead. This
+limitation is stated in the app's Upload step and in its Help centre.
 
 ## 8. Design-system gaps found while building (SUGGESTIONS, not changes)
 

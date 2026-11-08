@@ -3,6 +3,33 @@
 Generator of the actual R5 work product — the Plan Summary — for PBGC
 terminated-plan casework.
 
+## OFFICE CONSTRAINT — read first
+
+In the office, only the **file protocol** is available: no serving, no
+server calls, no Node, no Python, no npm, nothing else. Any app for
+office use must therefore be a **single HTML file, opened directly
+(file://)** — an SPA in one file.
+
+**The office deliverable is `r5-generator.html` (repo root).** It is one
+self-contained file: CSS in `<style>`, JavaScript in one `<script>`,
+all data embedded. No build step, no dev server, no `fetch()`, no CDN,
+no external files, no ES modules, no external fonts (Public Sans falls
+back to system fonts). Double-click it to open it; it works offline.
+
+**Use it like this:**
+
+1. Double-click `r5-generator.html`.
+2. Press **Try the demo** (invented Riverbend plan, no real data) — or
+   upload your plan documents.
+3. Review the 61 items (approve / edit / reject). Generate stays
+   locked until all are approved or N/A.
+4. Press **Generate the .docx**, then **Download** the filled Plan
+   Summary Word document.
+
+The Vite + React + TypeScript app in `apps/r5-gui/` is **development
+reference only** — it is NOT the office deliverable and does not meet
+the office constraint. Do not give it to an office user as the app.
+
 ## What it does
 
 1. **Scraper → JSON.** Plan documents, amendments, and restatements are
@@ -40,28 +67,38 @@ design system — do not change it unilaterally.
 
 ## Status
 
-v0.1.0 — walking skeleton (2026-11-08, built and verified locally, not yet pushed).
+v0.2.0 — single-file rebuild (2026-11-08). `r5-generator.html` is the
+office deliverable: the whole app in one file, verified locally
+(JS syntax checked with Node; the generated .docx opened with
+python-docx and checked for plan name + number, case number, provision
+values, the CALCULATED rate marker, and the 3-column rule on a
+7-document variant). One bug was found and fixed during verification:
+the ZIP writer's `push.apply` overflowed the call stack on the large
+`document.xml` — it now pushes bytes in chunks.
 
-What works: Vite + React + TypeScript GUI (`apps/r5-gui`, `npm run dev` /
-`npm run build`), Storybook (`npm run storybook`, 5 component stories),
-stepper Upload → Scrape → Review → Generate → Download with locked steps,
-first-run welcome + guided tour + Help centre, synthetic Riverbend demo
-case (3 documents, 61 items, 1 deliberately ambiguous item), review queue
-with approve/edit/reject and a generate gate, JSON import validated against
-`schema/r5.schema.json` with plain-language errors, downloadable scraper
-prompt, Module 0 classification stub, and **real .docx generation** —
-`packages/module-1-r5` builds a filled Plan Summary .docx (11-row header,
-rates table, 78-row provisions table per block of ≤ 3 documents) with the
-`docx` library; the generated file was opened with python-docx and checked
-for plan name + number, case number, and provision values.
+What works in `r5-generator.html`: stepper Upload → Scrape → Review →
+Generate → Download with locked steps, first-run welcome + guided tour
++ Help centre, synthetic Riverbend demo case (3 documents, 61 items,
+1 deliberately ambiguous item), review queue with approve/edit/reject
+and a generate gate, JSON import validated with a plain-JS validator
+(no ajv), downloadable scraper prompt, Module 0 classification from
+file name / pasted text, and **real client-side .docx generation with
+no libraries** — a minimal stored-ZIP writer (CRC-32, no compression)
+builds a valid .docx (11-row header, rates table, 78-row provisions
+table per block of ≤ 3 documents).
 
-What does not work yet: see `OPEN_ITEMS.md` — the deterministic scraper is
-a date-only stub, document text extraction is not built, no BCV add-in
-function is called (rates are marked CALCULATED with provenance required),
-the draft schema has one answer per provision (not per document), and the
-latest-version check on the three shell copies is still open.
+What does not work yet: see `OPEN_ITEMS.md` — the deterministic scraper
+is a date-only stub, document text extraction from .docx/.pdf is not
+built, no BCV add-in function is called (rates are marked CALCULATED
+with provenance required), the draft schema has one answer per
+provision (not per document), and the latest-version check on the
+three shell copies is still open.
 
-## Run it
+v0.1.0 (Vite/Node walking skeleton, `apps/r5-gui/`, `packages/`) is
+kept in the repo as development reference only. It does not meet the
+office constraint.
+
+## Run the development reference (not the office app)
 
 ```bash
 npm install

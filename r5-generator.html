@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PBGC R5 Generator — Plan Summary (single file)</title>
+<style>
+:root{
+  --blue-700:#003366; --blue-600:#035087; --navy:#001f3f; --accent:#0056b3;
+  --tint:#e6f0fa; --crimson:#ef3f43; --crimson-dark:#b91c1c; --gray-100:#f8fafc;
+  --gray-200:#e2e8f0; --gray-700:#334155; --text:#0f172a;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:16px;line-height:1.5;color:var(--text);background:var(--gray-100)}
+h1{font-size:36px;margin:0} h2{font-size:28px;margin:0 0 8px} h3{font-size:21.6px;margin:16px 0 6px}
+p{margin:0 0 10px} .small{font-size:14px;color:var(--gray-700)}
+header{background:var(--navy);color:#fff;padding:16px}
+header .wrap{max-width:1000px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+header p{margin:4px 0 0}
+button,a.btn{min-height:44px;min-width:44px;padding:10px 16px;border-radius:6px;border:1px solid var(--gray-200);background:#fff;color:var(--blue-700);font:inherit;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+button.primary,a.btn.primary{background:var(--blue-700);color:#fff;border-color:var(--blue-700)}
+button:disabled{opacity:.55;cursor:not-allowed}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+main{max-width:1000px;margin:0 auto;padding:16px}
+section.card{background:#fff;border:1px solid var(--gray-200);border-radius:8px;padding:16px;margin-top:16px}
+#stepper{display:flex;flex-wrap:wrap;gap:8px;max-width:1000px;margin:16px auto 0;padding:0 16px;list-style:none}
+#stepper li{flex:1;min-width:150px;background:#fff;border:2px solid var(--gray-200);border-radius:8px;padding:10px;cursor:pointer}
+#stepper li.current{border-color:var(--accent);background:var(--tint)}
+#stepper li.done{border-color:var(--blue-700)}
+#stepper li.locked{opacity:.7;cursor:not-allowed}
+#stepper .n{font-weight:700;color:var(--blue-700)}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:14px;font-weight:700}
+.badge.present{background:var(--tint);color:var(--blue-700)}
+.badge.notApplicable{background:var(--gray-200);color:var(--gray-700)}
+.badge.missing{background:#fde8e8;color:var(--crimson-dark)}
+.badge.ambiguous{background:#fef3c7;color:#92400e}
+.badge.approved{background:#dcfce7;color:#166534}
+.badge.rejected{background:#fde8e8;color:var(--crimson-dark)}
+.badge.pending{background:var(--gray-200);color:var(--gray-700)}
+.item{border:1px solid var(--gray-200);border-radius:8px;padding:12px;margin-top:12px;background:#fff}
+.item .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+textarea,input[type=text],input[type=date],input[type=number],select{font:inherit;padding:10px;border:1px solid var(--gray-200);border-radius:6px;width:100%;min-height:44px}
+textarea{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+label{font-weight:600;display:block;margin-top:12px}
+.alert{border:2px solid var(--crimson);border-radius:8px;padding:12px;margin-top:12px;background:#fff}
+.ok{border:2px solid #166534;border-radius:8px;padding:12px;margin-top:12px;background:#fff}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;padding:24px;z-index:50;overflow:auto}
+.modal .box{background:#fff;border-radius:8px;max-width:700px;width:100%;padding:20px}
+#tourbar{position:fixed;left:0;right:0;bottom:0;background:var(--navy);color:#fff;padding:12px;z-index:60}
+#tourbar .wrap{max-width:1000px;margin:0 auto}
+table.prev{border-collapse:collapse;width:100%;margin-top:8px}
+table.prev th,table.prev td{border:1px solid var(--gray-200);padding:6px;text-align:left;font-size:14px;vertical-align:top}
+footer{max-width:1000px;margin:0 auto;padding:16px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
+<ol id="stepper" aria-label="Workflow steps"></ol>
+<main id="main"></main>
+<footer class="small">R5 Generator v0.2 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.0.0 RC (Public Sans falls back to system fonts in this file — no font is downloaded). Deterministic generation; human approval is the gate; every provision value carries its citation.</footer>
+<div id="overlay"></div>
+<div id="tourbar" hidden></div>
+<script>
+"use strict";
+var PROVISION_ROWS = [{"label": "Plan Provisions", "field": null, "kind": "header"}, {"label": "Effective Date / Phase-In", "field": null, "kind": "docHeader"}, {"label": "Adoption Date:", "field": "adoptionDate", "kind": "provision"}, {"label": "", "field": null, "kind": "blank"}, {"label": "", "field": null, "kind": "blank"}, {"label": "Plan Anniversary:", "field": "planAnniversary", "kind": "provision"}, {"label": "Image Viewer Document Number(s):", "field": null, "kind": "docHeader"}, {"label": "", "field": null, "kind": "blank"}, {"label": "A. Participation Requirements:", "field": null, "kind": "section"}, {"label": "1. Group of Employees Covered:", "field": "groupsCovered", "kind": "provision"}, {"label": "2. Eligibility Requirements:", "field": "eligibilityRequirements", "kind": "provision"}, {"label": "3. Participation Date after Attainment of Eligibility:", "field": "participationDate", "kind": "provision"}, {"label": "B. Retirement Eligibility:", "field": null, "kind": "section"}, {"label": "1. a. Age/Service:", "field": "normalRetirementAgeService", "kind": "provision"}, {"label": "   b. Start Date:", "field": "normalRetirementStartDate", "kind": "provision"}, {"label": "2. Early: a. Age/Service for an Unreduced Benefit:", "field": "earlyUnreducedAgeService", "kind": "provision"}, {"label": "   b. Age/Service for a Reduced Benefit:", "field": "earlyReducedAgeService", "kind": "provision"}, {"label": "   c. Start Date for an Early Retirement Benefit:", "field": "earlyRetirementStartDate", "kind": "provision"}, {"label": "3. Deferred Vested (Not Eligible to Retire as of DOTE): a. Normal Retirement:", "field": "deferredVestedNormalAgeService", "kind": "provision"}, {"label": "   b. Early Retirement:", "field": "deferredVestedEarlyAgeService", "kind": "provision"}, {"label": "4. Late Retirement:", "field": "lateRetirement", "kind": "provision"}, {"label": "5. Disability:", "field": "disabilityEligibility", "kind": "provision"}, {"label": "C. Service:", "field": null, "kind": "section"}, {"label": "1. Eligibility/Participation Service:", "field": "eligibilityParticipationService", "kind": "provision"}, {"label": "2. Vesting Service:", "field": "vestingService", "kind": "provision"}, {"label": "3. Benefit Service:", "field": "benefitService", "kind": "provision"}, {"label": "4. Other Service:", "field": "otherService", "kind": "provision"}, {"label": "D. Retirement Benefit:", "field": null, "kind": "section"}, {"label": "1. Formula:", "field": "accruedBenefitFormula", "kind": "provision"}, {"label": "   a. Accrual Factor:", "field": "accrualFactor", "kind": "provision"}, {"label": "   b. Short Service Factor:", "field": "shortServiceFactor", "kind": "provision"}, {"label": "   c. Compensation Used:", "field": "compensationUsed", "kind": "provision"}, {"label": "   d. Average Compensation:", "field": "averageCompensation", "kind": "provision"}, {"label": "   e. Covered Compensation for Integrated Plans:", "field": "coveredCompensationIntegrated", "kind": "provision"}, {"label": "   f. Primary Insurance Amount (PIA) Offset:", "field": "piaOffset", "kind": "provision"}, {"label": "2. Cash Balance Account:", "field": null, "kind": "section"}, {"label": "   a. Initial Account Balance:", "field": "cashBalanceInitialBalance", "kind": "provision"}, {"label": "   b. Benefit Credit:", "field": "cashBalanceBenefitCredit", "kind": "provision"}, {"label": "   c. Interest Credit:", "field": "cashBalanceInterestCredit", "kind": "provision"}, {"label": "   d. Timing of Interest Credit:", "field": "cashBalanceInterestTiming", "kind": "provision"}, {"label": "   e. Annuity Conversion Factor:", "field": "cashBalanceAnnuityConversionFactor", "kind": "provision"}, {"label": "   f. Annuity Conversion Method:", "field": "cashBalanceAnnuityConversionMethod", "kind": "provision"}, {"label": "E. Supplemental Benefits:", "field": null, "kind": "section"}, {"label": "1. Eligibility:", "field": "supplementalEligibility", "kind": "provision"}, {"label": "2. Amount:", "field": "supplementalAmount", "kind": "provision"}, {"label": "3. Duration:", "field": "supplementalDuration", "kind": "provision"}, {"label": "F. Form of Benefit:", "field": null, "kind": "section"}, {"label": "1. Normal Single Form of Annuity:", "field": "normalSingleForm", "kind": "provision"}, {"label": "2. Normal Married Form of Annuity:", "field": "normalMarriedForm", "kind": "provision"}, {"label": "3. Basis for Form Conversion Factor:", "field": "formConversionBasis", "kind": "provision"}, {"label": "G. Early Retirement Adjustment:", "field": "earlyRetirementAdjustment", "kind": "provision"}, {"label": "H. Late Retirement Adjustment:", "field": "lateRetirementAdjustment", "kind": "provision"}, {"label": "1. Suspension of Benefits Provisions:", "field": "suspensionOfBenefits", "kind": "provision"}, {"label": "I. Disability Benefit:", "field": "disabilityBenefit", "kind": "provision"}, {"label": "J. Death Benefits:", "field": null, "kind": "section"}, {"label": "1. Pre-Retirement:", "field": "preRetirementDeathBenefit", "kind": "provision"}, {"label": "2. Post-Retirement:", "field": "postRetirementDeathBenefit", "kind": "provision"}, {"label": "K. Provisions for Deferred Participants:", "field": null, "kind": "section"}, {"label": "1. Vesting Schedule:", "field": "vestingScheduleDeferred", "kind": "provision"}, {"label": "2. Cash-out Provisions:", "field": "cashOutDeferred", "kind": "provision"}, {"label": "3. One-Year Break In Service:", "field": "oneYearBreakInService", "kind": "provision"}, {"label": "L. Transfer Provisions:", "field": "transferProvisions", "kind": "provision"}, {"label": "M. Mandatory Employee Contributions (EEC):", "field": null, "kind": "section"}, {"label": "1. Contributions:", "field": "mandatoryEECContributions", "kind": "provision"}, {"label": "2. Interest:", "field": "mandatoryEECInterest", "kind": "provision"}, {"label": "3. If EEC Withdrawn:", "field": "mandatoryEECWithdrawn", "kind": "provision"}, {"label": "N. Voluntary EEC:", "field": "voluntaryEEC", "kind": "provision"}, {"label": "O. Top-Heavy:", "field": null, "kind": "section"}, {"label": "1. The Plan was Top-Heavy:", "field": "topHeavy", "kind": "provision"}, {"label": "2. Top-Heavy Minimum Benefit applies to key employees in addition to non-key employees?", "field": "topHeavyMinimumAppliesToKey", "kind": "provision"}, {"label": "3. Top-Heavy Service:", "field": "topHeavyService", "kind": "provision"}, {"label": "4. Top-Heavy Average Compensation:", "field": "topHeavyAverageCompensation", "kind": "provision"}, {"label": "5. Top-Heavy Minimum Benefit Formula:", "field": "topHeavyMinimumFormula", "kind": "provision"}, {"label": "6. Top-Heavy Vesting:", "field": "topHeavyVesting", "kind": "provision"}, {"label": "P. Default Actuarial Equivalence:", "field": "defaultActuarialEquivalence", "kind": "provision"}, {"label": "Q. Consensual Lump Sum Provisions:", "field": "consensualLumpSum", "kind": "provision"}, {"label": "R. Additional Provisions of Note:", "field": "additionalProvisions", "kind": "provision"}, {"label": "S. Names Of Majority Owners:", "field": "majorityOwners", "kind": "provision"}];
+var ITEM_QUESTIONS = [{"n": 1, "field": "adoptionDate", "question": "What is the Adoption Date of the document?"}, {"n": 2, "field": "planAnniversary", "question": "What is the Plan Anniversary?"}, {"n": 3, "field": "groupsCovered", "question": "What are the groups of employees covered under the plan?"}, {"n": 4, "field": "eligibilityRequirements", "question": "What are the participation eligibility requirements in the plan?"}, {"n": 5, "field": "participationDate", "question": "What is the participation date after attainment of eligibility in the plan?"}, {"n": 6, "field": "normalRetirementAgeService", "question": "What is the Age/Service retirement eligibility for normal retirement in the plan?"}, {"n": 7, "field": "normalRetirementStartDate", "question": "What is the Start Date for normal retirement in the plan?"}, {"n": 8, "field": "earlyUnreducedAgeService", "question": "What is the Age/Service retirement eligibility for Early Unreduced benefit retirement in the plan?"}, {"n": 9, "field": "earlyReducedAgeService", "question": "What is the Age/Service retirement eligibility for Early Reduced benefit retirement in the plan?"}, {"n": 10, "field": "earlyRetirementStartDate", "question": "What is the Start Date for early retirement in the plan?"}, {"n": 11, "field": "deferredVestedNormalAgeService", "question": "For Deferred vested, not eligible to retire as of date of termination, what is the Age/Service retirement eligibility for normal retirement in the plan?"}, {"n": 12, "field": "deferredVestedEarlyAgeService", "question": "For Deferred vested, not eligible to retire as of date of termination, what is the Age/Service retirement eligibility for early retirement in the plan?"}, {"n": 13, "field": "lateRetirement", "question": "What is the retirement eligibility for late retirement in the plan?"}, {"n": 14, "field": "disabilityEligibility", "question": "What is the eligibility requirement for disability under the plan?"}, {"n": 15, "field": "eligibilityParticipationService", "question": "How the plan defines Eligibility/Participation service?"}, {"n": 16, "field": "vestingService", "question": "How the plan defines vesting service?"}, {"n": 17, "field": "benefitService", "question": "How the plan defines benefit service?"}, {"n": 18, "field": "otherService", "question": "Does the plan define other type of service besides eligibility/participation, vesting and benefit service?"}, {"n": 19, "field": "accruedBenefitFormula", "question": "What is the accrued benefit formula under the plan?"}, {"n": 20, "field": "accrualFactor", "question": "What is the Accrual factor in the accrued benefit formula?"}, {"n": 21, "field": "shortServiceFactor", "question": "What is the Short service factor in the accrued benefit formula?"}, {"n": 22, "field": "compensationUsed", "question": "What compensation is used in the accrued benefit formula?"}, {"n": 23, "field": "averageCompensation", "question": "How the plan defines average compensation to use in the accrued benefit formula?"}, {"n": 24, "field": "coveredCompensationIntegrated", "question": "What is the Covered Compensation for Integrated Plans?"}, {"n": 25, "field": "piaOffset", "question": "What is the Primary Insurance Amount (PIA) Offset in the plan?"}, {"n": 26, "field": "cashBalanceInitialBalance", "question": "If the plan is a Cash-Balance plan, what is the Initial Account Balance in the plan?"}, {"n": 27, "field": "cashBalanceBenefitCredit", "question": "If the plan is a Cash-Balance plan, how the plan defines Benefit Credit in the Cash Balance Account?"}, {"n": 28, "field": "cashBalanceInterestCredit", "question": "If the plan is a Cash-Balance plan, how the plan defines Interest Credit in the Cash Balance Account?"}, {"n": 29, "field": "cashBalanceInterestTiming", "question": "If the plan is a Cash-Balance plan, what is the Timing of Interest Credit in the Cash Balance Account?"}, {"n": 30, "field": "cashBalanceAnnuityConversionFactor", "question": "If the plan is a Cash-Balance plan, what is the Annuity Conversion Factor in the Cash Balance Account?"}, {"n": 31, "field": "cashBalanceAnnuityConversionMethod", "question": "If the plan is a Cash-Balance plan, what is the Annuity Conversion Method in the Cash Balance Account?"}, {"n": 32, "field": "supplementalEligibility", "question": "If there are Supplemental Benefits in the plan, what is the eligibility for those?"}, {"n": 33, "field": "supplementalAmount", "question": "If there are Supplemental Benefits in the plan, what is the amount?"}, {"n": 34, "field": "supplementalDuration", "question": "If there are Supplemental Benefits in the plan, what is the Duration?"}, {"n": 35, "field": "normalSingleForm", "question": "What is the Normal Single Form of benefit as defined in the plan?"}, {"n": 36, "field": "normalMarriedForm", "question": "What is the Normal Married Form of benefit as defined in the plan?"}, {"n": 37, "field": "formConversionBasis", "question": "What is the Basis for Form Conversion Factors as defined in the plan?"}, {"n": 38, "field": "earlyRetirementAdjustment", "question": "How the plan calculates the Early Retirement Adjustment?"}, {"n": 39, "field": "lateRetirementAdjustment", "question": "How the plan calculates the Late Retirement Adjustment?"}, {"n": 40, "field": "suspensionOfBenefits", "question": "What are, if any, the Suspension of Benefit Provisions?"}, {"n": 41, "field": "disabilityBenefit", "question": "What are, if any, the Disability Benefit Provisions?"}, {"n": 42, "field": "preRetirementDeathBenefit", "question": "What are, if any, the Pre-Retirement Death Benefits?"}, {"n": 43, "field": "postRetirementDeathBenefit", "question": "What are, if any, the Post-Retirement Death Benefits?"}, {"n": 44, "field": "vestingScheduleDeferred", "question": "What is the Vesting Schedule included in the Provisions for Deferred Participants?"}, {"n": 45, "field": "cashOutDeferred", "question": "What is the Cash-out Provisions included in the Provisions for Deferred Participants?"}, {"n": 46, "field": "oneYearBreakInService", "question": "What is the One-Year Break In Service included in the Provisions for Deferred Participants?"}, {"n": 47, "field": "transferProvisions", "question": "What are the Transfer Provisions defined in the plan?"}, {"n": 48, "field": "mandatoryEECContributions", "question": "If the plan has Mandatory Employee Contributions (EEC), how the plan defines its Contributions?"}, {"n": 49, "field": "mandatoryEECInterest", "question": "If the plan has Mandatory Employee Contributions (EEC), how the plan defines its Interest?"}, {"n": 50, "field": "mandatoryEECWithdrawn", "question": "If the plan has Mandatory Employee Contributions (EEC), what provisions are in place if EEC Withdrawn?"}, {"n": 51, "field": "voluntaryEEC", "question": "What are the Voluntary Provisions defined in the plan, if any?"}, {"n": 52, "field": "topHeavy", "question": "Was the plan Top-Heavy?"}, {"n": 53, "field": "topHeavyMinimumAppliesToKey", "question": "Top-Heavy Minimum Benefit applies to key employees in addition to non-key employees?"}, {"n": 54, "field": "topHeavyService", "question": "How plan defines Top-Heavy Service?"}, {"n": 55, "field": "topHeavyAverageCompensation", "question": "How plan defines Top-Heavy Average Compensation?"}, {"n": 56, "field": "topHeavyMinimumFormula", "question": "How plan defines Top-Heavy Minimum Benefit Formula?"}, {"n": 57, "field": "topHeavyVesting", "question": "How plan defines Top-Heavy Vesting?"}, {"n": 58, "field": "defaultActuarialEquivalence", "question": "How plan defines Default Actuarial Equivalence?"}, {"n": 59, "field": "consensualLumpSum", "question": "How plan defines Consensual Lump Sum Provisions?"}, {"n": 60, "field": "additionalProvisions", "question": "Are there any Additional Provisions of Note?"}, {"n": 61, "field": "majorityOwners", "question": "What are the Names Of Majority Owners, if any?"}];
+var DEMO_R5_JSON = {"planMetadata": {"planName": "Riverbend Manufacturing Pension Plan", "planNumber": "001", "caseNumber": "98765400", "caseProcessingSection": "Case Processing Section", "actuary": "Synthetic Actuary (demo)", "auditor": "Synthetic Auditor (demo)", "employerStatus": "Ongoing", "successorPlan": "None", "planAssets": 950000, "sparr": 20, "fundingStatus": "Insufficient"}, "coverPage": {"dopt": "2025-06-30", "dotr": "2025-07-15", "nodDate": "2025-08-01", "noitDate": "2025-08-01", "bpd": null, "dobf": "2020-01-01", "facilityClosingDate": null, "pbgcLumpSumImmediateRate": null, "pbgcLumpSumDeferralRate": null, "pbgcAnnuityRate": null, "pbgcLumpSumSegments": null, "pbgcAnnuitySchedule": null, "rateProvenance": null}, "documentColumns": [{"documentName": "Riverbend Manufacturing Pension Plan (full plan document)", "documentType": "full plan document", "effectiveDate": "2011-01-01", "adoptionDate": "2010-12-15", "phaseInPercent": 100, "imageViewerDocumentNumbers": ["SYN-DOC-001"]}, {"documentName": "Amendment No. 1 \u2014 Freeze of Benefit Accruals", "documentType": "amendment", "effectiveDate": "2020-01-01", "adoptionDate": "2019-11-01", "phaseInPercent": 100, "imageViewerDocumentNumbers": ["SYN-DOC-002"]}, {"documentName": "Restatement of the Riverbend Manufacturing Pension Plan", "documentType": "restatement", "effectiveDate": "2023-01-01", "adoptionDate": "2022-12-01", "phaseInPercent": 100, "imageViewerDocumentNumbers": ["SYN-DOC-003"]}], "provisions": {"adoptionDate": {"status": "present", "value": "December 15, 2010", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 1, "section": "1.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 1, \u00a7 1.1"]}, "planAnniversary": {"status": "present", "value": "January 1", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 2, "section": "1.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 2, \u00a7 1.2"]}, "groupsCovered": {"status": "present", "value": "All hourly employees of Riverbend Manufacturing, excluding union employees covered by a separate plan.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 3, "section": "2.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 3, \u00a7 2.1"]}, "eligibilityRequirements": {"status": "present", "value": "Age 21 and 1 year of service (1,000 hours).", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 3, "section": "2.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 3, \u00a7 2.2"]}, "participationDate": {"status": "present", "value": "First day of the month following attainment of eligibility.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 4, "section": "2.3", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 4, \u00a7 2.3"]}, "normalRetirementAgeService": {"status": "present", "value": "Age 65 with 5 years of service.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 5, "section": "3.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 5, \u00a7 3.1"]}, "normalRetirementStartDate": {"status": "present", "value": "First day of the month following normal retirement age.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 5, "section": "3.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 5, \u00a7 3.1"]}, "earlyUnreducedAgeService": {"status": "present", "value": "Age 62 with 10 years of service.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 5, "section": "3.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 5, \u00a7 3.2"]}, "earlyReducedAgeService": {"status": "present", "value": "Age 55 with 10 years of service.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 5, "section": "3.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 5, \u00a7 3.2"]}, "earlyRetirementStartDate": {"status": "present", "value": "First day of the month following early retirement.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 5, "section": "3.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 5, \u00a7 3.2"]}, "deferredVestedNormalAgeService": {"status": "present", "value": "Age 65.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 6, "section": "3.3", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 6, \u00a7 3.3"]}, "deferredVestedEarlyAgeService": {"status": "present", "value": "Age 55 with 10 years of service.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 6, "section": "3.3", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 6, \u00a7 3.3"]}, "lateRetirement": {"status": "present", "value": "Retirement after normal retirement age; benefit continues to accrue until actual retirement.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 6, "section": "3.4", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 6, \u00a7 3.4"]}, "disabilityEligibility": {"status": "present", "value": "Total and permanent disability after 10 years of service, as determined under the plan.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 7, "section": "3.5", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 7, \u00a7 3.5"]}, "eligibilityParticipationService": {"status": "present", "value": "1,000 hours of service in a 12-month computation period.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 8, "section": "4.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 8, \u00a7 4.1"]}, "vestingService": {"status": "present", "value": "1,000 hours of service in a 12-month computation period.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 8, "section": "4.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 8, \u00a7 4.2"]}, "benefitService": {"status": "present", "value": "Years and fractions of years of service as a participant.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 8, "section": "4.3", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 8, \u00a7 4.3"]}, "otherService": {"status": "present", "value": "No other type of service is defined.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 8, "section": "4.4", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 8, \u00a7 4.4"]}, "accruedBenefitFormula": {"status": "present", "value": "1.5% of average compensation multiplied by years of benefit service, up to 30 years.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 9, "section": "5.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 9, \u00a7 5.1"]}, "accrualFactor": {"status": "present", "value": "1.5% per year of benefit service.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 9, "section": "5.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 9, \u00a7 5.1"]}, "shortServiceFactor": {"status": "present", "value": "Benefit is pro-rated for service under 10 years: accrued benefit multiplied by service divided by 10.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 9, "section": "5.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 9, \u00a7 5.2"]}, "compensationUsed": {"status": "present", "value": "Base pay, excluding overtime, bonuses, and commissions.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 10, "section": "5.3", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 10, \u00a7 5.3"]}, "averageCompensation": {"status": "present", "value": "Average of the highest 5 consecutive years of compensation in the last 10 years.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 10, "section": "5.3", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 10, \u00a7 5.3"]}, "normalSingleForm": {"status": "present", "value": "Single life annuity payable monthly for life.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 11, "section": "6.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 11, \u00a7 6.1"]}, "normalMarriedForm": {"status": "present", "value": "Qualified joint and 50% survivor annuity.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 11, "section": "6.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 11, \u00a7 6.2"]}, "formConversionBasis": {"status": "present", "value": "Actuarial equivalence using the plan interest rate and mortality table in \u00a7 7.1.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 12, "section": "7.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 12, \u00a7 7.1"]}, "lateRetirementAdjustment": {"status": "present", "value": "Actuarial increase for each month of deferral after age 65, using the plan equivalence basis.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 13, "section": "8.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 13, \u00a7 8.2"]}, "suspensionOfBenefits": {"status": "present", "value": "Benefits are suspended during re-employment of 40 or more hours per month, with notice as required by the plan.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 14, "section": "8.3", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 14, \u00a7 8.3"]}, "disabilityBenefit": {"status": "present", "value": "Accrued benefit payable at disability, unreduced for early commencement.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 14, "section": "9.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 14, \u00a7 9.1"]}, "preRetirementDeathBenefit": {"status": "present", "value": "Qualified pre-retirement survivor annuity for a surviving spouse, equal to 50% of the accrued benefit.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 15, "section": "10.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 15, \u00a7 10.1"]}, "postRetirementDeathBenefit": {"status": "present", "value": "Survivor benefit under the elected form of benefit, if any.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 15, "section": "10.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 15, \u00a7 10.2"]}, "vestingScheduleDeferred": {"status": "present", "value": "5-year cliff vesting: 0% before 5 years, 100% at 5 years.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 16, "section": "11.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 16, \u00a7 11.1"]}, "cashOutDeferred": {"status": "present", "value": "Lump-sum cash-out of benefits of $5,000 or less.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 16, "section": "11.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 16, \u00a7 11.2"]}, "oneYearBreakInService": {"status": "present", "value": "A 1-year break in service occurs after a plan year with fewer than 500 hours.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 16, "section": "11.3", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 16, \u00a7 11.3"]}, "transferProvisions": {"status": "present", "value": "No transfers into or out of the plan are permitted.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 17, "section": "12.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 17, \u00a7 12.1"]}, "voluntaryEEC": {"status": "present", "value": "No voluntary employee contributions are permitted.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 17, "section": "12.2", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 17, \u00a7 12.2"]}, "topHeavy": {"status": "present", "value": "The plan was not top-heavy in any of the last 5 years before DOPT.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 18, "section": "13.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 18, \u00a7 13.1"]}, "defaultActuarialEquivalence": {"status": "present", "value": "Plan interest rate and mortality table in \u00a7 7.1; no other equivalence basis is stated.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 12, "section": "7.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 12, \u00a7 7.1"]}, "consensualLumpSum": {"status": "present", "value": "Lump sums are available only for benefits of $5,000 or less, or with spousal consent as required by the plan.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 18, "section": "14.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 18, \u00a7 14.1"]}, "additionalProvisions": {"status": "present", "value": "Benefit accruals were frozen effective January 1, 2020 (Amendment No. 1). No COLA is provided.", "citation": {"document": "Amendment No. 1 \u2014 Freeze of Benefit Accruals", "page": 1, "section": "1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Amendment No. 1 \u2014 Freeze of Benefit Accruals, p. 1, \u00a7 1"]}, "majorityOwners": {"status": "present", "value": "None \u2014 no majority owner is named in the plan documents provided.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 19, "section": "15.1", "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: read from Riverbend Manufacturing Pension Plan (full plan document), p. 19, \u00a7 15.1"]}, "coveredCompensationIntegrated": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "piaOffset": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "cashBalanceInitialBalance": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "cashBalanceBenefitCredit": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "cashBalanceInterestCredit": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "cashBalanceInterestTiming": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "cashBalanceAnnuityConversionFactor": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "cashBalanceAnnuityConversionMethod": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "supplementalEligibility": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "supplementalAmount": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "supplementalDuration": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "mandatoryEECContributions": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "mandatoryEECInterest": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "mandatoryEECWithdrawn": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "topHeavyMinimumAppliesToKey": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "topHeavyService": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "topHeavyAverageCompensation": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "topHeavyMinimumFormula": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "topHeavyVesting": {"status": "notApplicable", "value": "N/A", "citation": {"document": null, "page": null, "section": null, "imageViewerDocumentNumber": null}, "note": null, "audit": ["Synthetic demo: provision not present in the plan document."]}, "earlyRetirementAdjustment": {"status": "ambiguous", "value": "Benefit reduced by 1/3% per month for each month before age 62, or 5% per year \u2014 the two wordings in the document do not agree.", "citation": {"document": "Riverbend Manufacturing Pension Plan (full plan document)", "page": 13, "section": "8.1", "imageViewerDocumentNumber": null}, "note": "Two wordings in \u00a7 8.1 do not agree (1/3% per month vs 5% per year). Clarify in R1 Interpretations of Note.", "audit": ["Synthetic demo: \u00a7 8.1 contains two different reduction wordings."]}}};
+var SCRAPER_PROMPT = "# R5 Plan Summary \u2014 Scraper Prompt\n\nUse this prompt with an LLM of your choice. Attach the plan document(s)\n\u2014 plan document, amendments, restatements \u2014 together with this prompt.\nThe LLM must return **only** the JSON payload described below. That JSON\nis a *proposal*: it is fed back into the R5 Generator app, validated\nagainst `schema/r5.schema.json`, reviewed by a human, and only approved\nJSON is used to fill the Plan Summary Word document. The LLM never\ncalculates a rate, never fills the Word document, and never decides an\nambiguous provision on its own.\n\n## Your task\n\nYou are extracting the provisions of a PBGC terminated defined-benefit\npension plan for its R5 Plan Summary. Read every attached plan document,\namendment, and restatement. Answer the 61 questions below, one per\nprovision, and return the answers as JSON matching the schema in\n`schema/r5.schema.json` (also summarised in \"Output format\" below).\n\n## Rules (from plan-summary-rules.txt, 08/03/2023)\n\n- Document all provisions in effect at some time during the **last 5\n  years before the earlier of BPD (bankruptcy filing date) and DOPT\n  (date of plan termination)**. Earlier provisions only if they affect a\n  separated vested employee or a majority owner in the DOPT population.\n- First document column = the oldest (by effective date) full plan\n  document with provisions in effect at least five years before the\n  earlier of BPD / DOPT. Subsequent columns = amendments with\n  significant changes (minor changes go in footnotes) and full\n  restatements, summarised. For prototype / pre-approved plans, cite\n  both the master document and the Adoption Agreement.\n- **Summarise, do not copy verbatim.** Write the provision in your own\n  concise words, preserving ages, service years, percentages, dollar\n  amounts, and dates exactly.\n- If a document has no such provision, the answer is **\"N/A\"** with\n  status `notApplicable` \u2014 do **not** omit the field, and do **not**\n  invent a provision. Example: no Cash Balance formula \u2192 \"N/A\" for all\n  of questions 26\u201331.\n- Give a **citation for every present answer**: document name, page\n  number, and plan section number. No citation, no present answer.\n- If a provision is ambiguous, set status `ambiguous`, give your best\n  reading in `value`, and explain the ambiguity in `note`. Ambiguous\n  provisions are clarified in the R1 Interpretations of Note section;\n  you do not resolve them.\n- If you cannot find a provision at all, set status `missing` and\n  `value` to `null`.\n- Dates are ISO format `YYYY-MM-DD`. Case number is text, with leading\n  zeros preserved (never a number).\n- **PBGC rates are NOT yours to type.** The PBGC lump-sum and annuity\n  rates in the header are Calculated using BCV add-in functions. Leave\n  `pbgcLumpSumImmediateRate`, `pbgcLumpSumDeferralRate`,\n  `pbgcAnnuityRate`, `pbgcLumpSumSegments`, and `pbgcAnnuitySchedule`\n  as `null` unless the document itself states a rate, in which case\n  record it and say so in `audit`. Never invent a rate.\n- **Do not guess.** A missing, ambiguous, or N/A answer is a correct\n  answer. A guessed value is an error.\n\n## The 61 questions (field name in brackets)\n\n1) Adoption Date of the document? [adoptionDate]\n2) Plan Anniversary? [planAnniversary]\n3) Groups of employees covered? [groupsCovered]\n4) Participation eligibility requirements? [eligibilityRequirements]\n5) Participation date after attainment of eligibility? [participationDate]\n6) Age/Service for normal retirement? [normalRetirementAgeService]\n7) Start Date for normal retirement? [normalRetirementStartDate]\n8) Age/Service for Early Unreduced retirement? [earlyUnreducedAgeService]\n9) Age/Service for Early Reduced retirement? [earlyReducedAgeService]\n10) Start Date for early retirement? [earlyRetirementStartDate]\n11) Deferred vested (not eligible to retire at DOPT): Age/Service for normal retirement? [deferredVestedNormalAgeService]\n12) Deferred vested: Age/Service for early retirement? [deferredVestedEarlyAgeService]\n13) Retirement eligibility for late retirement? [lateRetirement]\n14) Eligibility requirement for disability? [disabilityEligibility]\n15) How the plan defines Eligibility/Participation service? [eligibilityParticipationService]\n16) How the plan defines vesting service? [vestingService]\n17) How the plan defines benefit service? [benefitService]\n18) Any other type of service besides eligibility/participation, vesting, and benefit service? [otherService]\n19) Accrued benefit formula? [accruedBenefitFormula]\n20) Accrual factor in the formula? [accrualFactor]\n21) Short service factor in the formula? [shortServiceFactor]\n22) What compensation is used in the formula? [compensationUsed]\n23) How the plan defines average compensation? [averageCompensation]\n24) Covered Compensation for Integrated Plans? [coveredCompensationIntegrated]\n25) Primary Insurance Amount (PIA) Offset? [piaOffset]\n26) Cash-Balance plan: Initial Account Balance? [cashBalanceInitialBalance]\n27) Cash-Balance plan: Benefit Credit? [cashBalanceBenefitCredit]\n28) Cash-Balance plan: Interest Credit? [cashBalanceInterestCredit]\n29) Cash-Balance plan: Timing of Interest Credit? [cashBalanceInterestTiming]\n30) Cash-Balance plan: Annuity Conversion Factor? [cashBalanceAnnuityConversionFactor]\n31) Cash-Balance plan: Annuity Conversion Method? [cashBalanceAnnuityConversionMethod]\n32) Supplemental Benefits: eligibility? [supplementalEligibility]\n33) Supplemental Benefits: amount? [supplementalAmount]\n34) Supplemental Benefits: duration? [supplementalDuration]\n35) Normal Single Form of benefit? [normalSingleForm]\n36) Normal Married Form of benefit? [normalMarriedForm]\n37) Basis for Form Conversion Factors? [formConversionBasis]\n38) How the plan calculates the Early Retirement Adjustment? [earlyRetirementAdjustment]\n39) How the plan calculates the Late Retirement Adjustment? [lateRetirementAdjustment]\n40) Suspension of Benefit Provisions, if any? [suspensionOfBenefits]\n41) Disability Benefit Provisions, if any? [disabilityBenefit]\n42) Pre-Retirement Death Benefits, if any? [preRetirementDeathBenefit]\n43) Post-Retirement Death Benefits, if any? [postRetirementDeathBenefit]\n44) Vesting Schedule for Deferred Participants? [vestingScheduleDeferred]\n45) Cash-out Provisions for Deferred Participants? [cashOutDeferred]\n46) One-Year Break In Service for Deferred Participants? [oneYearBreakInService]\n47) Transfer Provisions? [transferProvisions]\n48) Mandatory Employee Contributions (EEC): Contributions? [mandatoryEECContributions]\n49) Mandatory EEC: Interest? [mandatoryEECInterest]\n50) Mandatory EEC: provisions if EEC Withdrawn? [mandatoryEECWithdrawn]\n51) Voluntary Provisions, if any? [voluntaryEEC]\n52) Was the plan Top-Heavy? [topHeavy]\n53) Top-Heavy Minimum Benefit applies to key employees in addition to non-key employees? [topHeavyMinimumAppliesToKey]\n54) How the plan defines Top-Heavy Service? [topHeavyService]\n55) How the plan defines Top-Heavy Average Compensation? [topHeavyAverageCompensation]\n56) How the plan defines Top-Heavy Minimum Benefit Formula? [topHeavyMinimumFormula]\n57) How the plan defines Top-Heavy Vesting? [topHeavyVesting]\n58) How the plan defines Default Actuarial Equivalence? [defaultActuarialEquivalence]\n59) How the plan defines Consensual Lump Sum Provisions? [consensualLumpSum]\n60) Any Additional Provisions of Note? [additionalProvisions]\n61) Names Of Majority Owners, if any? [majorityOwners]\n\n## Output format\n\nReturn **only** valid JSON, no markdown fences, no commentary, no\nexplanation. The JSON must have exactly these top-level keys:\n\n```json\n{\n  \"planMetadata\": {\n    \"planName\": \"string\",\n    \"planNumber\": \"string or null\",\n    \"caseNumber\": \"string (text, leading zeros preserved)\",\n    \"caseProcessingSection\": \"string or null\",\n    \"actuary\": \"string or null\",\n    \"auditor\": \"string or null\",\n    \"employerStatus\": \"string or null\",\n    \"successorPlan\": \"string or null\",\n    \"planAssets\": \"number or null\",\n    \"sparr\": \"number or null\",\n    \"fundingStatus\": \"Insufficient | GB Sufficient | Sufficient for all BLs | null\"\n  },\n  \"coverPage\": {\n    \"dopt\": \"YYYY-MM-DD\",\n    \"dotr\": \"YYYY-MM-DD or null\",\n    \"nodDate\": \"YYYY-MM-DD or null\",\n    \"noitDate\": \"YYYY-MM-DD or null\",\n    \"bpd\": \"YYYY-MM-DD or null\",\n    \"dobf\": \"YYYY-MM-DD or null\",\n    \"facilityClosingDate\": \"YYYY-MM-DD or null\",\n    \"pbgcLumpSumImmediateRate\": null,\n    \"pbgcLumpSumDeferralRate\": null,\n    \"pbgcAnnuityRate\": null,\n    \"pbgcLumpSumSegments\": null,\n    \"pbgcAnnuitySchedule\": null\n  },\n  \"documentColumns\": [\n    {\n      \"documentName\": \"string\",\n      \"documentType\": \"full plan document | amendment | restatement | SPD | AVR | CBA | minutes | adoption agreement | prototype plan document | other\",\n      \"effectiveDate\": \"YYYY-MM-DD\",\n      \"adoptionDate\": \"YYYY-MM-DD\",\n      \"phaseInPercent\": \"number or null\",\n      \"imageViewerDocumentNumbers\": [\"string\"]\n    }\n  ],\n  \"provisions\": {\n    \"<field name from the 61 questions above>\": {\n      \"status\": \"present | notApplicable | missing | ambiguous\",\n      \"value\": \"summarised provision, or \\\"N/A\\\" when notApplicable, or null when missing\",\n      \"citation\": { \"document\": \"string\", \"page\": \"string or number or null\", \"section\": \"string or null\", \"imageViewerDocumentNumber\": \"string or null\" },\n      \"note\": \"string or null (ambiguity, for R1 Interpretations of Note)\",\n      \"audit\": [\"what you read, in what order, to produce this answer\"]\n    }\n  }\n}\n```\n\nEvery one of the 61 provision fields must be present in `provisions`.\n`documentColumns` is ordered oldest first by effective date. If there\nare more than three documents, list them all \u2014 the app places documents\n4\u20136 in a repeated provisions block underneath the first three, then\n7\u20139, and so on; you do not need to group them.\n\n## Workflow reminder (for the human, not the LLM)\n\n1. Download this prompt from the R5 Generator app.\n2. Feed the plan document(s) + this prompt to your LLM.\n3. Take the JSON the LLM returns and upload / paste it back into the\n   R5 Generator app.\n4. The app validates the JSON against the schema, flags missing /\n   ambiguous / uncited items, and you review and approve each one.\n5. Only approved JSON generates the filled R5 Word document.\n";
+
+/* R5 Generator v0.2 — single file. Plain JavaScript, no modules, no fetch,
+   no external files, no libraries. Everything runs locally from file://.
+   No LLM in the calculation or generation path. */
+var RATE_NOT_CALCULATED = "CALCULATED \u2014 BCV add-in function, provenance required";
+var STEPS = ["Upload", "Scrape", "Review", "Generate", "Download"];
+var STEP_DONE = [
+  "Done when at least one document is uploaded and classified.",
+  "Done when R5 JSON is in the app \u2014 from the scraper, the scraper prompt, or an import.",
+  "Done when every one of the 61 items is approved or N/A.",
+  "Done when the filled .docx has been generated.",
+  "Done when you have downloaded and opened the .docx."
+];
+var GLOSSARY = [
+  ["R5", "The Plan Summary work product: a summary of the plan's provisions, in the fixed shell, for the case file."],
+  ["DOPT", "Date of plan termination."],
+  ["BPD", "Bankruptcy filing date, if any."],
+  ["DOTR", "Date of trusteeship."],
+  ["NOD / NOIT", "Notice of Determination / Notice of Intent to Terminate."],
+  ["SPARR", "Single Premium Asset Recovery Rate (Appendix H.1, OBA Operations Manual)."],
+  ["BCV", "Benefit Calculation and Valuation system; its add-in functions calculate PBGC rates."],
+  ["PA_AMB", "Plan administrator's accrued monthly benefit at DOTE (Input, BCV9)."],
+  ["Phase-In", "Percentage of the benefit guarantee phased in, by effective date."],
+  ["DOTE", "Date of termination for eligibility purposes (see the R1 shell)."]
+];
+var TOUR = [
+  {step:0, title:"1. Upload documents", text:"Plan documents, amendments, and restatements go here. Module 0 classifies each one \u2014 document type, effective date, adoption date, phase-in \u2014 before anything else happens. You can also paste document text."},
+  {step:1, title:"2. Scrape \u2014 get the R5 JSON", text:"Two ways. The app's own deterministic scraper reads the documents itself (dates only in this version). Or download the scraper prompt, give it and the plan document to an LLM, and feed the JSON it returns back into the app. Either way the JSON is only a proposal until you review it."},
+  {step:2, title:"3. Review the 61 items", text:"Each item has a status (present / N/A / missing / ambiguous), a value, a citation, and an audit trail. Approve, edit, or reject each one. Nothing generates until every item is approved or marked N/A."},
+  {step:3, title:"4. Generate", text:"The button that fills the actual Plan Summary shell. It is disabled, with the reason shown, until the review is complete. Plan name and plan number go together in the header. PBGC rates are Calculated by BCV add-in functions, never typed."},
+  {step:4, title:"5. Download", text:"Your finished R5 Word document, plus the audit log. Open the .docx in Word or LibreOffice and check the header, the rates cells, and the provisions tables before you file it."},
+  {step:2, title:"Help, any time", text:"The Help button (top right) re-opens this tour, the step-by-step guides, and the glossary. Help never traps you: every welcome screen, tour, and guide can be closed, skipped, and re-opened."}
+];
+
+var state = { step:0, data:null, docs:[], decisions:{}, edited:{}, errors:[],
+  generated:null, generatedName:"", downloaded:false, tour:0, tourOn:false,
+  jsonText:"", pastedText:"", editing:null };
+
+function esc(s){ return String(s===null||s===undefined?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function escXml(s){ return String(s===null||s===undefined?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+function fmt(v){ return (v===null||v===undefined||v==="")?"":String(v); }
+function clone(o){ return JSON.parse(JSON.stringify(o)); }
+function $(id){ return document.getElementById(id); }
+function money(v){ return (v===null||v===undefined)?"":"$"+Number(v).toLocaleString("en-US"); }
+
+function provisions(){
+  if(!state.data) return {};
+  var out = clone(state.data.provisions);
+  for(var k in state.edited) out[k]=state.edited[k];
+  return out;
+}
+function itemNeedsReview(ans, dec){
+  if(!ans) return true;
+  if(ans.status==="notApplicable" && dec!=="rejected") return false;
+  return dec!=="approved";
+}
+function remainingFields(){
+  if(!state.data) return ITEM_QUESTIONS.map(function(q){return q.field;});
+  var prov = provisions(), out=[];
+  ITEM_QUESTIONS.forEach(function(q){ if(itemNeedsReview(prov[q.field], state.decisions[q.field])) out.push(q.field); });
+  return out;
+}
+function blockDocuments(docs){
+  var blocks=[];
+  for(var i=0;i<docs.length;i+=3) blocks.push({blockIndex:blocks.length, documents:docs.slice(i,i+3)});
+  return blocks;
+}
+function headerPlanNameCell(name, num){
+  var n=String(name||"").trim(), m=String(num||"").trim();
+  return m ? n+" \u2014 Plan No. "+m : n;
+}
+function formatProvisionCell(ans){
+  if(!ans) return "";
+  var base = ans.status==="notApplicable" ? "N/A" : ans.status==="missing" ? "\u2014 missing \u2014" : fmt(ans.value);
+  var lines=[base];
+  if(ans.status==="ambiguous" && ans.note) lines.push("[AMBIGUOUS: "+ans.note+"]");
+  if((ans.status==="present"||ans.status==="ambiguous") && ans.citation && ans.citation.document){
+    var c=ans.citation, parts=[c.document];
+    if(c.page!==null&&c.page!==undefined) parts.push("p. "+c.page);
+    if(c.section) parts.push("\u00A7 "+c.section);
+    lines.push("Citation: "+parts.join(", "));
+  }
+  return lines.join("\n");
+}
+function rateText(rate, prov){
+  if(rate===null||rate===undefined) return RATE_NOT_CALCULATED;
+  if(!prov) return RATE_NOT_CALCULATED;
+  return rate+"% (BCV add-in: "+prov["function"]+(prov.inputs?(", inputs: "+prov.inputs):"")+")";
+}
+
+/* ---- small plain-JS validator (no ajv) against the embedded R5 shape ---- */
+function validateR5Json(d){
+  var e=[];
+  if(!d || typeof d!=="object") return ["The JSON is not an object."];
+  if(!d.planMetadata || typeof d.planMetadata!=="object") e.push("planMetadata: missing or not an object.");
+  else {
+    if(typeof d.planMetadata.planName!=="string"||!d.planMetadata.planName) e.push("planMetadata.planName: must be a non-empty string.");
+    if(typeof d.planMetadata.caseNumber!=="string"||!d.planMetadata.caseNumber) e.push("planMetadata.caseNumber: must be a string (text, leading zeros preserved).");
+    if(d.planMetadata.fundingStatus!==null&&d.planMetadata.fundingStatus!==undefined&&["Insufficient","GB Sufficient","Sufficient for all BLs"].indexOf(d.planMetadata.fundingStatus)<0) e.push("planMetadata.fundingStatus: must be Insufficient, GB Sufficient, or Sufficient for all BLs.");
+  }
+  if(!d.coverPage || typeof d.coverPage!=="object") e.push("coverPage: missing or not an object.");
+  else if(typeof d.coverPage.dopt!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(d.coverPage.dopt)) e.push("coverPage.dopt: must be a date YYYY-MM-DD.");
+  if(!Array.isArray(d.documentColumns)||d.documentColumns.length===0) e.push("documentColumns: must be a non-empty array.");
+  else d.documentColumns.forEach(function(c,i){
+    if(!c||typeof c!=="object"){ e.push("documentColumns["+i+"]: not an object."); return; }
+    ["documentName","effectiveDate","adoptionDate"].forEach(function(f){ if(typeof c[f]!=="string"||!c[f]) e.push("documentColumns["+i+"]."+f+": must be a non-empty string."); });
+    if(!Array.isArray(c.imageViewerDocumentNumbers)) e.push("documentColumns["+i+"].imageViewerDocumentNumbers: must be an array.");
+  });
+  if(!d.provisions || typeof d.provisions!=="object") e.push("provisions: missing or not an object.");
+  else ITEM_QUESTIONS.forEach(function(q){
+    var a=d.provisions[q.field];
+    if(!a||typeof a!=="object"){ e.push("provisions."+q.field+" (item "+q.n+"): missing."); return; }
+    if(["present","notApplicable","missing","ambiguous"].indexOf(a.status)<0) e.push("provisions."+q.field+" (item "+q.n+"): status must be present, notApplicable, missing, or ambiguous.");
+    if(a.status==="notApplicable" && a.value!=="N/A") e.push("provisions."+q.field+" (item "+q.n+"): notApplicable must have value \"N/A\".");
+    if(a.status==="present" && (!a.citation || !a.citation.document)) e.push("provisions."+q.field+" (item "+q.n+"): present items need a citation (document, page, section).");
+  });
+  return e;
+}
+function parseAndValidate(text){
+  var d;
+  try{ d=JSON.parse(text); }catch(err){ return {data:null, errors:["Not valid JSON: "+err.message]}; }
+  var errs=validateR5Json(d);
+  return {data: errs.length?null:d, errors: errs};
+}
+
+/* ---- minimal stored ZIP writer (no compression) + CRC-32 ---- */
+var CRC_TABLE=(function(){var t=[],c,i,k;for(i=0;i<256;i++){c=i;for(k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);t[i]=c>>>0;}return t;})();
+function crc32(bytes){var c=0xFFFFFFFF,i;for(i=0;i<bytes.length;i++)c=CRC_TABLE[(c^bytes[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function strBytes(s){var b=new Uint8Array(s.length),i;for(i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&0xFF;return b;}
+function utf8Bytes(s){return new TextEncoder().encode(s);}
+function u16(n){return [n&0xFF,(n>>8)&0xFF];}
+function u32(n){return [n&0xFF,(n>>8)&0xFF,(n>>16)&0xFF,(n>>24)&0xFF];}
+function pushBytes(out, arr){
+  var CH=8192, i;
+  for(i=0;i<arr.length;i+=CH) out.push.apply(out, Array.prototype.slice.call(arr, i, i+CH));
+}
+function buildZip(files){
+  var out=[], central=[], offset=0, i, f, name, data, crc, dosTime, dosDate, now=new Date();
+  dosTime=((now.getHours()<<11)|(now.getMinutes()<<5)|(now.getSeconds()>>1))&0xFFFF;
+  dosDate=(((now.getFullYear()-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate())&0xFFFF;
+  files.forEach(function(f){
+    name=utf8Bytes(f.name); data=(typeof f.data==="string")?utf8Bytes(f.data):f.data; crc=crc32(data);
+    out.push.apply(out,[0x50,0x4B,0x03,0x04].concat(u16(20),u16(0),u16(0),u16(dosTime),u16(dosDate),u32(crc),u32(data.length),u32(data.length),u16(name.length),u16(0)));
+    pushBytes(out, name);
+    pushBytes(out, data);
+    central.push({name:name,crc:crc,size:data.length,offset:offset});
+    offset+=30+name.length+data.length;
+  });
+  var cdStart=offset;
+  central.forEach(function(c){
+    out.push.apply(out,[0x50,0x4B,0x01,0x02].concat(u16(20),u16(20),u16(0),u16(0),u16(dosTime),u16(dosDate),u32(c.crc),u32(c.size),u32(c.size),u16(c.name.length),u16(0),u16(0),u16(0),u16(0),u32(0),u32(c.offset)));
+    pushBytes(out, c.name);
+    offset+=46+c.name.length;
+  });
+  var cdSize=offset-cdStart;
+  out.push.apply(out,[0x50,0x4B,0x05,0x06].concat(u16(0),u16(0),u16(central.length),u16(central.length),u32(cdSize),u32(cdStart),u16(0)));
+  return new Uint8Array(out);
+}
+
+/* ---- .docx (OOXML) builder: header, rates, provisions tables ---- */
+function xmlPara(text, bold, size){
+  var lines=String(text===null||text===undefined?"":text).split("\n");
+  var r=lines.map(function(line){
+    return "<w:r><w:rPr>"+(bold?"<w:b/>":"")+(size?'<w:sz w:val="'+size+'"/>':"")+"</w:rPr><w:t xml:space=\"preserve\">"+escXml(line)+"</w:t></w:r>";
+  }).join("");
+  return "<w:p>"+r+"</w:p>";
+}
+function xmlCell(text, bold){
+  return "<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr>"+xmlPara(text,!!bold,22)+"</w:tc>";
+}
+function xmlTable(rows, cols){
+  var grid="", i;
+  for(i=0;i<cols;i++) grid+="<w:gridCol w:w=\"1800\"/>";
+  var body=rows.map(function(r){
+    return "<w:tr>"+r.map(function(c){return xmlCell(c.text, c.bold);}).join("")+"</w:tr>";
+  }).join("");
+  return "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\"/><w:left w:val=\"single\" w:sz=\"4\"/><w:bottom w:val=\"single\" w:sz=\"4\"/><w:right w:val=\"single\" w:sz=\"4\"/><w:insideH w:val=\"single\" w:sz=\"4\"/><w:insideV w:val=\"single\" w:sz=\"4\"/></w:tblBorders></w:tblPr><w:tblGrid>"+grid+"</w:tblGrid>"+body+"</w:tbl>";
+}
+function headerTableXml(d){
+  var m=d.planMetadata, c=d.coverPage, C=function(t,b){return {text:t,bold:!!b};};
+  return xmlTable([
+    [C("Plan Name:",1),C(headerPlanNameCell(m.planName,m.planNumber)),C(""),C(""),C("")],
+    [C("Case Number:",1),C(fmt(m.caseNumber)),C(""),C("Case Processing Section:",1),C(fmt(m.caseProcessingSection))],
+    [C("Actuary:",1),C(fmt(m.actuary)),C(""),C(""),C("")],
+    [C("Auditor:",1),C(fmt(m.auditor)),C(""),C(""),C("")],
+    [C("Dopt:",1),C(fmt(c.dopt)),C(""),C("DOTR:",1),C(fmt(c.dotr))],
+    [C("NOD Date:",1),C(fmt(c.nodDate)),C(""),C("NOIT Date:",1),C(fmt(c.noitDate))],
+    [C("BPD (Bankruptcy):",1),C(fmt(c.bpd)),C(""),C("DOBF:",1),C(fmt(c.dobf))],
+    [C("Employer Status:",1),C(fmt(m.employerStatus)),C(""),C("Facility Closing Date:",1),C(fmt(c.facilityClosingDate))],
+    [C("Successor Plan:",1),C(fmt(m.successorPlan)),C(""),C(""),C("")],
+    [C("Plan Assets:",1),C(money(m.planAssets)),C(""),C("SPARR:",1),C((m.sparr===null||m.sparr===undefined)?"":m.sparr+"%")],
+    [C("Funding Status*:",1),C(fmt(m.fundingStatus)),C(""),C(""),C("")]
+  ],5);
+}
+function ratesTableXml(d){
+  var c=d.coverPage, prov=c.rateProvenance||null, C=function(t,b){return {text:t,bold:!!b};};
+  return xmlTable([
+    [C("PBGC Lump Sum Rates:",1),C("Immediate Rate: "+rateText(c.pbgcLumpSumImmediateRate,prov)),C("PBGC Annuity Rates:",1),C(rateText(c.pbgcAnnuityRate,prov))],
+    [C("PBGC Lump Sum Rates:",1),C("Deferral Rate: "+rateText(c.pbgcLumpSumDeferralRate,prov)),C("PBGC Annuity Rates:",1),C("")],
+    [C("PBGC Lump Sum Rates:",1),C(""),C("PBGC Annuity Rates:",1),C("")]
+  ],4);
+}
+function provisionsTableXml(d, blockDocs){
+  var rows=PROVISION_ROWS.map(function(pr,i){
+    var cells=[{text:pr.label,bold:(pr.kind==="section"||pr.kind==="header")}];
+    if(i===0){ cells.push({text:"Plan Provisions"},{text:"Plan Provisions"},{text:"Plan Provisions"}); }
+    else if(i===1){ for(var k=0;k<3;k++){var dd=blockDocs[k]; cells.push({text:dd?("Effective Date: "+dd.effectiveDate+"\nPhase-In: "+(dd.phaseInPercent===null?"":dd.phaseInPercent+"%")):""});} }
+    else if(i===2){ for(var k2=0;k2<3;k2++) cells.push({text:blockDocs[k2]?blockDocs[k2].adoptionDate:""}); }
+    else if(i===6){ for(var k3=0;k3<3;k3++){var d3=blockDocs[k3]; cells.push({text:d3?d3.imageViewerDocumentNumbers.join(", "):""});} }
+    else if(pr.field){ var t=formatProvisionCell(d.provisions[pr.field]); cells.push({text:t},{text:t},{text:t}); }
+    else { cells.push({text:""},{text:""},{text:""}); }
+    return cells;
+  });
+  return xmlTable(rows,4);
+}
+function buildDocumentXml(d){
+  var parts=[];
+  parts.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>');
+  parts.push('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>');
+  parts.push(xmlPara("Plan Summary",true,36));
+  parts.push(xmlPara("*Insufficient, GB Sufficient, Sufficient for all BLs",false,22));
+  parts.push(xmlPara("Effective Date of Original Plan: "+fmt(d.documentColumns[0]?d.documentColumns[0].effectiveDate:""),false,22));
+  parts.push(headerTableXml(d));
+  parts.push(xmlPara("",false,22));
+  parts.push(ratesTableXml(d));
+  if(d.coverPage.rateProvenance){
+    parts.push(xmlPara("PBGC rates calculated by BCV add-in function "+d.coverPage.rateProvenance["function"]+(d.coverPage.rateProvenance.inputs?(" (inputs: "+d.coverPage.rateProvenance.inputs+")"):"")+".",false,22));
+  } else {
+    parts.push(xmlPara("PBGC rates: CALCULATED via BCV add-in function. No typed rate was accepted; provenance is required before a rate may appear.",false,22));
+  }
+  blockDocuments(d.documentColumns).forEach(function(block){
+    var first=block.blockIndex*3+1, last=block.blockIndex*3+block.documents.length;
+    parts.push(xmlPara("",false,22));
+    parts.push(xmlPara(block.blockIndex===0?("Plan Provisions \u2014 Documents "+first+"\u2013"+last):("Plan Provisions (continued) \u2014 Documents "+first+"\u2013"+last),true,28));
+    parts.push(xmlPara(block.documents.map(function(x){return x.documentName;}).join(" | "),false,22));
+    parts.push(provisionsTableXml(d, block.documents));
+  });
+  parts.push(xmlPara("",false,22));
+  parts.push(xmlPara("Generated by the PBGC R5 Generator from approved R5 JSON. Deterministic generation; no LLM in the generation path. Audit: every provision value above carries its citation in the cell.",false,22));
+  parts.push('<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>');
+  parts.push("</w:body></w:document>");
+  return parts.join("");
+}
+var CONTENT_TYPES='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>';
+var RELS='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+var STYLES='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:qFormat/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:qFormat/><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style></w:styles>';
+function buildDocxBytes(d){
+  return buildZip([
+    {name:"[Content_Types].xml", data:CONTENT_TYPES},
+    {name:"_rels/.rels", data:RELS},
+    {name:"word/document.xml", data:buildDocumentXml(d)},
+    {name:"word/styles.xml", data:STYLES}
+  ]);
+}
+
+/* ---- UI ---- */
+function downloadBlob(blob, filename){
+  var url=URL.createObjectURL(blob), a=document.createElement("a");
+  a.href=url; a.download=filename; document.body.appendChild(a); a.click();
+  a.remove(); setTimeout(function(){URL.revokeObjectURL(url);},1000);
+}
+function loadData(next){
+  state.data=next; state.decisions={}; state.edited={}; state.generated=null;
+  state.generatedName=""; state.downloaded=false; state.errors=[]; state.editing=null;
+}
+function loadDemo(){
+  var demo=clone(DEMO_R5_JSON);
+  state.docs=demo.documentColumns.map(function(d){return {fileName:d.documentName, documentType:d.documentType, effectiveDate:d.effectiveDate, adoptionDate:d.adoptionDate, phaseInPercent:d.phaseInPercent, imageViewerDocumentNumbers:d.imageViewerDocumentNumbers, reasons:["Synthetic demo case \u2014 invented documents."]};});
+  loadData(demo); state.step=2; render();
+}
+function classifyFile(name, text){
+  var low=name.toLowerCase(), type="other";
+  if(/amend/.test(low)) type="amendment";
+  else if(/restate/.test(low)) type="restatement";
+  else if(/spd|summary plan/.test(low)) type="SPD";
+  else if(/avr|annual valuation/.test(low)) type="AVR";
+  else if(/cba|collective/.test(low)) type="CBA";
+  else if(/minute/.test(low)) type="minutes";
+  else if(/adopt/.test(low)) type="adoption agreement";
+  else if(/plan/.test(low)) type="full plan document";
+  var src=(text||"")+" "+name, eff=null, adop=null, phase=null, m;
+  m=src.match(/(\d{4})-(\d{2})-(\d{2})/); if(m) eff=m[1]+"-"+m[2]+"-"+m[3];
+  if(!eff){ m=src.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if(m) eff=m[3]+"-"+("0"+m[1]).slice(-2)+"-"+("0"+m[2]).slice(-2); }
+  m=src.match(/phase[- ]?in[^0-9]{0,10}(\d{1,3})\s*%/i); if(m) phase=parseInt(m[1],10);
+  return {fileName:name, documentType:type, effectiveDate:eff, adoptionDate:adop, phaseInPercent:phase, imageViewerDocumentNumbers:[], reasons:[type==="other"?"Classified from the file name only. Check the type and dates.":"Classified from the file name. Dates and phase-in were read from the file name/text when present."]};
+}
+function stepsInfo(){
+  var rem=remainingFields().length;
+  var reviewReason = rem>0 ? rem+" of the 61 items still need review (approve, edit, or mark N/A)." : null;
+  return [
+    {label:"Upload", done:state.docs.length>0||state.data!==null, lockedReason:null},
+    {label:"Scrape", done:state.data!==null, lockedReason:(state.docs.length===0&&!state.data)?"Upload a document or try the demo first.":null},
+    {label:"Review", done:state.data!==null&&rem===0, lockedReason:!state.data?"Import or scrape JSON first.":reviewReason},
+    {label:"Generate", done:state.generated!==null, lockedReason:!state.data?"No R5 JSON yet.":reviewReason},
+    {label:"Download", done:state.downloaded, lockedReason:!state.generated?"Generate the document first.":null}
+  ];
+}
+function goTo(i){
+  var info=stepsInfo();
+  if(info[i].lockedReason && !info[i].done && i!==state.step) return;
+  state.step=i; render();
+}
+function renderStepper(){
+  var info=stepsInfo();
+  $("stepper").innerHTML=info.map(function(s,i){
+    var cls = i===state.step?"current":(s.done?"done":(s.lockedReason?"locked":""));
+    var note = s.done?"\u2713 done":(s.lockedReason?("Locked: "+s.lockedReason):"");
+    return '<li class="'+cls+'" data-step="'+i+'" tabindex="0"><span class="n">'+(i+1)+'. '+esc(s.label)+'</span><br><span class="small">'+esc(note)+'</span></li>';
+  }).join("");
+  Array.prototype.forEach.call(document.querySelectorAll("#stepper li"), function(li){
+    li.addEventListener("click", function(){ goTo(parseInt(li.getAttribute("data-step"),10)); });
+    li.addEventListener("keydown", function(e){ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); goTo(parseInt(li.getAttribute("data-step"),10)); } });
+  });
+}
+function headerFormHtml(){
+  var d=state.data; if(!d) return "";
+  var m=d.planMetadata, c=d.coverPage;
+  function inp(label, key, val, type){
+    return '<label>'+esc(label)+'<input type="'+(type||"text")+'" data-meta="'+key+'" value="'+esc(val===null||val===undefined?"":val)+'"></label>';
+  }
+  return '<h3>Header \u2014 plan name and plan number</h3><p class="small">The shell has no separate Plan Number row: name and number go together into the Plan Name cell. Case number is text \u2014 leading zeros are kept.</p>'
+    + inp("Plan name","planName",m.planName)
+    + inp("Plan number (format not yet confirmed \u2014 e.g. 001)","planNumber",m.planNumber)
+    + inp("Case number","caseNumber",m.caseNumber)
+    + inp("Actuary","actuary",m.actuary) + inp("Auditor","auditor",m.auditor)
+    + inp("Employer status","employerStatus",m.employerStatus) + inp("Successor plan","successorPlan",m.successorPlan)
+    + inp("Plan assets ($)","planAssets",m.planAssets,"number") + inp("SPARR (%)","sparr",m.sparr,"number")
+    + '<label>Funding status<select data-meta="fundingStatus"><option value="">\u2014</option>'+["Insufficient","GB Sufficient","Sufficient for all BLs"].map(function(f){return '<option'+(m.fundingStatus===f?" selected":"")+'>'+f+'</option>';}).join("")+'</select></label>'
+    + '<h3>Cover page dates</h3>'
+    + inp("DOPT (date of plan termination)","dopt",c.dopt,"date") + inp("DOTR","dotr",c.dotr,"date")
+    + inp("NOD date","nodDate",c.nodDate,"date") + inp("NOIT date","noitDate",c.noitDate,"date")
+    + inp("BPD (bankruptcy)","bpd",c.bpd,"date") + inp("DOBF","dobf",c.dobf,"date")
+    + inp("Facility closing date","facilityClosingDate",c.facilityClosingDate,"date")
+    + '<p class="small" style="margin-top:12px">PBGC rates: CALCULATED via BCV add-in function. No typed rate is accepted here, and no rate is invented. A rate appears in the document only when the JSON carries BCV add-in provenance.</p>';
+}
+function reviewHtml(){
+  var d=state.data; if(!d) return '<p>No R5 JSON yet. Go back to Scrape, import JSON, or try the demo.</p>';
+  var prov=provisions(), rem=remainingFields().length;
+  var out='<p>'+(rem===0?"All 61 items are approved or N/A. Generate is unlocked.":rem+" of 61 items still need review. Approve, edit, or reject each one \u2014 generate stays locked until they are all approved or N/A.")+'</p>';
+  out+=headerFormHtml();
+  out+='<h3>Review the 61 items</h3>';
+  ITEM_QUESTIONS.forEach(function(q){
+    var a=prov[q.field], dec=state.decisions[q.field]||"pending";
+    var done = a && a.status==="notApplicable" && dec!=="rejected";
+    var cite=(a&&a.citation&&a.citation.document)?(esc(a.citation.document)+(a.citation.page!==null&&a.citation.page!==undefined?(", p. "+esc(a.citation.page)):"")+(a.citation.section?(", \u00A7 "+esc(a.citation.section)):"")):"No citation";
+    var val = a ? (a.status==="notApplicable"?"N/A":(a.status==="missing"?"\u2014 missing \u2014":fmt(a.value))) : "";
+    out+='<div class="item"><strong>'+q.n+'. '+esc(q.question)+'</strong><br><span class="badge '+esc(a?a.status:"missing")+'">'+esc(a?a.status:"missing")+'</span> '
+      +'<span class="badge '+esc(dec)+'">'+esc(dec)+'</span> '
+      +(done?'<span class="badge approved">done</span>':"")
+      +'<p style="margin-top:8px">'+esc(val)+'</p>'
+      +'<p class="small">Citation: '+cite+'</p>'
+      +(a&&a.note?'<p class="small">Note (for R1 Interpretations of Note): '+esc(a.note)+'</p>':"")
+      +(a&&a.audit&&a.audit.length?'<p class="small">Audit: '+esc(a.audit.join(" | "))+'</p>':"");
+    if(state.editing===q.field){
+      out+='<label>Edit value<textarea data-edit-field="'+esc(q.field)+'" rows="3">'+esc(val)+'</textarea></label>'
+        +'<label>Edit note<textarea data-edit-note="'+esc(q.field)+'" rows="2">'+esc(a&&a.note?a.note:"")+'</textarea></label>'
+        +'<div class="row"><button type="button" data-save-edit="'+esc(q.field)+'">Save edit</button><button type="button" data-cancel-edit>Cancel</button></div>';
+    } else {
+      out+='<div class="row"><button type="button" data-decide="'+esc(q.field)+'|approved">Approve</button>'
+        +'<button type="button" data-edit="'+esc(q.field)+'">Edit</button>'
+        +'<button type="button" data-decide="'+esc(q.field)+'|rejected">Reject</button></div>';
+    }
+    out+='</div>';
+  });
+  return out;
+}
+function render(){
+  renderStepper();
+  var main=$("main"), rem=remainingFields().length, info=stepsInfo();
+  var h='<p class="small">Step '+(state.step+1)+' of 5: <strong>'+esc(STEPS[state.step])+'</strong> \u2014 '+esc(STEP_DONE[state.step])+'</p>';
+  if(state.step===0){
+    h+='<section class="card"><h2>1. Upload plan documents</h2><p>Plan documents, amendments, and restatements. Module 0 classifies each one \u2014 document type, effective date, adoption date, phase-in \u2014 before anything else happens.</p>'
+      +'<p class="small"><strong>Limitation in this version:</strong> text is read from .txt / .md files only. For .docx / .pdf files, the app classifies from the file name only \u2014 it does not extract their text yet. You can paste document text below instead.</p>'
+      +'<label>Choose documents<input type="file" id="docFiles" multiple accept=".docx,.pdf,.txt,.md"></label>'
+      +(state.docs.length?'<h3>Classified documents</h3><ul>'+state.docs.map(function(d){return '<li><strong>'+esc(d.fileName)+'</strong> \u2014 '+esc(d.documentType)+(d.effectiveDate?(" \u00B7 effective "+esc(d.effectiveDate)):" \u00B7 no effective date found")+(d.adoptionDate?(" \u00B7 adopted "+esc(d.adoptionDate)):"")+(d.phaseInPercent!==null?(" \u00B7 phase-in "+d.phaseInPercent+"%"):"")+'<br><span class="small">'+esc(d.reasons.join("; "))+'</span></li>';}).join("")+'</ul>':"")
+      +'<label>Paste document text (optional)<textarea id="pasteText" rows="4" placeholder="Paste plan document text here\u2026">'+esc(state.pastedText)+'</textarea></label>'
+      +'<div class="row" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button type="button" class="primary" data-action="to-scrape" '+(state.docs.length===0?"disabled":"")+'>Continue to Scrape</button> <button type="button" data-action="demo">Or try the demo \u2014 no upload needed</button></div></section>';
+  } else if(state.step===1){
+    h+='<section class="card"><h2>2. Scrape \u2014 get the R5 JSON</h2><p>Two ways. The app\u2019s own deterministic scraper reads the documents itself (dates only in this version); or download the scraper prompt, give it and the plan document to an LLM, and feed the JSON it returns back into the app. Either way, the JSON is only a proposal until you review it.</p>'
+      +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="primary" data-action="run-scraper">Run deterministic scraper (dates only)</button> <button type="button" data-action="download-prompt">Download scraper prompt</button></div>'
+      +'<p class="small" style="margin-top:8px">Deterministic scraper (this version): extracts document dates only. Full provision extraction is not built yet \u2014 use the scraper prompt or import JSON for now.</p>'
+      +'<h3>Import JSON</h3><p class="small">Paste JSON, or upload a .json file. It is validated against the R5 schema and errors are listed plainly.</p>'
+      +'<label>Upload a JSON file<input type="file" id="jsonFile" accept=".json,application/json"></label>'
+      +'<label>Or paste JSON here<textarea id="jsonPaste" rows="8" placeholder=\'{"planMetadata": \u2026}\'>'+esc(state.jsonText)+'</textarea></label>'
+      +'<button type="button" class="primary" data-action="import-json">Validate and import JSON</button>'
+      +(state.errors.length?'<div class="alert" role="alert"><strong>Validation failed \u2014 fix these and import again:</strong><ul>'+state.errors.map(function(e){return '<li>'+esc(e)+'</li>';}).join("")+'</ul></div>':"")
+      +(state.data?'<p style="margin-top:12px">JSON loaded: <strong>'+esc(state.data.planMetadata.planName)+'</strong>, case '+esc(state.data.planMetadata.caseNumber)+', '+state.data.documentColumns.length+' document(s), '+Object.keys(state.data.provisions).length+' provisions.</p>':"")
+      +'<div style="margin-top:12px"><button type="button" class="primary" data-action="to-review" '+(state.data?"":"disabled")+'>Continue to Review</button></div></section>';
+  } else if(state.step===2){
+    h+='<section class="card"><h2>3. Review the 61 items</h2>'+reviewHtml()
+      +'<div style="margin-top:16px"><button type="button" class="primary" data-action="to-generate" '+(rem>0?"disabled":"")+'>Continue to Generate</button> '+(rem>0?'<span class="small">'+rem+' item(s) still need review.</span>':"")+'</div></section>';
+  } else if(state.step===3){
+    var blocks=state.data?Math.ceil(state.data.documentColumns.length/3):0;
+    h+='<section class="card"><h2>4. Generate the filled R5 Word document</h2><p>This fills the actual Plan Summary shell: header table with plan name and plan number together, rates table, and a 78-row provisions table for each block of at most 3 documents (documents 4\u20136 go in a repeated block underneath, then 7\u20139, and so on).</p>'
+      +(state.data?'<p>Ready to generate: <strong>'+esc(state.data.planMetadata.planName)+'</strong> \u2014 '+state.data.documentColumns.length+' document(s), '+blocks+' provisions block(s).</p>':"")
+      +'<button type="button" class="primary" data-action="generate" '+((!state.data||rem>0)?"disabled":"")+'>Generate the .docx</button>'
+      +((!state.data)?'<p class="small">No R5 JSON yet.</p>':(rem>0?'<p class="small">'+rem+' of the 61 items still need review (approve, edit, or mark N/A).</p>':""))
+      +'</section>';
+  } else {
+    h+='<section class="card"><h2>5. Download</h2>';
+    if(state.generated){
+      h+='<p>Your filled R5 Word document is ready. Open it in Word or LibreOffice and check the header, the rates cells, and the provisions tables before you file it.</p>'
+        +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="primary" data-action="download-docx">Download '+esc(state.generatedName)+'</button> <button type="button" data-action="download-audit">Download audit log (JSON)</button></div>'
+        +'<p class="small" style="margin-top:12px">Rates in the document: CALCULATED via BCV add-in function \u2014 no typed rate was accepted, and no rate was invented. If provenance was supplied, the rate and its BCV function are shown in the document.</p>';
+    } else h+='<p>No document generated yet. Go back to Generate.</p>';
+    h+='</section>';
+  }
+  main.innerHTML=h;
+  bindStep();
+}
+function bindStep(){
+  var i, el;
+  function on(id, ev, fn){ el=$(id); if(el) el.addEventListener(ev, fn); }
+  on("docFiles","change",function(e){
+    var files=e.target.files, done=0;
+    if(!files||!files.length) return;
+    Array.prototype.forEach.call(files,function(f){
+      var ext=f.name.split(".").pop().toLowerCase();
+      if(ext==="txt"||ext==="md"){
+        var r=new FileReader();
+        r.onload=function(){ state.docs.push(classifyFile(f.name, String(r.result||""))); done++; if(done===files.length){ sortDocs(); state.step=1; render(); } };
+        r.readAsText(f);
+      } else {
+        state.docs.push(classifyFile(f.name, ""));
+        done++; if(done===files.length){ sortDocs(); state.step=1; render(); }
+      }
+    });
+  });
+  on("pasteText","change",function(e){ state.pastedText=e.target.value; });
+  on("jsonFile","change",function(e){
+    var f=e.target.files&&e.target.files[0]; if(!f) return;
+    var r=new FileReader();
+    r.onload=function(){ state.jsonText=String(r.result||""); importJson(); };
+    r.readAsText(f);
+  });
+  on("jsonPaste","change",function(e){ state.jsonText=e.target.value; });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-action]"), function(b){
+    b.addEventListener("click", function(){ handleAction(b.getAttribute("data-action")); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-decide]"), function(b){
+    b.addEventListener("click", function(){
+      var parts=b.getAttribute("data-decide").split("|");
+      state.decisions[parts[0]]=parts[1]; render();
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-edit]"), function(b){
+    b.addEventListener("click", function(){ state.editing=b.getAttribute("data-edit"); render(); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-cancel-edit]"), function(b){
+    b.addEventListener("click", function(){ state.editing=null; render(); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-save-edit]"), function(b){
+    b.addEventListener("click", function(){
+      var field=b.getAttribute("data-save-edit"), a=clone(provisions()[field]);
+      var tv=document.querySelector('[data-edit-field="'+field+'"]');
+      var tn=document.querySelector('[data-edit-note="'+field+'"]');
+      if(tv) a.value=tv.value;
+      if(tn) a.note=tn.value||null;
+      state.edited[field]=a; state.editing=null; render();
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-meta]"), function(inp){
+    inp.addEventListener("change", function(){
+      var key=inp.getAttribute("data-meta"), v=inp.value;
+      var metaKeys=["planName","planNumber","caseNumber","actuary","auditor","employerStatus","successorPlan","planAssets","sparr","fundingStatus"];
+      if(!state.data) return;
+      if(metaKeys.indexOf(key)>=0){
+        if(key==="planAssets"||key==="sparr") state.data.planMetadata[key]= v===""?null:Number(v);
+        else state.data.planMetadata[key]= v===""?null:v;
+      } else {
+        state.data.coverPage[key]= v===""?null:v;
+      }
+    });
+  });
+}
+function sortDocs(){
+  state.docs.sort(function(a,b){ return String(a.effectiveDate||"9999").localeCompare(String(b.effectiveDate||"9999")); });
+}
+function importJson(){
+  var r=parseAndValidate(state.jsonText);
+  state.errors=r.errors;
+  if(r.data){ loadData(r.data); state.step=2; }
+  render();
+}
+function runScraperStub(){
+  if(!state.docs.length){ state.errors=["No documents uploaded yet. Upload documents or try the demo."]; render(); return; }
+  var skel=clone(DEMO_R5_JSON);
+  skel.documentColumns=state.docs.map(function(d){return {documentName:d.fileName, documentType:d.documentType, effectiveDate:d.effectiveDate||"2000-01-01", adoptionDate:d.adoptionDate||d.effectiveDate||"2000-01-01", phaseInPercent:d.phaseInPercent, imageViewerDocumentNumbers:d.imageViewerDocumentNumbers};});
+  skel.planMetadata.planName="Untitled Plan (scraper stub \u2014 edit the header)";
+  skel.planMetadata.planNumber=null; skel.planMetadata.caseNumber="";
+  ITEM_QUESTIONS.forEach(function(q){
+    skel.provisions[q.field]={status:"missing", value:null, citation:null, note:"Deterministic scraper stub: provision text not extracted yet. Use the scraper prompt or import JSON.", audit:["Scraper stub ran; no provision text was read."]};
+  });
+  loadData(skel); state.errors=[]; state.step=2; render();
+}
+function handleAction(a){
+  if(a==="demo") loadDemo();
+  else if(a==="to-scrape"){ state.step=1; render(); }
+  else if(a==="to-review"){ state.step=2; render(); }
+  else if(a==="to-generate"){ state.step=3; render(); }
+  else if(a==="run-scraper") runScraperStub();
+  else if(a==="download-prompt") downloadBlob(new Blob([SCRAPER_PROMPT],{type:"text/markdown"}), "r5-scraper-prompt.md");
+  else if(a==="import-json") importJson();
+  else if(a==="generate"){
+    if(!state.data || remainingFields().length>0) return;
+    var eff=clone(state.data); eff.provisions=provisions();
+    var bytes=buildDocxBytes(eff);
+    state.generated=new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
+    state.generatedName="Plan-Summary-"+(eff.planMetadata.caseNumber||"draft")+".docx";
+    state.step=4; render();
+  }
+  else if(a==="download-docx"){
+    if(!state.generated) return;
+    downloadBlob(state.generated, state.generatedName); state.downloaded=true; render();
+  }
+  else if(a==="download-audit"){
+    if(!state.data) return;
+    var log={generatedAt:new Date().toISOString(), planName:state.data.planMetadata.planName, caseNumber:state.data.planMetadata.caseNumber, decisions:state.decisions, documents:state.docs, validationErrors:state.errors};
+    downloadBlob(new Blob([JSON.stringify(log,null,2)],{type:"application/json"}), "r5-audit-log.json");
+  }
+}
+/* ---- welcome / tour / help ---- */
+function showOverlay(html){
+  $("overlay").innerHTML='<div class="modal" role="dialog" aria-modal="true"><div class="box">'+html+'</div></div>';
+}
+function hideOverlay(){ $("overlay").innerHTML=""; }
+function showWelcome(){
+  showOverlay('<h2>Welcome to the R5 Generator</h2><p>Turn plan documents into a filled R5 Plan Summary Word document.</p><p>The five steps: <strong>Upload \u2192 Scrape \u2192 Review \u2192 Generate \u2192 Download</strong>.</p><p class="small">No install, no server, no internet needed \u2014 this one file is the whole app. Synthetic data only.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="primary" id="wTour">Take the 2-minute tour</button><button type="button" id="wSkip">Skip, I\u2019ll explore</button></div>');
+  $("wTour").addEventListener("click", function(){ hideOverlay(); startTour(); });
+  $("wSkip").addEventListener("click", function(){ hideOverlay(); rememberWelcome(); });
+}
+function rememberWelcome(){ try{ localStorage.setItem("r5-welcome-seen","1"); }catch(e){} }
+function startTour(){ state.tour=0; state.tourOn=true; showTour(); }
+function showTour(){
+  var t=TOUR[state.tour]; state.step=t.step; render();
+  $("tourbar").hidden=false;
+  $("tourbar").innerHTML='<div class="wrap"><strong>'+esc(t.title)+'</strong><p style="margin:4px 0 8px">'+esc(t.text)+'</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="tBack" '+(state.tour===0?"disabled":"")+'>Back</button><button type="button" class="primary" id="tNext">'+(state.tour===TOUR.length-1?"Finish tour":"Next")+'</button><button type="button" id="tEnd">End tour</button></div><p class="small" style="margin:8px 0 0">Step '+(state.tour+1)+' of '+TOUR.length+' \u2014 the tour never blocks your work.</p></div>';
+  $("tBack").addEventListener("click", function(){ if(state.tour>0){ state.tour--; showTour(); } });
+  $("tNext").addEventListener("click", function(){ if(state.tour<TOUR.length-1){ state.tour++; showTour(); } else endTour(); });
+  $("tEnd").addEventListener("click", endTour);
+}
+function endTour(){ state.tourOn=false; $("tourbar").hidden=true; $("tourbar").innerHTML=""; }
+function showHelp(){
+  showOverlay('<h2>Help centre</h2>'
+    +'<h3>Step-by-step guides</h3><ol>'
+    +'<li><strong>Upload your first plan document.</strong> Step 1 \u2192 Choose documents. The app classifies each file (type, effective date, phase-in) from its name and, for .txt/.md, its text. Then Continue to Scrape.</li>'
+    +'<li><strong>Use the scraper prompt with an LLM.</strong> Step 2 \u2192 Download scraper prompt. Give the prompt and the plan document to an LLM of your choice. It returns JSON only. Paste or upload that JSON in Step 2 and press Validate and import JSON. The LLM\u2019s JSON is a proposal \u2014 you review it in Step 3.</li>'
+    +'<li><strong>Review the 61 items.</strong> Step 3 \u2192 for each item, check the value and its citation, then Approve, Edit, or Reject. N/A items count as done unless rejected. Generate stays locked until all 61 are approved or N/A.</li>'
+    +'<li><strong>Generate your first R5.</strong> Step 4 \u2192 Generate the .docx. Step 5 \u2192 Download it, open it in Word or LibreOffice, and check the header, the rates cells, and the provisions tables.</li>'
+    +'<li><strong>Try the demo first.</strong> Press Try the demo (top right). It loads an invented Riverbend plan \u2014 no upload needed \u2014 and takes you straight to Review.</li></ol>'
+    +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
+    +'<h3>What\u2019s new \u2014 v0.2</h3><p class="small">This version is a single HTML file: double-click to open, no install, no server, no internet. The Vite/Node app in the repo is development reference only. .docx/.pdf text extraction is not built yet (see the Upload step). PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="primary" id="hTour">Take the 2-minute tour</button><button type="button" id="hWelcome">Show the welcome again</button><button type="button" id="hClose">Close</button></div>');
+  $("hTour").addEventListener("click", function(){ hideOverlay(); startTour(); });
+  $("hWelcome").addEventListener("click", function(){ hideOverlay(); showWelcome(); });
+  $("hClose").addEventListener("click", hideOverlay);
+}
+function init(){
+  $("helpBtn").addEventListener("click", showHelp);
+  $("demoBtn").addEventListener("click", loadDemo);
+  var seen=false;
+  try{ seen=localStorage.getItem("r5-welcome-seen")==="1"; }catch(e){ seen=false; }
+  render();
+  if(!seen) showWelcome();
+}
+if(typeof document!=="undefined" && document.addEventListener){
+  document.addEventListener("DOMContentLoaded", init);
+}
+if(typeof globalThis!=="undefined"){
+  globalThis.R5={buildDocxBytes:buildDocxBytes, buildDocumentXml:buildDocumentXml, buildZip:buildZip,
+    validateR5Json:validateR5Json, parseAndValidate:parseAndValidate, blockDocuments:blockDocuments,
+    formatProvisionCell:formatProvisionCell, DEMO_R5_JSON:DEMO_R5_JSON, PROVISION_ROWS:PROVISION_ROWS,
+    ITEM_QUESTIONS:ITEM_QUESTIONS, SCRAPER_PROMPT:SCRAPER_PROMPT, RATE_NOT_CALCULATED:RATE_NOT_CALCULATED};
+}
+
+</script>
+</body>
+</html>
