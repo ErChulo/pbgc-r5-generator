@@ -76,10 +76,11 @@ no build step) with a PBGC lexicon in `lexicon.js`, and inlined into
 `r5-generator.html` together with **compromise.js 14.14.4** (MIT,
 vendored at `vendor/compromise-14.14.4.js`, loaded as browser global
 `window.nlp`). The library is inlined, not fetched — the single file
-stays offline and self-contained (493 KB total).
+stays offline and self-contained (517 KB total with extraction, v0.4.0).
 
-How it works: the pasted or uploaded (.txt/.md) document text is split
-into sentences, each carrying the plan section it sits under.
+How it works: the uploaded (.docx/.pdf/.txt/.md — see "Document text
+extraction" below) or pasted document text is split into sentences,
+each carrying the plan section it sits under.
 compromise.js shape patterns (`#Value years of service`, `age #Value`,
 `#Value percent of average compensation`, money, dates) plus
 deterministic regex rules (dates, fractions, written numbers like
@@ -110,16 +111,38 @@ St. Rose / Blond excerpts found 10–11 of the items it evidences,
 including the graded and cliff vesting tables and the 1/15–1/30
 reduction.
 
+## Document text extraction (v0.4.0)
+
+`packages/module-1-r5/src/extract.js` (plain JS, `globalThis.R5Extract`,
+~20 KB inlined) reads text out of uploaded documents inside the single
+file — see `docs/EXTRACTION.md` for the full detail, the pdf.js decision
+(evaluated, not vendored: ~2 MB and a worker that cannot run from
+`file://`), and the honest limits (no OCR, no encrypted PDFs, no
+ToUnicode CMaps). `.docx` is read as a ZIP (small RFC 1951 DEFLATE
+inflater written for this project + `word/document.xml` paragraphs);
+`.pdf` is read with a minimal FlateDecode / Tj / TJ extractor. A failed
+extraction never drops the document — it is kept, classified from its
+name, and the error is shown with paste as the fallback.
+
+End-to-end (same JS as the HTML file inlines): Plan Summary Shell
+.docx 2,760 chars; synthetic text PDF 443 chars, 3 scraper items;
+St. Rose 1985 (71 pp, scanned with OCR layer) 139,326 chars, scraper
+13 present / 5 N/A / 42 missing / 1 ambiguous; Blonder Tongue 2006
+(106 pp, scanned with OCR layer) 244,159 chars, scraper 17 / 0 / 39 / 5.
+A scanned image-only PDF has no text layer — that is reported plainly,
+not hidden.
+
 ## Status
 
-v0.3.0 — deterministic scraper (2026-11-08). `r5-generator.html` is the
-office deliverable: the whole app in one file, verified locally
-(JS syntax checked with Node; the generated .docx opened with
-python-docx and checked for plan name + number, case number, provision
-values, the CALCULATED rate marker, and the 3-column rule on a
-7-document variant; the scraper was run from the HTML file itself in
-Node and gave the same 38/0/14/9 result as the dev tests). One bug was
-found and fixed during verification:
+v0.4.0 — document text extraction (2026-11-08). `r5-generator.html` is the
+office deliverable: the whole app in one file (517,042 bytes), verified
+locally (JS syntax checked with Node; 0 `fetch(`/`<script src`/`<link`/
+external URLs; the generated .docx opened with python-docx and checked
+for plan name + number, case number, provision values, the CALCULATED
+rate marker, and the 3-column rule on a 7-document variant; the scraper
+was run from the HTML file itself in Node and gave the same 38/0/14/9
+result as the dev tests). One bug was found and fixed during
+verification:
 the ZIP writer's `push.apply` overflowed the call stack on the large
 `document.xml` — it now pushes bytes in chunks.
 
@@ -129,29 +152,18 @@ Generate → Download with locked steps, first-run welcome + guided tour
 1 deliberately ambiguous item), review queue with approve/edit/reject
 and a generate gate, JSON import validated with a plain-JS validator
 (no ajv), downloadable scraper prompt, Module 0 classification from
-file name / pasted text, deterministic scraper (compromise.js +
-PBGC lexicon) over pasted or .txt/.md text, and **real client-side
-.docx generation with no libraries** — a minimal stored-ZIP writer
-(CRC-32, no compression) builds a valid .docx (11-row header, rates
-table, 78-row provisions table per block of ≤ 3 documents).
+file name / extracted text, deterministic scraper (compromise.js +
+PBGC lexicon) over uploaded (.docx/.pdf/.txt/.md) or pasted text,
+document text extraction (.docx + minimal PDF, no OCR), and **real
+client-side .docx generation with no libraries** — a minimal stored-ZIP
+writer (CRC-32, no compression) builds a valid .docx (11-row header,
+rates table, 78-row provisions table per block of ≤ 3 documents).
 
-What works in `r5-generator.html`: stepper Upload → Scrape → Review →
-Generate → Download with locked steps, first-run welcome + guided tour
-+ Help centre, synthetic Riverbend demo case (3 documents, 61 items,
-1 deliberately ambiguous item), review queue with approve/edit/reject
-and a generate gate, JSON import validated with a plain-JS validator
-(no ajv), downloadable scraper prompt, Module 0 classification from
-file name / pasted text, and **real client-side .docx generation with
-no libraries** — a minimal stored-ZIP writer (CRC-32, no compression)
-builds a valid .docx (11-row header, rates table, 78-row provisions
-table per block of ≤ 3 documents).
-
-What does not work yet: see `OPEN_ITEMS.md` — document text extraction
-from .docx/.pdf is not built (paste text or use .txt/.md), no BCV
-add-in function is called (rates are marked CALCULATED with provenance
-required), the draft schema has one answer per provision (not per
-document), and the latest-version check on the three shell copies is
-still open.
+What does not work yet: see `OPEN_ITEMS.md` — no BCV add-in function
+is called (rates are marked CALCULATED with provenance required), the
+draft schema has one answer per provision (not per document), no OCR
+(scanned image-only PDFs have no text layer), and the latest-version
+check on the three shell copies is still open.
 
 v0.1.0 (Vite/Node walking skeleton, `apps/r5-gui/`, `packages/`) is
 kept in the repo as development reference only. It does not meet the

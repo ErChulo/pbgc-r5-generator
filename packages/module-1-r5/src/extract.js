@@ -1,0 +1,414 @@
+// Document text extraction — plain JavaScript, no modules, no fetch,
+// no libraries. Runs inside the single HTML file (file://) as well as
+// in Node (tests). Exposes globalThis.R5Extract.
+//
+// What it does:
+//   .docx — a .docx is a ZIP. readZip() parses the central directory and
+//     inflates DEFLATE entries with the small RFC 1951 inflater below;
+//     extractDocxText() reads word/document.xml and returns its
+//     paragraphs (w:p / w:t), one per line, in document order (table
+//     cells appear as their own lines, which is what the scraper wants).
+//   .pdf  — a MINIMAL extractor for text-based PDFs: it finds content
+//     streams, inflates FlateDecode streams, and reads Tj / TJ / ' / "
+//     text operators, using Tm/Td positions for line breaks. It handles
+//     literal strings (with PDF escapes and octal codes), hex strings
+//     (UTF-16BE when the bytes look like it, else WinAnsi/latin-1),
+//     and WinAnsi byte mapping. It does NOT do OCR: a scanned image-only
+//     PDF has no text layer and returns (nearly) no text — that is
+//     reported, not hidden. It does not handle encrypted PDFs, PDFs
+//     with only embedded-font glyph codes and no readable strings,
+//     or text hidden behind ToUnicode maps it cannot read (no
+//     ToUnicode CMaps are parsed; literal strings are read as WinAnsi).
+//     pdf.js was evaluated and NOT vendored: its legacy build is
+//     ~1 MB minified plus a ~1 MB worker, which would triple the
+//     single file, and its worker cannot run from file:// without a
+//     Blob-worker hack. The minimal extractor already handles the
+//     common case — including the user's two scanned-with-OCR-layer
+//     sample PDFs — at ~15 KB. See docs/EXTRACTION.md.
+//
+// Usage (browser / Node):
+//   R5Extract.extractFile(bytes, "plan.docx")
+//     -> { kind:"docx", text, pages:null, chars, error:null }
+//   R5Extract.extractFile(bytes, "plan.pdf")
+//     -> { kind:"pdf", text, pages, chars, error:null }
+//   On failure: { kind, text:"", error:"plain-language reason" }
+//   Never throws for bad input; it returns an error string instead.
+
+/* ---------------- DEFLATE inflater (RFC 1951, raw deflate) ---------------- */
+function Inflater(data) {
+  this.data = data; this.pos = 0; this.bitBuf = 0; this.bitLen = 0;
+}
+Inflater.prototype.bits = function (n) {
+  while (this.bitLen < n) {
+    if (this.pos >= this.data.length) throw new Error("inflate: unexpected end of data");
+    this.bitBuf |= this.data[this.pos++] << this.bitLen;
+    this.bitLen += 8;
+  }
+  var v = this.bitBuf & ((1 << n) - 1);
+  this.bitBuf >>>= n; this.bitLen -= n;
+  return v;
+};
+Inflater.prototype.alignByte = function () { this.bitBuf = 0; this.bitLen = 0; };
+
+function buildHuffman(lengths) {
+  // Canonical Huffman table from code lengths. Returns {counts, symbols}
+  // plus a decode function via (counts, symbols) lookup.
+  var max = 0, i, counts = [], symbols = [], offs = [];
+  for (i = 0; i < lengths.length; i++) if (lengths[i] > max) max = lengths[i];
+  for (i = 0; i <= max; i++) counts[i] = 0;
+  for (i = 0; i < lengths.length; i++) counts[lengths[i]]++;
+  counts[0] = 0;
+  offs[1] = 0;
+  for (i = 1; i <= max; i++) offs[i + 1] = offs[i] + counts[i];
+  for (i = 0; i < lengths.length; i++) {
+    if (lengths[i]) symbols[offs[lengths[i]]++] = i;
+  }
+  return { counts: counts, symbols: symbols, max: max };
+}
+function huffDecode(inf, table) {
+  var code = 0, first = 0, index = 0, len = 1;
+  for (; len <= table.max; len++) {
+    code |= inf.bits(1);
+    var count = table.counts[len] || 0;
+    if (code - first < count) return table.symbols[index + (code - first)];
+    index += count; first += count; first <<= 1; code <<= 1;
+  }
+  throw new Error("inflate: bad Huffman code");
+}
+var LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+var LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+var DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+var DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+var CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+function inflateBlock(inf, out, litTable, distTable) {
+  for (;;) {
+    var sym = huffDecode(inf, litTable);
+    if (sym === 256) return;
+    if (sym < 256) { out.push(sym); continue; }
+    sym -= 257;
+    if (sym >= 29) throw new Error("inflate: bad length symbol");
+    var len = LEN_BASE[sym] + inf.bits(LEN_EXTRA[sym]);
+    var dsym = huffDecode(inf, distTable);
+    if (dsym >= 30) throw new Error("inflate: bad distance symbol");
+    var dist = DIST_BASE[dsym] + inf.bits(DIST_EXTRA[dsym]);
+    if (dist > out.length) throw new Error("inflate: distance too far back");
+    for (var i = 0; i < len; i++) out.push(out[out.length - dist]);
+  }
+}
+
+function inflate(data) {
+  // data: Uint8Array of raw DEFLATE data. Returns Uint8Array.
+  var inf = new Inflater(data), out = [], bfinal, btype, i;
+  do {
+    bfinal = inf.bits(1); btype = inf.bits(2);
+    if (btype === 0) {
+      inf.alignByte();
+      if (inf.pos + 4 > data.length) throw new Error("inflate: truncated stored block");
+      var len = data[inf.pos] | (data[inf.pos + 1] << 8);
+      inf.pos += 4;
+      for (i = 0; i < len; i++) out.push(data[inf.pos++]);
+    } else if (btype === 1) {
+      var litLen = [], distLen = [];
+      for (i = 0; i < 288; i++) litLen.push(i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8);
+      for (i = 0; i < 30; i++) distLen.push(5);
+      inflateBlock(inf, out, buildHuffman(litLen), buildHuffman(distLen));
+    } else if (btype === 2) {
+      var hlit = inf.bits(5) + 257, hdist = inf.bits(5) + 1, hclen = inf.bits(4) + 4;
+      var clLen = new Array(19).fill(0);
+      for (i = 0; i < hclen; i++) clLen[CL_ORDER[i]] = inf.bits(3);
+      var clTable = buildHuffman(clLen);
+      var lengths = [];
+      while (lengths.length < hlit + hdist) {
+        var s = huffDecode(inf, clTable);
+        if (s < 16) lengths.push(s);
+        else if (s === 16) {
+          var prev = lengths[lengths.length - 1], rep = 3 + inf.bits(2);
+          for (i = 0; i < rep; i++) lengths.push(prev);
+        } else if (s === 17) {
+          var rep17 = 3 + inf.bits(3);
+          for (i = 0; i < rep17; i++) lengths.push(0);
+        } else if (s === 18) {
+          var rep18 = 11 + inf.bits(7);
+          for (i = 0; i < rep18; i++) lengths.push(0);
+        } else throw new Error("inflate: bad code-length symbol");
+      }
+      inflateBlock(inf, out, buildHuffman(lengths.slice(0, hlit)), buildHuffman(lengths.slice(hlit)));
+    } else throw new Error("inflate: bad block type");
+  } while (!bfinal);
+  return new Uint8Array(out);
+}
+
+// zlib wrapper: 2-byte header + raw deflate + 4-byte Adler-32.
+// The header is NOT always 0x78: CMF 0x68 (32K window) is common in
+// scanned/OCR PDFs (e.g. 0x68 0xDE). Accept any CMF whose low nibble
+// is 8 (CM = deflate) and whose 16-bit value is a multiple of 31.
+// Otherwise treat the data as raw deflate.
+function inflateZlib(data) {
+  if (data.length >= 2 && (data[0] & 0x0f) === 8 && ((data[0] * 256 + data[1]) % 31 === 0)) {
+    return inflate(data.subarray(2, data.length - 4));
+  }
+  return inflate(data);
+}
+
+/* ---------------- ZIP reader (for .docx) ---------------- */
+function u16le(b, o) { return b[o] | (b[o + 1] << 8); }
+function u32le(b, o) { return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0; }
+
+function readZip(bytes) {
+  // Returns { name: Uint8Array } for every entry, or throws.
+  var end = -1;
+  for (var i = bytes.length - 22; i >= 0 && i >= bytes.length - 65557; i--) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) { end = i; break; }
+  }
+  if (end < 0) throw new Error("zip: end of central directory not found (not a ZIP file?)");
+  var total = u16le(bytes, end + 10), cdOff = u32le(bytes, end + 16);
+  var out = {}, p = cdOff, n;
+  for (n = 0; n < total; n++) {
+    if (u32le(bytes, p) !== 0x02014b50) throw new Error("zip: bad central directory entry");
+    var method = u16le(bytes, p + 10), csize = u32le(bytes, p + 20),
+        nameLen = u16le(bytes, p + 28), extraLen = u16le(bytes, p + 30),
+        commentLen = u16le(bytes, p + 32), lhOff = u32le(bytes, p + 42);
+    var name = new TextDecoder("utf-8").decode(bytes.subarray(p + 46, p + 46 + nameLen));
+    // local header: sig(4) ver(2) flags(2) method(2) time(2) date(2) crc(4) csize(4) usize(4) nlen(2) elen(2)
+    if (u32le(bytes, lhOff) !== 0x04034b50) throw new Error("zip: bad local file header for " + name);
+    var lhName = u16le(bytes, lhOff + 26), lhExtra = u16le(bytes, lhOff + 28);
+    var start = lhOff + 30 + lhName + lhExtra;
+    var raw = bytes.subarray(start, start + csize);
+    var data;
+    if (method === 0) data = raw;
+    else if (method === 8) data = inflate(raw);
+    else throw new Error("zip: unsupported compression method " + method + " for " + name);
+    out[name] = data;
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+
+/* ---------------- .docx text ---------------- */
+function decodeXmlText(xml) {
+  // Paragraphs in document order; table cells appear as their own lines.
+  var lines = [], re = /<w:p[\s>][\s\S]*?<\/w:p>/g, m, pm;
+  while ((m = re.exec(xml)) !== null) {
+    var p = m[0], parts = [], tm;
+    var tre = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\s*\/>|<w:br\s*\/>/g;
+    while ((tm = tre.exec(p)) !== null) {
+      if (tm[1] !== undefined) parts.push(tm[1].replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'"));
+      else if (tm[0].indexOf("w:tab") >= 0) parts.push("\t");
+      else parts.push("\n");
+    }
+    lines.push(parts.join(""));
+  }
+  return lines.join("\n");
+}
+
+function extractDocx(bytes) {
+  try {
+    var entries = readZip(bytes);
+    var xml = entries["word/document.xml"];
+    if (!xml) return { kind: "docx", text: "", pages: null, chars: 0, error: "No word/document.xml in this .docx — is it a Word document?" };
+    var text = decodeXmlText(new TextDecoder("utf-8").decode(xml));
+    // Trim trailing blank lines, keep the rest as-is for the scraper.
+    text = text.replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+    return { kind: "docx", text: text, pages: null, chars: text.length, error: null, entries: Object.keys(entries) };
+  } catch (e) {
+    return { kind: "docx", text: "", pages: null, chars: 0, error: "Could not read this .docx: " + (e && e.message ? e.message : String(e)) };
+  }
+}
+
+/* ---------------- minimal PDF text ---------------- */
+var WINANSI_80_9F = {
+  0x80: "€", 0x82: "‚", 0x83: "ƒ", 0x84: "„", 0x85: "…", 0x86: "†", 0x87: "‡",
+  0x88: "ˆ", 0x89: "‰", 0x8a: "Š", 0x8b: "‹", 0x8c: "Œ", 0x8e: "Ž",
+  0x91: "‘", 0x92: "’", 0x93: "“", 0x94: "”", 0x95: "•", 0x96: "–", 0x97: "—",
+  0x98: "˜", 0x99: "™", 0x9a: "š", 0x9b: "›", 0x9c: "œ", 0x9e: "ž", 0x9f: "Ÿ"
+};
+function winAnsiChar(b) {
+  if (b < 0x80) return String.fromCharCode(b);
+  if (WINANSI_80_9F[b]) return WINANSI_80_9F[b];
+  if (b >= 0xa0) return String.fromCharCode(b);
+  return "";
+}
+// Parse one PDF literal string starting at s[i] === '('. Returns {text, next}.
+function parseLiteral(s, i) {
+  var out = "", j = i + 1, depth = 1;
+  while (j < s.length && depth > 0) {
+    var ch = s[j];
+    if (ch === "\\") {
+      var nx = s[j + 1];
+      if (nx === "n") { out += "\n"; j += 2; }
+      else if (nx === "r") { out += "\r"; j += 2; }
+      else if (nx === "t") { out += "\t"; j += 2; }
+      else if (nx === "b") { out += "\b"; j += 2; }
+      else if (nx === "f") { out += "\f"; j += 2; }
+      else if (nx === "(" || nx === ")" || nx === "\\") { out += nx; j += 2; }
+      else if (nx === "\n") { j += 2; } // line continuation
+      else if (nx === "\r") { j += (s[j + 2] === "\n") ? 3 : 2; }
+      else if (nx >= "0" && nx <= "7") {
+        var oct = "", k = 0;
+        while (k < 3 && j + 1 + k < s.length && s[j + 1 + k] >= "0" && s[j + 1 + k] <= "7") { oct += s[j + 1 + k]; k++; }
+        out += winAnsiChar(parseInt(oct, 8) & 0xff); j += 1 + k;
+      } else { out += nx; j += 2; }
+    } else if (ch === "(") { depth++; out += ch; j++; }
+    else if (ch === ")") { depth--; if (depth > 0) out += ch; j++; }
+    else { out += ch; j++; }
+  }
+  return { text: out, next: j };
+}
+// Parse one PDF hex string starting at s[i] === '<' (not '<<'). Returns {text, next}.
+function parseHex(s, i) {
+  var j = i + 1, hex = "";
+  while (j < s.length && s[j] !== ">") { if (!/\s/.test(s[j])) hex += s[j]; j++; }
+  if (hex.length % 2) hex += "0";
+  var bytes = [];
+  for (var k = 0; k < hex.length; k += 2) bytes.push(parseInt(hex.substr(k, 2), 16));
+  var out = "";
+  // UTF-16BE when it looks like it: even length, many 0x00 high bytes.
+  var zeros = 0;
+  for (k = 0; k + 1 < bytes.length; k += 2) if (bytes[k] === 0) zeros++;
+  if (bytes.length >= 2 && bytes.length % 2 === 0 && zeros >= bytes.length / 4) {
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) bytes = bytes.slice(2);
+    for (k = 0; k + 1 < bytes.length; k += 2) out += String.fromCharCode((bytes[k] << 8) | bytes[k + 1]);
+  } else {
+    for (k = 0; k < bytes.length; k++) out += winAnsiChar(bytes[k]);
+  }
+  return { text: out, next: j + 1 };
+}
+// Extract the strings (with their Tm x/y) from one decoded content stream.
+function parseContentStream(s) {
+  var frags = [], i = 0, x = 0, y = 0, inText = false;
+  // Tokenise loosely: strings, arrays, numbers, names, operators.
+  while (i < s.length) {
+    var ch = s[i];
+    if (ch === "%") { var nl = s.indexOf("\n", i); i = nl < 0 ? s.length : nl + 1; continue; }
+    if (ch === "B" && s.substr(i, 2) === "BT") { inText = true; i += 2; continue; }
+    if (ch === "E" && s.substr(i, 2) === "ET") { inText = false; i += 2; continue; }
+    if (!inText) { i++; continue; }
+    if (ch === "(") {
+      var lit = parseLiteral(s, i); i = lit.next;
+      // The operator follows: Tj, ', or " — look ahead.
+      var rest = s.slice(i, i + 12);
+      var op = /^\s*(Tj|'|")/.exec(rest);
+      if (op) { frags.push({ text: lit.text, x: x, y: y, nl: op[1] !== "Tj" }); i += op[0].length; }
+      continue;
+    }
+    if (ch === "<" && s[i + 1] !== "<") {
+      var hx = parseHex(s, i); i = hx.next;
+      var rest2 = s.slice(i, i + 12);
+      var op2 = /^\s*(Tj|'|")/.exec(rest2);
+      if (op2) { frags.push({ text: hx.text, x: x, y: y, nl: op2[1] !== "Tj" }); i += op2[0].length; }
+      continue;
+    }
+    if (ch === "[") {
+      // TJ array: collect strings until ']'.
+      var depth = 1, j = i + 1, parts = [];
+      while (j < s.length && depth > 0) {
+        if (s[j] === "[") depth++;
+        else if (s[j] === "]") { depth--; if (depth === 0) break; }
+        else if (s[j] === "(") { var l2 = parseLiteral(s, j); parts.push(l2.text); j = l2.next; continue; }
+        else if (s[j] === "<" && s[j + 1] !== "<") { var h2 = parseHex(s, j); parts.push(h2.text); j = h2.next; continue; }
+        j++;
+      }
+      i = j + 1; // past the closing ']'
+      var after = s.slice(i, i + 12);
+      if (/^\s*TJ/.test(after)) { frags.push({ text: parts.join(""), x: x, y: y, nl: false }); i += after.match(/^\s*TJ/)[0].length; }
+      continue;
+    }
+    // Tm: six numbers then Tm — track the text position.
+    var tm = /^([\d.+-]+)\s+([\d.+-]+)\s+([\d.+-]+)\s+([\d.+-]+)\s+([\d.+-]+)\s+([\d.+-]+)\s+Tm/.exec(s.slice(i, i + 120));
+    if (tm) { x = parseFloat(tm[5]); y = parseFloat(tm[6]); i += tm[0].length; continue; }
+    // Td / TD: relative move.
+    var td = /^([\d.+-]+)\s+([\d.+-]+)\s+T[ dD]/.exec(s.slice(i, i + 60));
+    if (td) { x += parseFloat(td[1]); y += parseFloat(td[2]); i += td[0].length; continue; }
+    i++;
+  }
+  return frags;
+}
+
+function extractPdf(bytes) {
+  try {
+    var latin = "";
+    // latin-1 view of the whole file (binary-safe: byte -> same code point).
+    var chunk = 8192, out = [];
+    for (var o = 0; o < bytes.length; o += chunk) {
+      out.push(String.fromCharCode.apply(null, Array.prototype.slice.call(bytes, o, o + chunk)));
+    }
+    latin = out.join("");
+    var pages = (latin.match(/\/Type\s*\/Page(?![A-Za-z])/g) || []).length;
+    var textParts = [], streamsWithText = 0, lastY = null;
+    var re = /stream\r?\n/g, m;
+    while ((m = re.exec(latin)) !== null) {
+      var start = m.index + m[0].length;
+      var end = latin.indexOf("endstream", start);
+      if (end < 0) break;
+      var raw = bytes.subarray(start, end);
+      // Trim trailing \r\n that belongs to the stream delimiter.
+      while (raw.length && (raw[raw.length - 1] === 0x0a || raw[raw.length - 1] === 0x0d)) raw = raw.subarray(0, raw.length - 1);
+      var decoded = null;
+      try { decoded = inflateZlib(raw); }
+      catch (e) { decoded = raw; } // uncompressed stream (or image data — parseContentStream finds no text in it)
+      // Only bother parsing streams that look like content (BT / Tj present).
+      var s = "";
+      var c2 = 8192, parts2 = [];
+      for (var o2 = 0; o2 < decoded.length; o2 += c2) parts2.push(String.fromCharCode.apply(null, Array.prototype.slice.call(decoded, o2, o2 + c2)));
+      s = parts2.join("");
+      if (s.indexOf("BT") < 0 && s.indexOf("Tj") < 0 && s.indexOf("TJ") < 0) continue;
+      var frags = parseContentStream(s);
+      if (!frags.length) continue;
+      // Drop fragments that are mostly control bytes: they come from
+      // binary (font/image) streams that happen to contain "(...)" or
+      // "BT", not from real text. A real text fragment is mostly
+      // printable characters.
+      frags = frags.filter(function (f) {
+        var printable = 0;
+        for (var c = 0; c < f.text.length; c++) { var ch = f.text.charCodeAt(c); if (ch >= 0x20 || ch === 0x09 || ch === 0x0a) printable++; }
+        return f.text.length > 0 && printable * 2 >= f.text.length;
+      });
+      if (!frags.length) continue;
+      streamsWithText++;
+      frags.forEach(function (f) {
+        if (lastY !== null && Math.abs(f.y - lastY) > 2) textParts.push("\n");
+        else if (textParts.length && !/\s$/.test(textParts[textParts.length - 1]) && f.text && !/^\s/.test(f.text)) textParts.push(" ");
+        textParts.push(f.text);
+        if (f.nl) textParts.push("\n");
+        lastY = f.y;
+      });
+      textParts.push("\n");
+      lastY = null;
+    }
+    // Page count fallback: some PDFs (Blonder Tongue) keep the page tree
+    // in compressed object streams, so /Type /Page is not visible in the
+    // raw bytes. One content stream per page is the norm in OCR-layer
+    // PDFs, so streamsWithText is a usable estimate then — and only then.
+    if (!pages && streamsWithText) pages = streamsWithText;
+    var text = textParts.join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\s+$/g, "");
+    if (!text) {
+      return { kind: "pdf", text: "", pages: pages || null, chars: 0, streamsWithText: streamsWithText,
+        error: "No text layer found in this PDF. It is probably a scanned image-only PDF — OCR is not built into this app. Paste the text instead, or use the scraper prompt." };
+    }
+    return { kind: "pdf", text: text, pages: pages || null, chars: text.length, streamsWithText: streamsWithText, error: null };
+  } catch (e) {
+    return { kind: "pdf", text: "", pages: null, chars: 0, error: "Could not read this PDF: " + (e && e.message ? e.message : String(e)) };
+  }
+}
+
+function extractFile(bytes, fileName) {
+  var name = String(fileName || ""), ext = name.split(".").pop().toLowerCase();
+  if (ext === "docx") return extractDocx(bytes);
+  if (ext === "pdf") return extractPdf(bytes);
+  if (ext === "txt" || ext === "md") {
+    return { kind: "text", text: new TextDecoder("utf-8").decode(bytes), pages: null, chars: 0, error: null };
+  }
+  return { kind: "other", text: "", pages: null, chars: 0, error: "Unsupported file type ." + ext + " — use .docx, .pdf, .txt, or .md, or paste the text." };
+}
+
+if (typeof globalThis !== "undefined") {
+  globalThis.R5Extract = {
+    inflate: inflate, inflateZlib: inflateZlib, readZip: readZip,
+    extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile,
+    decodeXmlText: decodeXmlText
+  };
+}
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText };
+}

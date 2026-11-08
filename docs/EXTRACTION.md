@@ -1,0 +1,100 @@
+# Document text extraction — v0.4.0 (2026-11-08)
+
+Upload a `.docx` or `.pdf` plan document and the app reads its text
+itself, inside the single HTML file. No server, no fetch, no OCR.
+Source: `packages/module-1-r5/src/extract.js` (plain JS, `globalThis.R5Extract`),
+inlined into `r5-generator.html` by `/tmp/build_r5_html.py`.
+Tests: `packages/module-1-r5/src/extract.test.ts` (7 tests).
+
+## What it does
+
+- **.docx** — a `.docx` is a ZIP. `readZip()` parses the central
+  directory, `inflate()` (small RFC 1951 DEFLATE inflater, written for
+  this project) inflates DEFLATE entries, and `extractDocx()` reads
+  `word/document.xml` paragraph by paragraph (`w:p` / `w:t`, paragraph
+  breaks kept, table cells as their own lines). Stored entries
+  (method 0) and deflated entries (method 8) both work.
+- **.pdf** — a MINIMAL text extractor, not a full PDF reader. It finds
+  content streams, inflates FlateDecode streams, and reads `Tj` / `TJ` /
+  `'` / `"` text operators, using `Tm` / `Td` positions for line
+  breaks. Literal strings (PDF escapes, octal codes) and hex strings
+  (UTF-16BE when the bytes look like it, else WinAnsi / latin-1) are
+  handled; WinAnsi bytes 0x80–0x9F are mapped. Fragments that are
+  mostly control bytes (binary font/image streams that happen to
+  contain `(...)` or `BT`) are dropped.
+- **Upload wiring** — choosing a `.docx` / `.pdf` shows "Extracting
+  text from …", stores the text as `d.text`, and re-classifies the
+  document from the extracted text, not just the file name. The Run
+  deterministic scraper step reads `d.text` like any other document.
+  A failed extraction **never drops the document**: it is kept,
+  classified from its name, and the error is shown with paste as the
+  fallback.
+
+## pdf.js — evaluated, NOT vendored
+
+The legacy pdf.js build is ~1 MB minified plus a ~1 MB worker. That
+would triple the single file, and its worker cannot run from `file://`
+without a Blob-worker hack. The minimal extractor already handles the
+common case — including the user's two scanned-with-OCR-layer sample
+PDFs — at ~20 KB. This is a deliberate trade, not a missing step.
+
+## Honest limits
+
+- **No OCR.** A scanned image-only PDF has no text layer and returns
+  (nearly) no text. That is reported plainly ("No text layer found in
+  this PDF…"), not hidden. Paste the text instead, or use the scraper
+  prompt. The two sample PDFs below DO have OCR text layers, which is
+  why they extract.
+- **No encrypted PDFs.** No ToUnicode CMaps are parsed; literal
+  strings are read as WinAnsi. Text hidden behind embedded-font glyph
+  codes with no readable strings will come out as garbage or nothing.
+- **Page count is an estimate when the page tree is compressed.**
+  Blonder Tongue keeps its page tree in compressed object streams, so
+  `/Type /Page` is not visible in the raw bytes; the page count then
+  falls back to the number of content streams that yielded text
+  (one per page in OCR-layer PDFs). St. Rose counts pages directly.
+- **OCR noise stays noise.** The extracted text keeps the OCR layer's
+  errors (e.g. "NOH-CONTRACT", "Amend~d"). The scraper normalises
+  some of it; a badly OCR'd sentence simply fails to match and is
+  reported missing for human review.
+
+## Bugs found while building (fixed, with tests)
+
+- **zlib header check too narrow.** `inflateZlib` only accepted the
+  `0x78` CMF byte. The sample PDFs use `0x68 0xDE` (32K window), so
+  their streams were decoded with the 2-byte header still attached
+  and produced garbage / "unexpected end of data". The check now
+  accepts any CMF whose low nibble is 8 (CM = deflate) with a valid
+  mod-31 checksum, else falls back to raw deflate.
+- **TJ array operator missed.** After a `]` the parser checked for
+  `TJ` on text starting with `]`, so TJ-array text was never pushed.
+  Fixed; the test fixture's TJ array and UTF-16BE hex string now
+  extract correctly.
+
+## End-to-end results (2026-11-08, run in Node with the same JS the
+## HTML file inlines; scraper = compromise.js + PBGC lexicon)
+
+| Document | Pages | Chars extracted | Scraper present / N/A / missing / ambiguous |
+|---|---|---|---|
+| Plan Summary Shell .docx (template, not a plan) | — | 2,760 | 13 / 0 / 48 / 0 — the 13 "present" are false positives from shell labels (e.g. "Top-Heavy" as a heading), not plan provisions. The shell is a template; do not read scraper results off it. |
+| Synthetic test .docx (4 invented paragraphs) | — | 643 | 3 / 0 / 58 / 0 — eligibility, normal retirement age/service, accrued benefit formula. Correct: only those three were evidenced. |
+| Synthetic text PDF (1 page, FlateDecode, Tj) | 1 | 443 | 3 / 0 / 58 / 0 — same three items. |
+| St. Rose 1985, scanned with OCR layer, 71 pp | 71 | 139,326 | 13 / 5 / 42 / 1 — plan anniversary, groups covered, eligibility, early-retirement start, deferred vested, disability eligibility, normal married form, pre/post-retirement death, 1-year break, mandatory EEC contributions + withdrawn, top-heavy. |
+| Blonder Tongue 2006, scanned with OCR layer, 106 pp | 106* | 244,159 | 17 / 0 / 39 / 5 — plan anniversary, participation date, normal retirement age/service + start date, deferred vested, late retirement, short service factor, normal single + married form, early/late retirement adjustment, disability, transfers, mandatory EEC contributions + withdrawn, top-heavy + top-heavy service. |
+
+\* Page count via the content-stream fallback (see limits above).
+
+Extraction time: St. Rose 71 pp in ~0.8 s, Blond 106 pp in ~1.1 s
+(Node, same JS). The scraper counts above are proposals only — the
+review queue and generate gate are unchanged, and per-document values
+are still one answer per provision (OPEN_ITEMS.md item 4).
+
+## User steps
+
+1. Open `r5-generator.html`, Step 1 Upload → Choose documents →
+   pick a `.docx` or `.pdf` (or `.txt` / `.md`).
+2. "Extracting text from …" appears, then the document is listed
+   with "text extracted: N chars from M page(s)" — or, on failure,
+   the plain-language error and a paste fallback.
+3. Continue to Scrape → Run deterministic scraper. The extracted
+   text is scraped like pasted text.

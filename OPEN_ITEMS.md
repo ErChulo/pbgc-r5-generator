@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.3.0 single-file build)
+# Open items — R5 Generator (v0.4.0 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -11,7 +11,7 @@ an SPA in one file, no build step, no dev server, no `fetch()`, no CDN,
 no external files, no ES modules, no external fonts.
 
 The office deliverable is `r5-generator.html` at the repo root
- (v0.3.0). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
+ (v0.4.0). The Vite/Node app in `apps/r5-gui/` (v0.1.0) is kept in the
 repo as **development reference only** and is NOT the office
 deliverable. Public Sans falls back to system fonts in the single file
 — no font is downloaded, by design.
@@ -59,8 +59,10 @@ formula before and after an amendment). Fixing this is a schema change
 
 ## 5. Deterministic scraper (BUILT 2026-11-08 — v0.3.0)
 
-`Run deterministic scraper` now reads pasted or uploaded (.txt/.md)
-document text with compromise.js 14.14.4 (inlined) + a PBGC lexicon and
+`Run deterministic scraper` now reads pasted or uploaded
+(.docx/.pdf/.txt/.md — .docx/.pdf text extracted in the app since
+v0.4.0, see item 7) document text with compromise.js 14.14.4 (inlined)
++ a PBGC lexicon and
 proposes one STE 100 value per item, with citation and minimal audit.
 On the synthetic test text: 38 present, 0 ambiguous, 14 N/A, 9 missing
 (the 9 are genuinely un-evidenced — no early-unreduced provision, no
@@ -86,7 +88,7 @@ What it still fails at (honest list):
   quotes, hyphenation, and written numbers are normalised, but a
   badly OCR'd sentence simply fails to match and is reported missing
   for human review.
-- **.docx/.pdf text**: still not extracted — see item 7.
+- **.docx/.pdf text**: now extracted in the app — see item 7.
 
 ## 6. PBGC rates have no BCV add-in call yet (NOT BUILT)
 
@@ -96,14 +98,34 @@ No BCV add-in function is called by this build, and no rate is invented.
 Wiring the real BCV function (with its DOPT-era inputs and provenance)
 is a later milestone.
 
-## 7. No document text extraction yet (NOT BUILT)
+## 7. Document text extraction (BUILT 2026-11-08 — v0.4.0)
 
-Upload classifies files from their file names only (Module 0 stub).
-Reading text out of uploaded .docx / .pdf files is not built yet.
-In the single-file app  (v0.3.0), text is read from .txt / .md files
-only (FileReader, local only); .docx / .pdf files are classified from
-the file name only, and the user can paste document text instead. This
-limitation is stated in the app's Upload step and in its Help centre.
+`packages/module-1-r5/src/extract.js`, inlined into `r5-generator.html`
+(~20 KB). Upload now extracts text from `.docx` (ZIP + DEFLATE
+inflater + `word/document.xml` paragraphs) and `.pdf` (minimal
+FlateDecode / Tj / TJ extractor), shows "Extracting text from …",
+stores it as `d.text`, classifies from the extracted text, and lets
+Run deterministic scraper use it. A failed extraction never drops the
+document — it is kept, classified from its name, and the error is
+shown with paste as the fallback. Full detail, including the pdf.js
+decision and honest limits, in `docs/EXTRACTION.md`.
+
+End-to-end (same JS as the HTML file inlines): Plan Summary Shell
+.docx 2,760 chars; synthetic text PDF 443 chars, 3 scraper items;
+St. Rose 1985 (71 pp, scanned with OCR layer) 139,326 chars, scraper
+13 present / 5 N/A / 42 missing / 1 ambiguous; Blonder Tongue 2006
+(106 pp, scanned with OCR layer) 244,159 chars, scraper 17 / 0 / 39 / 5.
+
+What still does not work (honest list):
+- **No OCR.** A scanned image-only PDF has no text layer and returns
+  (nearly) no text — reported plainly, not hidden. Paste its text
+  instead, or use the scraper prompt.
+- **No encrypted PDFs, no ToUnicode CMaps.** Text hidden behind
+  embedded-font glyph codes with no readable strings comes out as
+  garbage or nothing.
+- **Page count is an estimate when the page tree is compressed**
+  in object streams (Blonder Tongue): it falls back to the number of
+  content streams that yielded text.
 
 ## 8. Design-system gaps found while building (SUGGESTIONS, not changes)
 
