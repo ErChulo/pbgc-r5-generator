@@ -1447,7 +1447,7 @@ function render(){
       +'<label>Choose documents<input type="file" id="docFiles" multiple accept=".docx,.pdf,.txt,.md"></label>'
       +(state.docs.length?'<h3>Classified documents</h3><ul>'+state.docs.map(function(d){return '<li><strong>'+esc(d.fileName)+'</strong> \u2014 '+esc(d.documentType)+(d.effectiveDate?(" \u00B7 effective "+esc(d.effectiveDate)):" \u00B7 no effective date found")+(d.adoptionDate?(" \u00B7 adopted "+esc(d.adoptionDate)):"")+(d.phaseInPercent!==null?(" \u00B7 phase-in "+d.phaseInPercent+"%"):"")+'<br><span class="small">'+esc(d.reasons.join("; "))+'</span></li>';}).join("")+'</ul>':"")
       +'<label>Paste document text (optional)<textarea id="pasteText" rows="4" placeholder="Paste plan document text here\u2026">'+esc(state.pastedText)+'</textarea></label>'
-      +'<div class="row" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button type="button" class="primary" data-action="to-scrape" '+(state.docs.length===0?"disabled":"")+'>Continue to Scrape</button> <button type="button" data-action="demo">Or try the demo \u2014 no upload needed</button></div></section>';
+      +'<div class="row" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button type="button" class="primary" data-action="to-scrape">Continue to Scrape</button> <button type="button" data-action="demo">Or try the demo \u2014 no upload needed</button></div></section>';
   } else if(state.step===1){
     h+='<section class="card"><h2>2. Scrape \u2014 get the R5 JSON</h2><p>Two ways. The app\u2019s own deterministic scraper reads the documents itself (dates only in this version); or download the scraper prompt, give it and the plan document to an LLM, and feed the JSON it returns back into the app. Either way, the JSON is only a proposal until you review it.</p>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="primary" data-action="run-scraper">Run deterministic scraper</button> <button type="button" data-action="download-prompt">Download scraper prompt</button></div>'
@@ -1499,6 +1499,7 @@ function bindStep(){
       }
     });
   });
+  on("pasteText","input",function(e){ state.pastedText=e.target.value; });
   on("pasteText","change",function(e){ state.pastedText=e.target.value; });
   on("jsonFile","change",function(e){
     var f=e.target.files&&e.target.files[0]; if(!f) return;
@@ -1506,6 +1507,7 @@ function bindStep(){
     r.onload=function(){ state.jsonText=String(r.result||""); importJson(); };
     r.readAsText(f);
   });
+  on("jsonPaste","input",function(e){ state.jsonText=e.target.value; });
   on("jsonPaste","change",function(e){ state.jsonText=e.target.value; });
   Array.prototype.forEach.call(document.querySelectorAll("[data-action]"), function(b){
     b.addEventListener("click", function(){ handleAction(b.getAttribute("data-action")); });
@@ -1550,6 +1552,7 @@ function sortDocs(){
   state.docs.sort(function(a,b){ return String(a.effectiveDate||"9999").localeCompare(String(b.effectiveDate||"9999")); });
 }
 function importJson(){
+  var jp=document.getElementById("jsonPaste"); if(jp) state.jsonText=jp.value;
   var r=parseAndValidate(state.jsonText);
   state.errors=r.errors;
   if(r.data){ loadData(r.data); state.step=2; }
@@ -1562,6 +1565,7 @@ function importJson(){
    fields the earlier ones left missing, and a conflicting present value
    marks the item ambiguous instead of silently picking one. */
 function runScraper(){
+  var pt=document.getElementById("pasteText"); if(pt) state.pastedText=pt.value;
   var texts=[];
   state.docs.forEach(function(d){ if(d.text) texts.push({name:d.fileName, text:d.text}); });
   if(state.pastedText) texts.push({name:"Pasted text", text:state.pastedText});
@@ -1602,7 +1606,7 @@ function runScraper(){
 }
 function handleAction(a){
   if(a==="demo") loadDemo();
-  else if(a==="to-scrape"){ state.step=1; render(); }
+  else if(a==="to-scrape"){ var pt=document.getElementById("pasteText"); if(pt) state.pastedText=pt.value; state.step=1; render(); }
   else if(a==="to-review"){ state.step=2; render(); }
   else if(a==="to-generate"){ state.step=3; render(); }
   else if(a==="run-scraper") runScraper();
