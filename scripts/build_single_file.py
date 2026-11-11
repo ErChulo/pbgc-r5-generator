@@ -4,19 +4,29 @@ source modules.
 
 The HTML is one <script> with embedded regions, in order:
   1. compromise.js (minified, vendored — never touched by this script)
-  2. lexicon.js   (packages/module-1-r5/src/lexicon.js)
-  3. scrape.js   (packages/module-1-r5/src/scrape.js)
-  4. extract.js  (packages/module-1-r5/src/extract.js)
-  5. flexImport.js (packages/module-1-r5/src/flexImport.js)
-  6. ratesCalc.js (packages/module-1-r5/src/ratesCalc.js)
-  7. rates calculator workbook, base64 (vendor/pbgc-rates-r5-header-v1.1.2.xlsx,
+  2. missing-items prompt template (generated from
+     prompts/r5-missing-items-prompt.md on every build; see
+     missing_template_region() below)
+  3. lexicon.js   (packages/module-1-r5/src/lexicon.js)
+  4. scrape.js   (packages/module-1-r5/src/scrape.js)
+  5. extract.js  (packages/module-1-r5/src/extract.js)
+  6. flexImport.js (packages/module-1-r5/src/flexImport.js)
+  7. missingPrompt.js (packages/module-1-r5/src/missingPrompt.js)
+  8. ratesCalc.js (packages/module-1-r5/src/ratesCalc.js)
+  9. rates calculator workbook, base64 (vendor/pbgc-rates-r5-header-v1.1.2.xlsx,
      regenerated from the vendored file on every build; SHA-256 checked)
-  8. app code    (the rest of the HTML — never touched by this script)
+  10. app code    (the rest of the HTML — never touched by this script)
 
 Each region starts at a unique marker line (the first line of its source
 file) and ends just before the next region's marker. This script replaces
-regions 2–7 with the current sources and leaves everything else
-byte-for-byte identical. Run from the repo root:
+regions 2–9 with the current sources and leaves everything else
+byte-for-byte identical. WARNING: the head — everything before the FIRST
+region marker — is preserved as-is, and everything between two regions
+that is not a region is DROPPED. compromise.js (minified, vendored) lives
+in the head, so the first region marker (the missing-items template)
+must stay AFTER the compromise.js line; putting a region before it
+silently drops compromise.js from the build (this happened once, in the
+v0.5.0 build, and was caught by the size check). Run from the repo root:
 
   python3 scripts/build_single_file.py [--version V]
 
@@ -35,15 +45,19 @@ LEXICON = ROOT / "packages/module-1-r5/src/lexicon.js"
 SCRAPE = ROOT / "packages/module-1-r5/src/scrape.js"
 EXTRACT = ROOT / "packages/module-1-r5/src/extract.js"
 FLEXIMPORT = ROOT / "packages/module-1-r5/src/flexImport.js"
+MISSINGPROMPT = ROOT / "packages/module-1-r5/src/missingPrompt.js"
+MISSING_TEMPLATE_MD = ROOT / "prompts/r5-missing-items-prompt.md"
 RATESCALC = ROOT / "packages/module-1-r5/src/ratesCalc.js"
 RATES_XLSX = ROOT / "vendor/pbgc-rates-r5-header-v1.1.2.xlsx"
 RATES_XLSX_SHA256 = "cd57425a24a4ee57b9c86d6c600e3b32c7b3953835964c2d522a5c598082ce20"
 
 MARKERS = [
+    ("missingTemplate", "// Missing-items scraper prompt — template (generated from prompts/r5-missing-items-prompt.md; edit the .md, not this).", None),
     ("lexicon", "// PBGC lexicon / \"world objects\" for compromise.js.", LEXICON),
     ("scrape", "// Deterministic R5 scraper — plain JavaScript, no modules, no fetch.", SCRAPE),
     ("extract", "// Document text extraction — plain JavaScript, no modules, no fetch,", EXTRACT),
     ("flexImport", "// Flexible JSON import — plain JavaScript, no modules, no fetch.", FLEXIMPORT),
+    ("missingPrompt", "// Missing-items scraper prompt — plain JavaScript, no modules, no fetch.", MISSINGPROMPT),
     ("ratesCalc", "// PBGC header rates — calculator round-trip. Plain JavaScript, no modules, no fetch.", RATESCALC),
     ("ratesXlsx", "// PBGC rates calculator — embedded workbook (base64, v1.1.2).", None),
 ]
@@ -74,6 +88,38 @@ def rates_xlsx_region() -> str:
     lines.append("var RATES_CALC_XLSX_B64 =")
     lines.append("  " + " +\n  ".join(f'"{c}"' for c in chunks) + ";")
     return "\n".join(lines) + "\n"
+
+
+def js_string_literal(text: str) -> str:
+    # Escape text for a double-quoted JS string: backslashes, double
+    # quotes, CR/LF. The template contains no backslashes or double
+    # quotes, but escape them anyway so a future edit cannot break the
+    # HTML or inject code.
+    esc = text.replace("\\", "\\\\").replace('"', '\\"').replace("\r\n", "\n").replace("\n", "\\n")
+    return '"' + esc + '"'
+
+
+def missing_template_region() -> str:
+    # The missing-items prompt template is edited as Markdown
+    # (prompts/r5-missing-items-prompt.md) and embedded here as one JS
+    # string, same pattern as SCRAPER_PROMPT (a static string in the
+    # head region the build script preserves). Placeholders
+    # {{MISSING_ITEMS}} / {{MISSING_COUNT}} are filled at runtime by
+    # missingPrompt.js.
+    text = MISSING_TEMPLATE_MD.read_text(encoding="utf-8")
+    if "{{MISSING_ITEMS}}" not in text or "{{MISSING_COUNT}}" not in text:
+        raise SystemExit(
+            "ERROR: prompts/r5-missing-items-prompt.md must carry both "
+            "{{MISSING_ITEMS}} and {{MISSING_COUNT}} placeholders."
+        )
+    lines = ["// Missing-items scraper prompt — template (generated from prompts/r5-missing-items-prompt.md; edit the .md, not this)."]
+    lines.append("var MISSING_ITEMS_PROMPT_TEMPLATE =")
+    lines.append("  " + js_string_literal(text) + ";")
+    return "\n".join(lines) + "\n"
+
+
+# Regions whose source is generated by this script, not read from a file.
+GENERATED = {"ratesXlsx": rates_xlsx_region, "missingTemplate": missing_template_region}
 
 
 def check_no_duplicate_declarations(out: str) -> None:
@@ -119,15 +165,16 @@ def main() -> int:
     app_start = html.index(APP_MARKER)
 
     ordered = sorted(starts.items(), key=lambda kv: kv[1])
-    if not (ordered[0][1] < ordered[1][1] < ordered[2][1] < ordered[3][1] < ordered[4][1] < ordered[5][1] < app_start):
+    positions = [pos for _, pos in ordered] + [app_start]
+    if positions != sorted(positions) or len(set(positions)) != len(positions):
         print("ERROR: regions out of order", file=sys.stderr)
         return 1
 
-    parts = [html[: ordered[0][1]]]  # head: everything before lexicon
+    parts = [html[: ordered[0][1]]]  # head: everything before the first region
     for i, (name, start) in enumerate(ordered):
         _, _, path = next(m for m in MARKERS if m[0] == name)
-        if path is None:  # generated region (rates calculator workbook)
-            src = rates_xlsx_region()
+        if name in GENERATED:  # generated region (template, rates workbook)
+            src = GENERATED[name]()
         else:
             src = path.read_text(encoding="utf-8")
             if not src.endswith("\n"):

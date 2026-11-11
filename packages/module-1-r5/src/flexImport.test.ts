@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   importFlexJson, flattenJson, flexNormalizeDate, flexNormalizeNumber,
-  flexIsR5Json, loadSavedMappings, saveMapping,
+  flexIsR5Json, flexIsPartialR5Json, validatePartialAnswer, mergePartialR5Json,
+  loadSavedMappings, saveMapping,
   FLEX_PROVISION_FIELDS, FLEX_SOURCE_TYPES,
 } from './flexImport.js';
 import { DEMO_R5_JSON } from './demo';
@@ -69,13 +70,13 @@ describe('flexible JSON import', () => {
       'Actuarial Equivalence': 'UP-1984 set back 2 yrs, 8%',
       'Names Of Majority Owners': 'None',
     }, { sourceType: 'PIP', sourceLabel: 'PIP' });
-    expect(r.data.provisions.adoptionDate.status).toBe('present');
-    expect(r.data.provisions.adoptionDate.value).toBe('2010-12-15');
-    expect(r.data.provisions.vestingScheduleDeferred.value).toContain('5-yr cliff');
-    expect(r.data.provisions.defaultActuarialEquivalence.value).toContain('UP-1984');
-    expect(r.data.provisions.majorityOwners.value).toBe('None');
-    expect(r.data.provisions.adoptionDate.citation.document).toBe('PIP');
-    expect(r.data.provisions.adoptionDate.audit[0]).toContain('PIP');
+    expect(r.data.provisions.adoptionDate[0].status).toBe('present');
+    expect(r.data.provisions.adoptionDate[0].value).toBe('2010-12-15');
+    expect(r.data.provisions.vestingScheduleDeferred[0].value).toContain('5-yr cliff');
+    expect(r.data.provisions.defaultActuarialEquivalence[0].value).toContain('UP-1984');
+    expect(r.data.provisions.majorityOwners[0].value).toBe('None');
+    expect(r.data.provisions.adoptionDate[0].citation.document).toBe('PIP');
+    expect(r.data.provisions.adoptionDate[0].audit[0]).toContain('PIP');
   });
   it('surfaces unmapped keys instead of dropping them', () => {
     const r = importFlexJson({
@@ -95,7 +96,7 @@ describe('flexible JSON import', () => {
     const saved = loadSavedMappings(storage);
     expect(saved.ocrconfidence).toBe('additionalProvisions');
     const r = importFlexJson({ ocrConfidence: 'Accruals frozen 2020-01-01' }, { sourceType: 'Other', sourceLabel: 'OCR', savedMappings: saved });
-    expect(r.data.provisions.additionalProvisions.value).toBe('Accruals frozen 2020-01-01');
+    expect(r.data.provisions.additionalProvisions[0].value).toBe('Accruals frozen 2020-01-01');
     expect(r.unmapped).toEqual([]);
   });
   it('marks conflicting header sources ambiguous and keeps neither value', () => {
@@ -112,8 +113,8 @@ describe('flexible JSON import', () => {
       { vestingSchedule: '5-yr cliff' },
       { vestingSchedule: '3-yr cliff' },
     ], { sourceType: 'PIP', sourceLabel: 'PIP' });
-    expect(r.data.provisions.vestingScheduleDeferred.status).toBe('ambiguous');
-    expect(r.data.provisions.vestingScheduleDeferred.note).toContain('disagree');
+    expect(r.data.provisions.vestingScheduleDeferred[0].status).toBe('ambiguous');
+    expect(r.data.provisions.vestingScheduleDeferred[0].note).toContain('disagree');
   });
   it('does not accept a rate without BCV provenance, but accepts it with PPALSRATE', () => {
     const noProv = importFlexJson({
@@ -192,5 +193,159 @@ describe('flex date / number normalisation', () => {
   it('flexIsR5Json recognises the schema shape', () => {
     expect(flexIsR5Json(DEMO_R5_JSON)).toBe(true);
     expect(flexIsR5Json({ planName: 'x' })).toBe(false);
+  });
+});
+
+describe('partial (missing-items) merge', () => {
+  function missingAns() {
+    return { status: 'missing', value: null, citation: null, note: null, audit: ['test: missing'] };
+  }
+  function presentAns(value: string) {
+    return { status: 'present', value, citation: { document: 'Riverbend doc', page: 3, section: '2.1', imageViewerDocumentNumber: null }, note: null, audit: ['D1 §2.1 p3'] };
+  }
+  /* Demo data (3 document columns) with chosen slots forced to missing. */
+  function stateWithMissing(pairs: Array<[string, number]>) {
+    const d = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    pairs.forEach(([field, di]) => { d.provisions[field][di] = missingAns(); });
+    return d;
+  }
+  /* A partial payload: documentColumns copied from the state, provisions
+     for only the listed fields. */
+  function partialPayload(state: any, fields: Record<string, any[]>) {
+    return { documentColumns: JSON.parse(JSON.stringify(state.documentColumns)), provisions: fields };
+  }
+
+  it('detects a partial payload and not a full R5 JSON', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    const partial = partialPayload(state, { adoptionDate: [presentAns('2010-12-15')] });
+    expect(flexIsPartialR5Json(partial)).toBe(true);
+    expect(flexIsPartialR5Json(DEMO_R5_JSON)).toBe(false);
+    expect(flexIsPartialR5Json({ planName: 'x' })).toBe(false);
+    expect(flexIsPartialR5Json({ documentColumns: [], provisions: {} })).toBe(false);
+  });
+  it('fills only the missing slots', () => {
+    const state = stateWithMissing([['adoptionDate', 0], ['compensationUsed', 0]]);
+    const payload = partialPayload(state, {
+      adoptionDate: [presentAns('2010-12-15'), { status: 'missing', value: null }],
+      compensationUsed: [presentAns('Base pay; excl. bonuses')],
+    });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.errors).toEqual([]);
+    expect(r.filled.map((f) => f.field + ':' + f.docIndex)).toEqual(['adoptionDate:0', 'compensationUsed:0']);
+    expect(r.data.provisions.adoptionDate[0].value).toBe('2010-12-15');
+    expect(r.data.provisions.compensationUsed[0].value).toBe('Base pay; excl. bonuses');
+    // The D2 adoptionDate slot was already present in the demo — untouched.
+    expect(r.data.provisions.adoptionDate[1]).toEqual(state.provisions.adoptionDate[1]);
+    // A slot the payload did not list stays exactly as it was.
+    expect(r.data.provisions.accrualFactor).toEqual(state.provisions.accrualFactor);
+    // The caller's data is untouched (merge works on a clone).
+    expect(state.provisions.adoptionDate[0].status).toBe('missing');
+  });
+  it('does not overwrite a value the app already has, and reports it', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    const payload = partialPayload(state, {
+      adoptionDate: [presentAns('2010-12-15')],
+      // accrualFactor D1 is present in the demo — the payload must not replace it.
+      accrualFactor: [presentAns('9.9% × avg comp')],
+    });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.filled.map((f) => f.field)).toEqual(['adoptionDate']);
+    expect(r.ignored.map((g) => g.field + ':' + g.docIndex)).toEqual(['accrualFactor:0']);
+    expect(r.ignored[0].reason).toContain('not overwritten');
+    expect(r.data.provisions.accrualFactor[0].value).toBe(state.provisions.accrualFactor[0].value);
+    expect(r.report.join(' ')).toContain('Ignored 1 value(s)');
+  });
+  it('never auto-fills an ambiguous slot', () => {
+    const state = stateWithMissing([]);
+    state.provisions.adoptionDate[0] = {
+      status: 'ambiguous', value: '2010 or 2011', citation: { document: 'Riverbend doc', page: 1, section: '1', imageViewerDocumentNumber: null },
+      note: 'Two dates in the document.', audit: ['D1 §1 p1'],
+    };
+    const payload = partialPayload(state, { adoptionDate: [presentAns('2010-12-15')] });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.filled).toEqual([]);
+    expect(r.data.provisions.adoptionDate[0].status).toBe('ambiguous');
+    expect(r.data.provisions.adoptionDate[0].value).toBe('2010 or 2011');
+  });
+  it('a payload missing-placeholder for a filled slot is skipped, not reported', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    const payload = partialPayload(state, {
+      adoptionDate: [presentAns('2010-12-15'), { status: 'missing', value: null }],
+    });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    // D2 adoptionDate is present in the demo; the payload's missing
+    // placeholder for it is not an overwrite attempt.
+    expect(r.ignored).toEqual([]);
+    expect(r.filled.length).toBe(1);
+  });
+  it('refuses when documentColumns do not match — nothing merges', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    const payload = partialPayload(state, { adoptionDate: [presentAns('2010-12-15')] });
+    payload.documentColumns = payload.documentColumns.slice(0, 2); // wrong count
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(false);
+    expect(r.data).toBeNull();
+    expect(r.errors.join(' ')).toContain('do not match');
+    const wrongName = partialPayload(state, { adoptionDate: [presentAns('2010-12-15')] });
+    wrongName.documentColumns[1].documentName = 'A different document';
+    const r2 = mergePartialR5Json(state, wrongName);
+    expect(r2.ok).toBe(false);
+    expect(r2.errors.join(' ')).toContain('D2');
+  });
+  it('refuses when a documentColumns list is absent', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    const r = mergePartialR5Json(state, { provisions: { adoptionDate: [presentAns('2010-12-15')] } });
+    expect(r.ok).toBe(false);
+    expect(r.errors.join(' ')).toContain('documentColumns');
+  });
+  it('refuses the whole payload when one answer is invalid', () => {
+    const state = stateWithMissing([['adoptionDate', 0], ['compensationUsed', 0]]);
+    const payload = partialPayload(state, {
+      adoptionDate: [presentAns('2010-12-15')],
+      // present without a citation is invalid.
+      compensationUsed: [{ status: 'present', value: 'Base pay', citation: null, note: null, audit: [] }],
+    });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(false);
+    expect(r.data).toBeNull();
+    expect(r.errors.join(' ')).toContain('citation');
+    // Nothing merged, not even the valid adoptionDate answer.
+    expect(state.provisions.adoptionDate[0].status).toBe('missing');
+  });
+  it('validatePartialAnswer accepts a valid CaseResult and rejects a bad status', () => {
+    expect(validatePartialAnswer(presentAns('x'), 'w')).toEqual([]);
+    expect(validatePartialAnswer({ status: 'bogus', value: 'x' }, 'w').length).toBeGreaterThan(0);
+    expect(validatePartialAnswer({ status: 'notApplicable', value: 'something' }, 'w').length).toBeGreaterThan(0);
+    expect(validatePartialAnswer({ status: 'missing', value: null }, 'w')).toEqual([]);
+  });
+  it('reports unknown fields instead of dropping them silently', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    const payload = partialPayload(state, {
+      adoptionDate: [presentAns('2010-12-15')],
+      notAField: [{ status: 'present', value: 'x', citation: { document: 'd', page: 1, section: '1', imageViewerDocumentNumber: null }, note: null, audit: [] }],
+    });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.report.join(' ')).toContain('notAField');
+  });
+  it('reports header keys in the payload as ignored', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    const payload: any = partialPayload(state, { adoptionDate: [presentAns('2010-12-15')] });
+    payload.planMetadata = { planName: 'Some other plan' };
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.data.planMetadata.planName).toBe('Riverbend Manufacturing Pension Plan');
+    expect(r.report.join(' ')).toContain('planMetadata');
+  });
+  it('accepts a legacy single-answer object as the D1 answer', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    const payload = partialPayload(state, { adoptionDate: presentAns('2010-12-15') as any });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.filled.map((f) => f.field + ':' + f.docIndex)).toEqual(['adoptionDate:0']);
   });
 });

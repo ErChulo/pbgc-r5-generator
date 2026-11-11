@@ -569,11 +569,164 @@ function saveMapping(storage, normKey, target) {
   return map;
 }
 
+/* Is this payload a PARTIAL R5 payload (missing-items JSON)? It has
+   documentColumns + provisions, but it is not a full R5 JSON: either the
+   header (planMetadata / coverPage) is absent, or provisions covers
+   fewer than all 61 fields. A full R5 JSON is NOT partial — it goes
+   through the strict path. */
+function flexIsPartialR5Json(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  if (!d.provisions || typeof d.provisions !== 'object' || Array.isArray(d.provisions)) return false;
+  if (!Array.isArray(d.documentColumns) || !d.documentColumns.length) return false;
+  var hasMeta = d.planMetadata && typeof d.planMetadata === 'object';
+  var hasCover = d.coverPage && typeof d.coverPage === 'object';
+  var known = Object.keys(d.provisions).filter(function (k) { return FLEX_PROVISION_FIELDS.indexOf(k) >= 0; }).length;
+  if (hasMeta && hasCover && known >= FLEX_PROVISION_FIELDS.length) return false;
+  return true;
+}
+
+var PARTIAL_STATUSES = ['present', 'notApplicable', 'missing', 'ambiguous'];
+
+/* Validate one partial answer against the provisionAnswer shape
+   (schema/r5.schema.json definitions.provisionAnswer + the app's
+   per-answer rules: a present answer needs a citation). Returns an
+   array of error strings; empty means valid. */
+function validatePartialAnswer(ans, where) {
+  var errs = [];
+  if (!ans || typeof ans !== 'object' || Array.isArray(ans)) { errs.push(where + ': not an object.'); return errs; }
+  if (PARTIAL_STATUSES.indexOf(ans.status) < 0) errs.push(where + ': status must be present, notApplicable, missing, or ambiguous.');
+  if (ans.status === 'notApplicable' && ans.value !== 'N/A') errs.push(where + ': notApplicable must have value "N/A".');
+  if (ans.status === 'missing' && ans.value !== null && ans.value !== undefined) errs.push(where + ': missing must have value null.');
+  if (ans.status === 'present' && (ans.value === null || ans.value === undefined || ans.value === '')) errs.push(where + ': present must have a value.');
+  if (ans.status === 'present' && (!ans.citation || typeof ans.citation !== 'object' || !ans.citation.document)) errs.push(where + ': present items need a citation (document, page, section).');
+  if (ans.value !== null && ans.value !== undefined && typeof ans.value !== 'string' && typeof ans.value !== 'number') errs.push(where + ': value must be a string, a number, or null.');
+  if (ans.citation !== null && ans.citation !== undefined && typeof ans.citation !== 'object') errs.push(where + ': citation must be an object or null.');
+  if (ans.note !== null && ans.note !== undefined && typeof ans.note !== 'string') errs.push(where + ': note must be a string or null.');
+  if (ans.audit !== undefined && ans.audit !== null && (!Array.isArray(ans.audit) || ans.audit.some(function (a) { return typeof a !== 'string'; }))) errs.push(where + ': audit must be an array of strings.');
+  return errs;
+}
+
+/* Merge a partial (missing-items) R5 payload into the data already
+   loaded. Full-vs-partial distinction: a full payload replaces the data
+   (loadData); a partial payload only FILLS slots that are still missing.
+   Rules, all of which the merge reports (nothing is silently dropped or
+   overwritten):
+   - documentColumns must match the loaded documents (same count, same
+     documentName in order) — a mismatch refuses the WHOLE payload, so
+     values can never land in the wrong columns.
+   - Every provided answer is validated (validatePartialAnswer); one
+     invalid answer refuses the whole payload.
+   - A payload answer fills a slot only when that slot is currently
+     "missing". A payload answer for a slot that already has a value
+     (present / notApplicable / ambiguous) is NOT overwritten — it is
+     recorded as ignored and shown in Review.
+   - A payload "missing" answer for a slot that already has a value is
+     a placeholder (the LLM was not asked about it) — skipped silently.
+   - An ambiguous slot in the loaded data is never auto-filled; it stays
+     for human review.
+   - Unknown provision fields are ignored and reported, never dropped
+     silently. Header keys (planMetadata / coverPage) in the payload are
+     ignored — the header is already set; this import only fills
+     provisions.
+   Returns {ok, data, filled, ignored, errors, report}. On refusal
+   (ok false) data is null and the loaded data is untouched. */
+function mergePartialR5Json(current, payload) {
+  var result = { ok: false, data: null, filled: [], ignored: [], errors: [], report: [] };
+  if (!current || typeof current !== 'object') { result.errors.push('No R5 data is loaded to merge into.'); return result; }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { result.errors.push('The partial payload is not an object.'); return result; }
+  var curCols = Array.isArray(current.documentColumns) ? current.documentColumns : [];
+  var payCols = payload.documentColumns;
+  if (!Array.isArray(payCols) || !payCols.length) {
+    result.errors.push('The partial payload must list documentColumns — the same documents, in the same order, as the app lists them — so the app can match the slots.');
+    return result;
+  }
+  if (payCols.length !== curCols.length) {
+    result.errors.push('documentColumns do not match: ' + curCols.length + ' document(s) loaded, ' + payCols.length + ' in the payload. Nothing was merged — check the documents and import again.');
+    return result;
+  }
+  for (var ci = 0; ci < payCols.length; ci++) {
+    var payName = (payCols[ci] && payCols[ci].documentName) || '';
+    var curName = (curCols[ci] && curCols[ci].documentName) || '';
+    if (payName !== curName) {
+      result.errors.push('documentColumns do not match: document D' + (ci + 1) + ' is "' + payName + '" in the payload but "' + curName + '" in the app. Nothing was merged — check the documents and import again.');
+      return result;
+    }
+  }
+  if (!payload.provisions || typeof payload.provisions !== 'object' || Array.isArray(payload.provisions)) {
+    result.errors.push('The partial payload has no provisions object.');
+    return result;
+  }
+  var docCount = Math.max(1, curCols.length);
+  var data = JSON.parse(JSON.stringify(current));
+  if (!data.provisions || typeof data.provisions !== 'object') data.provisions = {};
+  var filled = [], ignored = [], errors = [], unknownFields = [];
+  var headerKeys = [];
+  if (payload.planMetadata) headerKeys.push('planMetadata');
+  if (payload.coverPage) headerKeys.push('coverPage');
+  Object.keys(payload.provisions).forEach(function (field) {
+    if (FLEX_PROVISION_FIELDS.indexOf(field) < 0) { unknownFields.push(field); return; }
+    var entry = payload.provisions[field];
+    var list = Array.isArray(entry) ? entry : (entry && typeof entry === 'object' ? [entry] : null);
+    if (!list) { errors.push('provisions.' + field + ': not an answer or an array of answers.'); return; }
+    /* The loaded entry, normalized to one answer per document column. */
+    var curEntry = data.provisions[field];
+    var curList = Array.isArray(curEntry) ? curEntry.slice(0, docCount)
+      : (curEntry && typeof curEntry === 'object' ? [curEntry] : []);
+    while (curList.length < docCount) curList.push({ status: 'missing', value: null, citation: null, note: null, audit: ['merge: no answer for this document'] });
+    list.forEach(function (ans, di) {
+      if (di >= docCount) {
+        ignored.push({ field: field, docIndex: di, reason: 'no such document column in the app', value: (ans && ans.value !== undefined) ? ans.value : null });
+        return;
+      }
+      var where = 'provisions.' + field + '[D' + (di + 1) + ']';
+      var errs = validatePartialAnswer(ans, where);
+      if (errs.length) { errors.push.apply(errors, errs); return; }
+      var cur = curList[di];
+      var curStatus = (cur && typeof cur.status === 'string') ? cur.status : 'missing';
+      if (curStatus === 'missing') {
+        if (ans.status === 'missing') return; /* still not found — stays missing */
+        curList[di] = JSON.parse(JSON.stringify(ans));
+        filled.push({ field: field, docIndex: di, value: ans.value });
+      } else {
+        if (ans.status === 'missing') return; /* placeholder — the LLM was not asked about this slot */
+        ignored.push({ field: field, docIndex: di, reason: 'already ' + curStatus + ' — not overwritten', value: ans.value });
+      }
+    });
+    data.provisions[field] = curList;
+  });
+  if (errors.length) { result.errors = errors; return result; }
+  result.ok = true;
+  result.data = data;
+  result.filled = filled;
+  result.ignored = ignored;
+  var report = [];
+  if (filled.length) {
+    report.push('Partial import: filled ' + filled.length + ' missing slot(s): ' +
+      filled.map(function (f) { return f.field + ' D' + (f.docIndex + 1); }).join(', ') + '. Review and approve each one.');
+  } else {
+    report.push('Partial import: nothing new to fill — every listed slot was already filled, or the payload found nothing.');
+  }
+  if (ignored.length) {
+    report.push('Ignored ' + ignored.length + ' value(s) the app already had (never overwritten): ' +
+      ignored.map(function (g) { return g.field + ' D' + (g.docIndex + 1) + ' (' + g.reason + ')'; }).join(', ') + '.');
+  }
+  if (unknownFields.length) {
+    report.push('Ignored unknown field(s): ' + unknownFields.join(', ') + ' — not one of the 61 R5 fields.');
+  }
+  if (headerKeys.length) {
+    report.push('Header key(s) in the payload were ignored (' + headerKeys.join(', ') + ') — the header is already set; this import only fills provisions.');
+  }
+  result.report = report;
+  return result;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     importFlexJson: importFlexJson, flattenJson: flattenJson,
     flexNormalizeDate: flexNormalizeDate, flexNormalizeNumber: flexNormalizeNumber,
     flexResolveTarget: flexResolveTarget, flexIsR5Json: flexIsR5Json,
+    flexIsPartialR5Json: flexIsPartialR5Json, validatePartialAnswer: validatePartialAnswer,
+    mergePartialR5Json: mergePartialR5Json,
     loadSavedMappings: loadSavedMappings, saveMapping: saveMapping,
     FLEX_SOURCE_TYPES: FLEX_SOURCE_TYPES, FLEX_SYNONYMS: FLEX_SYNONYMS,
     FLEX_PROVISION_FIELDS: FLEX_PROVISION_FIELDS, FLEX_HEADER_TARGETS: FLEX_HEADER_TARGETS,
@@ -585,6 +738,8 @@ if (typeof globalThis !== 'undefined') {
     importFlexJson: importFlexJson, flattenJson: flattenJson,
     flexNormalizeDate: flexNormalizeDate, flexNormalizeNumber: flexNormalizeNumber,
     flexResolveTarget: flexResolveTarget, flexIsR5Json: flexIsR5Json,
+    flexIsPartialR5Json: flexIsPartialR5Json, validatePartialAnswer: validatePartialAnswer,
+    mergePartialR5Json: mergePartialR5Json,
     loadSavedMappings: loadSavedMappings, saveMapping: saveMapping,
     FLEX_SOURCE_TYPES: FLEX_SOURCE_TYPES, FLEX_SYNONYMS: FLEX_SYNONYMS,
     FLEX_PROVISION_FIELDS: FLEX_PROVISION_FIELDS, FLEX_HEADER_TARGETS: FLEX_HEADER_TARGETS,

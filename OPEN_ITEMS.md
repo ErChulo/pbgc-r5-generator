@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.4.10 single-file build)
+# Open items — R5 Generator (v0.5.0 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -538,3 +538,90 @@ Two user-reported problems, fixed in v0.4.10:
   share path itself has not been run on a real iPhone — the user
   should try Share first on his phone and report back if the sheet
   does not offer Save to Files.
+
+## 14. Missing-items scraper prompt (BUILT 2026-11-11 — v0.5.0, R5 Generator v2 first feature)
+
+The deterministic scraper finds most provisions but not all — on the
+two sample plans it leaves 7 items missing on St. Rose and 1 on
+Blond, and the user corrected the design: the goal is to AUTOMATICALLY
+find ALL cells, not patterns + human filling the gaps. The new
+feature closes the gaps with an LLM proposal, patterns unchanged:
+
+- **Prompt.** `prompts/r5-missing-items-prompt.md` is the repo-side
+  template; `scripts/build_single_file.py` embeds it as
+  `MISSING_ITEMS_PROMPT_TEMPLATE` (same pattern as `SCRAPER_PROMPT`).
+  `packages/module-1-r5/src/missingPrompt.js` fills it:
+  `missingItemsCollect` gathers the (field, document) pairs whose
+  status is "missing" (an absent slot counts as missing, never
+  guessed), `missingItemsBuildPrompt` groups them by document and
+  fills `{{MISSING_ITEMS}}` / `{{MISSING_COUNT}}`, or returns null
+  when nothing is missing. The prompt lists ONLY those items, with
+  the same rules as the full prompt (STE 100, citation for every
+  present answer, never guess, one answer per document, rates null),
+  and asks for a PARTIAL JSON: `documentColumns` + only the listed
+  provision fields, each an array with one answer per document;
+  unlisted slots as `{"status": "missing", "value": null}`.
+- **UI.** Step 2 shows a card when ≥1 item is missing ("7 items
+  missing — this prompt covers those 7", per-document counts) with a
+  "Download missing-items prompt" button next to "Download scraper
+  prompt" (`r5-missing-items-prompt.md`); nothing is offered when
+  nothing is missing. Step 2 text and Review point to it; Help has a
+  guide item and a "What's new — v0.5.0" entry.
+- **Merge.** `flexImport.js` gains `flexIsPartialR5Json`,
+  `validatePartialAnswer`, `mergePartialR5Json` (exported via
+  module.exports + `globalThis.R5FlexImport`; declared in
+  `flexImport.d.ts`). `importJson` in the HTML intercepts a
+  partial-shaped payload (provisions + documentColumns, but no
+  planMetadata/coverPage or <61 fields) before the flex path. Rules:
+  fills ONLY slots currently missing; a payload value for a slot the
+  app already has (present / notApplicable / ambiguous) is NOT
+  overwritten — recorded as ignored and shown in Review; ambiguous
+  slots are never auto-filled; documentColumns mismatch (count or
+  names) refuses the WHOLE payload; every partial answer is validated
+  as a CaseResult (one invalid answer refuses the whole payload,
+  atomic); unknown fields are reported, never silently dropped;
+  header keys in a partial payload are ignored and noted. Merge
+  resets decisions/sameMarks only for newly filled pairs; clears
+  generated/downloaded; shows a merge report card in Review
+  (`state.mergeInfo` / `state.mergeIgnored`, cleared in `loadData`).
+  Full-import behaviour is unchanged for full payloads.
+- **Verified.** 179 tests pass (21 new: 9 `missingPrompt.test.ts`,
+  12 partial-merge tests in `flexImport.test.ts`); vm E2E harness on
+  the HTML's own code (St. Rose: 7 missing found, prompt lists
+  exactly those 7, simulated LLM payload fills all 7, generated
+  .docx checked with python-docx). `npm run build` still fails at
+  baseline with the 7 known §12 GUI `tsc` errors, unchanged.
+
+**Build incident, fixed (record it so it is not repeated):** the new
+template region was first placed right after the `SCRAPER_PROMPT`
+var, BEFORE the minified compromise.js line — and the build script's
+region replacement dropped compromise.js from the file (782,760 →
+431,639 bytes; the scraper would have fallen back to regex only).
+The template region now sits AFTER the compromise.js line, the build
+is byte-identical on re-run, and `scripts/build_single_file.py`
+documents the placement rule in its header comment.
+
+**New open items from this feature:**
+- The missing-items prompt has not yet been run against a real LLM
+  (Copilot in the office, or any LLM at home) — the end-to-end loop
+  (prompt → LLM JSON → merge → .docx) was verified only with a
+  SIMULATED payload. The first real LLM payload will show whether
+  the prompt's format instructions hold.
+- A partial payload whose `documentColumns` names differ only in
+  whitespace or case from the loaded documents is refused, not
+  fuzzy-matched — the user must re-export with matching names.
+- **Filled adoptionDate does not reach the .docx Adoption Date row.**
+  The merge fills `provisions.adoptionDate[D]`, but the generated
+  .docx "Adoption Date:" header row renders from
+  `documentColumns[D].adoptionDate`, not from the provision — so on
+  St. Rose the merged value is in the data and in Review, but the
+  .docx row still shows the column date. Pre-existing generator
+  behaviour (the row is a document-column header); the other 6
+  filled items do reach the .docx. Open question: when the merge
+  fills adoptionDate (or planAnniversary), should it also update the
+  matching `documentColumns` field, or should the generator prefer
+  the provision answer for that row? Needs a decision, not a guess.
+- The merge report is recorded in the audit log (`buildAuditLog`
+  carries `mergeInfo` / `mergeIgnored`), but it is cleared from the
+  screen on the next `loadData` — download the audit log before
+  reloading if the merge record matters.

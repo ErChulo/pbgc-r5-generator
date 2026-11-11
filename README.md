@@ -252,6 +252,31 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.5.0 — Missing-items scraper prompt (2026-11-11, R5 Generator v2,
+first v2 feature): after the deterministic scraper runs, Step 2 now
+shows how many items are still missing and offers a "Download
+missing-items prompt" button. The prompt lists ONLY those missing
+items, grouped by document, under the same rules as the full scraper
+prompt (STE 100 minimal values, a citation for every present answer,
+never guess, one answer per document, PBGC rates left null). Feed the
+prompt + plan documents to an LLM (Microsoft Copilot in the office, or
+any LLM at home); the JSON it returns is partial (only the missing
+fields) and the app merges it into the data already loaded — it fills
+only slots that are still missing, never overwrites a value the app
+already has (ignored values are listed in Review, never silently
+dropped), never auto-fills an ambiguous slot, and refuses the whole
+payload if the document columns do not match or one answer is
+invalid. The newly filled items need review before Generate. The
+deterministic scraper and the full scraper prompt are unchanged.
+Verified: 179 tests pass (21 new: 9 missingPrompt, 12 partial-merge),
+vm E2E harness on the HTML's own code (St. Rose: 7 missing found,
+prompt lists exactly those 7, simulated LLM payload fills all 7,
+generated .docx checked with python-docx). One build bug found and
+fixed during this work: the new template region was first placed
+before the minified compromise.js line, and the build script dropped
+compromise.js from the file (file shrank to 431,639 bytes) — the
+template region now sits after compromise.js, the build is
+idempotent, and the build script documents the placement rule.
 v0.4.12 — PBGC rates calculator round-trip (2026-11-08): a "PBGC
 rates — calculator round-trip" section in Review (under the header
 form, status also on Generate and Download) downloads the real
@@ -266,7 +291,8 @@ generated `.docx` now shows the real segment strings ("First Segment
 the-Outputs fallback is secondary and says so in its provenance.
 Hard limit, unchanged: the app cannot calculate the rates itself —
 the values always come from Excel with the ATPBGC add-in. Verified:
-164 tests pass (28 new ratesCalc tests), 34-check vm E2E harness
+158 tests pass at the v0.4.12 baseline (the README's earlier "164"
+count was stale — corrected 2026-11-11), 34-check vm E2E harness
 (`scripts/verify_rates_roundtrip.cjs`), pre-filled file opens in
 openpyxl with all formulas byte-identical, scraper recall unchanged
 (St. Rose 39/15/7/0, Blond 41/19/1/0). One build bug found by the
@@ -289,7 +315,7 @@ value + its own citation, even when identical to the previous document's;
 v0.4.10 — bulk-approve auto-scroll to Continue to Generate, iPhone
 Share-the-.docx button + iPhone download note (2026-11-08).
 `r5-generator.html` is the office deliverable: the whole app in one
-file (753,660 bytes), verified locally (JS syntax checked with Node;
+file (782,847 bytes at v0.5.0), verified locally (JS syntax checked with Node;
 0 `fetch(`/`<script src`/`<link`; the only URLs in the file are OOXML
 namespace URIs inside the .docx writer, not network fetches; the
 generated .docx opened with python-docx and checked for plan name +

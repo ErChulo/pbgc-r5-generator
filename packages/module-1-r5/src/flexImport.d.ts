@@ -34,7 +34,29 @@ export interface FlexImportResult {
   warnings: string[];
   errors: string[];
 }
+export interface PartialMergeFilled {
+  field: string;
+  docIndex: number;
+  value: unknown;
+}
+export interface PartialMergeIgnored {
+  field: string;
+  docIndex: number;
+  reason: string;
+  value: unknown;
+}
+export interface PartialMergeResult {
+  ok: boolean;
+  data: R5Json | null;
+  filled: PartialMergeFilled[];
+  ignored: PartialMergeIgnored[];
+  errors: string[];
+  report: string[];
+}
 export declare function importFlexJson(payload: unknown, opts?: FlexImportOptions): FlexImportResult;
+export declare function flexIsPartialR5Json(d: unknown): boolean;
+export declare function validatePartialAnswer(ans: unknown, where: string): string[];
+export declare function mergePartialR5Json(current: R5Json, payload: unknown): PartialMergeResult;
 export declare function flattenJson(value: unknown, prefix: string, out?: Array<{ path: string; value: unknown }>): Array<{ path: string; value: unknown }>;
 export declare function flexNormalizeDate(v: unknown): string | null;
 export declare function flexNormalizeNumber(v: unknown): number | null;
