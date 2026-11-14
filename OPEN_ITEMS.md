@@ -1,6 +1,37 @@
-# Open items — R5 Generator (v0.6.0 single-file build)
+# Open items — R5 Generator (v0.7.0 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
+
+## 16. WorkProductContribution export — open placements and rulings (OPEN, v0.7.0)
+
+`docs/CONTRIBUTION.md` describes the export. The ledger, registry,
+and R1 assembly are NOT built — this is the R5 side only. Still open:
+
+- **9 provision fields are unplaced** (no sourced R1 destination):
+  `planAnniversary`, `groupsCovered`, `eligibilityRequirements`,
+  `participationDate`, `eligibilityParticipationService`,
+  `mandatoryEECContributions`, `mandatoryEECInterest`,
+  `mandatoryEECWithdrawn`, `voluntaryEEC`. Also unplaced: plan
+  identity, front-page facts, and the SPARR finding. Each carries a
+  non-blocking `unplaced` open issue until a sourced placement exists.
+- **Weak placements need his ruling:** `oneYearBreakInService` in
+  `vesting`, `dobf` in `plan_documents`, `cashOutDeferred` in
+  `additional_comments`, and the `additionalProvisions` freeze rule
+  (a value containing freeze / frozen / freezing adds
+  `interpretations`).
+- **OACD / proposed-DOPT-in-NOIT:** whether they count as header
+  dates (not in the R1 shell relevant-dates list).
+- **Per-document `summarized` flag** on document findings: undecided.
+- **Date N/A vs unknown:** a null header date is currently skipped
+  (no finding); whether it should be an exception finding is open.
+- **Benefit-increase facts** (§15 of the design): no R5 source yet.
+- **Customer IDs** (§16): findings carry none by construction
+  (`subjectIds []`); whether R5 should ever carry one is undecided.
+- **Header / document facts are passage-uncited by construction;**
+  whether that is acceptable for R1 is open.
+- **Freeze-substring deviation:** the design said `"freez"`, but the
+  design's own demo example is `"frozen"`; the build matches
+  `/freez|froz/i`. If the rule should be narrower, say so.
 
 ## 0. OFFICE CONSTRAINT — single HTML file (HARD, applies to all office projects)
 

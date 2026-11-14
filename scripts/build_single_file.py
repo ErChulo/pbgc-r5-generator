@@ -14,16 +14,17 @@ The HTML is one <script> with embedded regions, in order:
   7. missingPrompt.js (packages/module-1-r5/src/missingPrompt.js)
   8. ratesCalc.js (packages/module-1-r5/src/ratesCalc.js)
   9. templateFill.js (packages/module-1-r5/src/templateFill.js)
-  10. Plan Summary shell, base64 (vendor/Plan_Summary_Shell.docx,
+  10. contribution.js (packages/module-1-r5/src/contribution.js)
+  11. Plan Summary shell, base64 (vendor/Plan_Summary_Shell.docx,
       copy B, regenerated from the vendored file on every build;
       SHA-256 checked)
-  11. rates calculator workbook, base64 (vendor/pbgc-rates-r5-header-v1.1.2.xlsx,
+  12. rates calculator workbook, base64 (vendor/pbgc-rates-r5-header-v1.1.2.xlsx,
       regenerated from the vendored file on every build; SHA-256 checked)
-  12. app code    (the rest of the HTML — never touched by this script)
+  13. app code    (the rest of the HTML — never touched by this script)
 
 Each region starts at a unique marker line (the first line of its source
 file) and ends just before the next region's marker. This script replaces
-regions 2–11 with the current sources and leaves everything else
+regions 2–12 with the current sources and leaves everything else
 byte-for-byte identical. WARNING: the head — everything before the FIRST
 region marker — is preserved as-is, and everything between two regions
 that is not a region is DROPPED. compromise.js (minified, vendored) lives
@@ -53,6 +54,7 @@ MISSINGPROMPT = ROOT / "packages/module-1-r5/src/missingPrompt.js"
 MISSING_TEMPLATE_MD = ROOT / "prompts/r5-missing-items-prompt.md"
 RATESCALC = ROOT / "packages/module-1-r5/src/ratesCalc.js"
 TEMPLATEFILL = ROOT / "packages/module-1-r5/src/templateFill.js"
+CONTRIBUTION = ROOT / "packages/module-1-r5/src/contribution.js"
 SHELL_DOCX = ROOT / "vendor/Plan_Summary_Shell.docx"
 SHELL_DOCX_SHA256 = "415a895bba675ef0b8052d82c24c7bdf7e5450aa34b7ffe85d71c6e736c47fee"
 RATES_XLSX = ROOT / "vendor/pbgc-rates-r5-header-v1.1.2.xlsx"
@@ -67,6 +69,7 @@ MARKERS = [
     ("missingPrompt", "// Missing-items scraper prompt — plain JavaScript, no modules, no fetch.", MISSINGPROMPT),
     ("ratesCalc", "// PBGC header rates — calculator round-trip. Plain JavaScript, no modules, no fetch.", RATESCALC),
     ("templateFill", "// Template fill — fill the official Plan Summary shell (copy B). Plain JavaScript, no modules, no fetch.", TEMPLATEFILL),
+    ("contribution", "// R5 WorkProductContribution export — plain JavaScript, no modules, no fetch.", CONTRIBUTION),
     ("shellDocx", "// Plan Summary shell — embedded (base64, copy B).", None),
     ("ratesXlsx", "// PBGC rates calculator — embedded workbook (base64, v1.1.2).", None),
 ]

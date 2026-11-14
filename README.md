@@ -253,6 +253,27 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.7.0 — WorkProductContribution export (2026-11-14): Step 5 now
+downloads `<caseNumber>R5.contribution.json` — the R5 contribution to
+the shared ledger that feeds R1 (protocol `0.1.0`, same as AMB). One
+finding per (field, document) pair, one per document column, one per
+non-null header date, one plan-identity, one front-page-facts, up to
+three rates findings; demo case 194 findings, 126 citations, status
+`reviewed`. R1 placements only from the sourced §8 table
+(`docs/CONTRIBUTION.md`); 9 fields plus identity, front-page facts,
+and SPARR are unplaced with a non-blocking `unplaced` issue — no topic
+was coined. Missing is never silently resolved (exception finding +
+blocking issue); ambiguous is an interpretation with its AMBIGUOUS
+statement. The download is guarded by `state.generated` (the reviewed
+state that generated the `.docx`), validated before writing, and
+recorded in the audit log. Review edits now clear `state.generated`,
+so the `.docx` button also refuses a stale `.docx`. The `.docx` path
+itself is untouched. Verified: 320 tests pass (102 new), vm E2E
+harness `scripts/verify_contribution.cjs` (49 checks: demo + St. Rose
+via the app's own PDF extraction + scraper, 70 findings, 7 missing),
+existing harnesses still pass (template-fill 35 + 46, missing-items
+60 + 15, rates 37). The ledger, registry, and R1 assembly are NOT
+built — this is the R5 side only.
 v0.6.0 — Template fill, adoption dates, phase-in (2026-11-14, audit
 Phase 1): Generate now fills the official Plan Summary shell (copy B,
 Version as of 03/30/2023) instead of rebuilding the .docx from scratch
