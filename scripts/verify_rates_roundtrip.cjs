@@ -7,7 +7,8 @@
  *  - embedded calculator blob SHA-256 == vendor file
  *  - demo -> Review renders the PBGC rates section (hard limit, buttons)
  *  - describePrefill -> buildPrefilledXlsx -> openpyxl check (values + formulas)
- *  - simulate Excel save -> parseRatesXlsx -> applyRatesToData -> buildDocxBytes
+ *  - simulate Excel save -> parseRatesXlsx -> applyRatesToData -> fillTemplate
+ *    (template fill on the embedded Plan Summary shell, v0.6.0)
  *  - python-docx checks the rates table (real rates / CALCULATED when unfilled)
  *  - paste fallback path
  * Usage: node /tmp/r5_rates_e2e.cjs ; then python3 /tmp/r5_rates_docx_check.py
@@ -73,6 +74,23 @@ vm.runInContext(script, ctx);
 
 const R5 = ctx.R5;
 check('R5 export exists', !!R5);
+check('R5.fillTemplate exposed', !!R5.fillTemplate);
+check('R5.PLAN_SUMMARY_SHELL_B64 exposed', typeof R5.PLAN_SUMMARY_SHELL_B64 === 'string' && R5.PLAN_SUMMARY_SHELL_B64.length > 10000);
+check('embedded shell SHA-256 is copy B', (() => {
+  const bytes = R5.ratesCalc.decodeBase64ToBytes(R5.PLAN_SUMMARY_SHELL_B64);
+  return crypto.createHash('sha256').update(Buffer.from(bytes)).digest('hex') === '415a895bba675ef0b8052d82c24c7bdf7e5450aa34b7ffe85d71c6e736c47fee';
+})());
+/* Generate through the HTML's own template fill (v0.6.0). */
+function generateDocx(data) {
+  const shellBytes = R5.ratesCalc.decodeBase64ToBytes(R5.PLAN_SUMMARY_SHELL_B64);
+  return R5.fillTemplate(shellBytes, data, {
+    readZip: ctx.R5Extract.readZip, buildZip: R5.buildZip,
+    headerPlanNameCell: R5.headerPlanNameCell,
+    lumpSumSegmentText: R5.lumpSumSegmentText, annuityScheduleText: R5.annuityScheduleText, rateText: R5.rateText,
+    provisionCellForDoc: R5.formatProvisionCellForDoc,
+    blockDocuments: R5.blockDocuments, provisionRows: R5.PROVISION_ROWS,
+  }, {});
+}
 check('R5.ratesCalc exposed', !!R5.ratesCalc);
 check('R5.RATES_CALC_XLSX_B64 exposed', typeof R5.RATES_CALC_XLSX_B64 === 'string');
 
@@ -152,13 +170,13 @@ if (res.ok) {
   check('provenance 7 entries', res.result.provenance.length === 7, String(res.result.provenance.length));
   const applied = RC.applyRatesToData(demo, res.result);
   check('applyRatesToData sparr', applied.applied.sparr === true);
-  const docxBytes = R5.buildDocxBytes(applied.data, {});
+  const docxBytes = generateDocx(applied.data);
   fs.writeFileSync('/tmp/rates-filled.docx', Buffer.from(docxBytes));
   check('filled docx bytes non-empty', docxBytes.length > 10000, String(docxBytes.length));
 }
 
-// 5. unfilled demo docx (CALCULATED marker)
-const plainBytes = R5.buildDocxBytes(demo, {});
+// 5. unfilled demo docx (rates cells show CALCULATED, no provenance)
+const plainBytes = generateDocx(demo);
 fs.writeFileSync('/tmp/rates-unfilled.docx', Buffer.from(plainBytes));
 check('unfilled docx bytes non-empty', plainBytes.length > 10000, String(plainBytes.length));
 
@@ -170,7 +188,7 @@ check('paste fallback ok', paste.ok === true, JSON.stringify(paste.errors));
 if (paste.ok) {
   check('paste provenance marked pasted', paste.result.provenance[0].inputs.includes('pasted from calculator Outputs'));
   const applied2 = RC.applyRatesToData(demo, paste.result);
-  fs.writeFileSync('/tmp/rates-pasted.docx', Buffer.from(R5.buildDocxBytes(applied2.data, {})));
+  fs.writeFileSync('/tmp/rates-pasted.docx', Buffer.from(generateDocx(applied2.data)));
 }
 
 // 7. validation refusals through the HTML path

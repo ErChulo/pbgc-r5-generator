@@ -45,11 +45,18 @@ export interface PartialMergeIgnored {
   reason: string;
   value: unknown;
 }
+export interface PartialMergeColumnUpdate {
+  field: string;
+  docIndex: number;
+  value: unknown;
+  note: string;
+}
 export interface PartialMergeResult {
   ok: boolean;
   data: R5Json | null;
   filled: PartialMergeFilled[];
   ignored: PartialMergeIgnored[];
+  columnUpdates: PartialMergeColumnUpdate[];
   errors: string[];
   report: string[];
 }

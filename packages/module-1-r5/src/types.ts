@@ -58,9 +58,15 @@ export function normalizeProvisionAnswers(
 export interface DocumentColumn {
   documentName: string;
   documentType: string;
-  effectiveDate: string;
-  adoptionDate: string;
+  /** Unknown until the reviewer types it — null, never a made-up date. */
+  effectiveDate: string | null;
+  /** Unknown until the reviewer types it — null, never a made-up date. */
+  adoptionDate: string | null;
   phaseInPercent: number | null;
+  /** Phase-in dollar amount, e.g. 80 for "$80" (v1.2.0). */
+  phaseInAmount: number | null;
+  /** Phase-in qualifying conditions, as text (v1.2.0). */
+  phaseInNote: string | null;
   imageViewerDocumentNumbers: string[];
 }
 
@@ -174,5 +180,14 @@ export function normalizeR5Json(data: unknown): R5Json {
   for (const field of Object.keys(src)) {
     if (!(field in provisions)) provisions[field] = normalizeProvisionAnswers(src[field], docCount);
   }
-  return { ...d, provisions };
+  // Unknown dates / phase-in fields are null, never a made-up date.
+  const documentColumns = (Array.isArray(d.documentColumns) ? d.documentColumns : []).map((c) => ({
+    ...c,
+    effectiveDate: c.effectiveDate ?? null,
+    adoptionDate: c.adoptionDate ?? null,
+    phaseInPercent: c.phaseInPercent ?? null,
+    phaseInAmount: c.phaseInAmount ?? null,
+    phaseInNote: c.phaseInNote ?? null,
+  }));
+  return { ...d, documentColumns, provisions };
 }

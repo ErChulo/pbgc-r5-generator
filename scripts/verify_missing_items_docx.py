@@ -15,11 +15,11 @@ SIMULATED = [
 ]
 # NOTE: adoptionDate is NOT in the list above. The merge does fill
 # provisions.adoptionDate[0] (checked in verify_missing_items.cjs), but
-# the .docx "Adoption Date:" header row renders from
-# documentColumns[0].adoptionDate, not from the provision — so the filled
-# provision value does not appear in that row. That is pre-existing
-# generator behaviour (the row is a document-column header), not a merge
-# failure; see docs/MISSING_ITEMS_PROMPT.md "Open items".
+# the .docx "Adoption Date:" row renders the document column
+# (documentColumns[0].adoptionDate) — the one authoritative value
+# (v0.6.0). The merged provision value is "SIMULATED 1985-06-15", which
+# is not a date, so the merge write-through correctly leaves the column
+# alone at 1985-06-15; see docs/TEMPLATE_FILL.md.
 
 doc = Document("/tmp/missing-filled.docx")
 passed = failed = 0

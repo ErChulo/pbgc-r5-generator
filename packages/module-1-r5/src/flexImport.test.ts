@@ -348,4 +348,56 @@ describe('partial (missing-items) merge', () => {
     expect(r.ok).toBe(true);
     expect(r.filled.map((f) => f.field + ':' + f.docIndex)).toEqual(['adoptionDate:0']);
   });
+  it('a filled adoptionDate also sets the document column (one authoritative date)', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    state.documentColumns[0].adoptionDate = null;
+    const payload = partialPayload(state, { adoptionDate: [presentAns('2010-12-15')] });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.data.documentColumns[0].adoptionDate).toBe('2010-12-15');
+    expect(r.columnUpdates).toHaveLength(1);
+    expect(r.columnUpdates[0].docIndex).toBe(0);
+    expect(r.report.join(' ')).toContain('Adoption date D1');
+    // The caller's data is untouched (merge works on a clone).
+    expect(state.documentColumns[0].adoptionDate).toBeNull();
+  });
+  it('a filled adoptionDate in another date format is normalized into the column', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    state.documentColumns[0].adoptionDate = null;
+    const payload = partialPayload(state, { adoptionDate: [presentAns('12/15/2010')] });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.data.documentColumns[0].adoptionDate).toBe('2010-12-15');
+  });
+  it('a filled adoptionDate that is not a date leaves the column alone and says so', () => {
+    const state = stateWithMissing([['adoptionDate', 0]]);
+    state.documentColumns[0].adoptionDate = null;
+    const payload = partialPayload(state, { adoptionDate: [presentAns('sometime in 2010')] });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.data.provisions.adoptionDate[0].value).toBe('sometime in 2010');
+    expect(r.data.documentColumns[0].adoptionDate).toBeNull();
+    expect(r.columnUpdates).toHaveLength(1);
+    expect(r.columnUpdates[0].note).toContain('not a date');
+    expect(r.report.join(' ')).toContain('not a date');
+  });
+  it('an ignored adoptionDate (slot already filled) never touches the column', () => {
+    const state = stateWithMissing([]);
+    const payload = partialPayload(state, { adoptionDate: [presentAns('1999-01-01')] });
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.columnUpdates).toEqual([]);
+    expect(r.data.documentColumns[0].adoptionDate).toBe('2010-12-15');
+  });
+});
+
+describe('unknown dates are null, never made up (v0.6.0)', () => {
+  it('a flex skeleton has null dates and null phase-in fields', () => {
+    const r = importFlexJson({ 'Plan Name': 'Riverbend', Case_No: '98765400' }, { sourceType: 'Other', sourceLabel: 'Other' });
+    expect(r.data.documentColumns[0].effectiveDate).toBeNull();
+    expect(r.data.documentColumns[0].adoptionDate).toBeNull();
+    expect(r.data.documentColumns[0].phaseInPercent).toBeNull();
+    expect(r.data.documentColumns[0].phaseInAmount).toBeNull();
+    expect(r.data.documentColumns[0].phaseInNote).toBeNull();
+  });
 });

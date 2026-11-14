@@ -37,8 +37,9 @@ the office constraint. Do not give it to an office user as the app.
    the 61 items from `r5-items.txt`, guided by `plan-summary-rules.txt`
    (08/03/2023).
 2. **GUI generator → Word document.** Approved JSON is fed into a GUI app
-   that fills the actual Plan Summary shell (`Plan Summary Shell.docx`)
-   and outputs a finished R5 Word document.
+   that fills the actual Plan Summary shell (`Plan Summary Shell.docx`,
+   copy B — see `docs/TEMPLATE_FILL.md`) and outputs a finished R5 Word
+   document.
 
 ## Rules the generator must follow
 
@@ -252,6 +253,27 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.6.0 — Template fill, adoption dates, phase-in (2026-11-14, audit
+Phase 1): Generate now fills the official Plan Summary shell (copy B,
+Version as of 03/30/2023) instead of rebuilding the .docx from scratch
+— header, rates, and provisions tables come from the shell itself, so
+layout, styles, and footer are the official ones; every other ZIP part
+is copied byte-identical (`docs/TEMPLATE_FILL.md`, `TEMPLATE_CELL_MAP`
+in `templateFill.js`). The from-scratch builder is deleted from the
+HTML; `generate.ts` is dev-reference only. Unknown effective/adoption
+dates are now null, never a made-up 2000-01-01, and each document has
+one authoritative adoption date — a filled adoption-date answer writes
+through to the document column (merge and Review edit), and Review has
+a per-document editor for dates and phase-in. Phase-in is the full
+provision: percent, dollar amount, and conditions (`$80/80%`); schema
+is v1.2.0 (additive). Verified: 218 tests pass (39 new: 34 template
+fill, 5 flex import), vm E2E harness `scripts/verify_template_fill.cjs`
+(35 checks: shell SHA-256, scraper recall unchanged — St. Rose
+39/15/7/0, Blond 41/19/1/0 — demo + 6-document generation) and
+python-docx harness `scripts/verify_template_fill_docx.py` (46 checks:
+mapped cells, label cells equal to the shell's, all other parts
+byte-identical, old-vs-new cell comparison). The older harnesses still
+pass on the fill API (missing-items 60 + 15, rates round-trip 37).
 v0.5.0 — Missing-items scraper prompt (2026-11-11, R5 Generator v2,
 first v2 feature): after the deterministic scraper runs, Step 2 now
 shows how many items are still missing and offers a "Download
@@ -315,9 +337,9 @@ value + its own citation, even when identical to the previous document's;
 v0.4.10 — bulk-approve auto-scroll to Continue to Generate, iPhone
 Share-the-.docx button + iPhone download note (2026-11-08).
 `r5-generator.html` is the office deliverable: the whole app in one
-file (782,847 bytes at v0.5.0), verified locally (JS syntax checked with Node;
+file (884,075 bytes at v0.6.0), verified locally (JS syntax checked with Node;
 0 `fetch(`/`<script src`/`<link`; the only URLs in the file are OOXML
-namespace URIs inside the .docx writer, not network fetches; the
+namespace URIs inside the embedded shell, not network fetches; the
 generated .docx opened with python-docx and checked for plan name +
 number, case number, per-column provision values with "same" cells
 carrying the D2/D3 citation, changed values in full, N/A, missing,

@@ -150,17 +150,13 @@ the strict path, or the flex path, unchanged.
 - A partial payload whose `documentColumns` names differ only in
   whitespace or case from the loaded documents is refused, not
   fuzzy-matched.
-- **Filled adoptionDate does not reach the .docx Adoption Date row.**
-  The merge fills `provisions.adoptionDate[D]`, but the generated
-  .docx "Adoption Date:" header row renders from
-  `documentColumns[D].adoptionDate`, not from the provision — so on
-  St. Rose the merged value is in the data and in Review, but the
-  .docx row still shows the column date. Pre-existing generator
-  behaviour (the row is a document-column header); the other 6
-  filled items do reach the .docx. Open question: when the merge
-  fills adoptionDate (or planAnniversary), should it also update the
-  matching `documentColumns` field, or should the generator prefer
-  the provision answer for that row? Needs a decision, not a guess.
+- **Filled adoptionDate does not reach the .docx Adoption Date row —
+  CLOSED 2026-11-14 (v0.6.0).** One authoritative value per document
+  (the document column): the merge writes a filled adoptionDate
+  answer through to the column when it is a real date, the Review
+  edit save does the same, and the generator renders the column
+  first, falling back to the provision answer. See
+  `docs/TEMPLATE_FILL.md` ("Adoption dates").
 - The merge report card is cleared from the screen on the next
   `loadData` — download the audit log before reloading if the merge
   record matters.

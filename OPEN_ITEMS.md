@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.5.0 single-file build)
+# Open items — R5 Generator (v0.6.0 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -33,6 +33,32 @@ table, sections A–S). Before the generator is used on a real case, check
 inside each of the three copies for a revision number / date / version
 and confirm which is the latest. Do not assume the folder name or the
 Drive modified date proves it.
+
+**DECIDED 2026-11-14 — build v0.6.0 on the 2026-10-29 copy (B).**
+Full comparison: `~/workspace/pbgc_review/r5/shell_version_compare_2026-11-14.md`.
+- **Use:** Drive file `1RTBxeyfUK8KLuIUvrlr2xSHvUaRbgZ8C` (`_from_formal-templates`,
+  Drive modified 2026-10-29), 46,951 bytes, SHA-256
+  `415a895bba675ef0b8052d82c24c7bdf7e5450aa34b7ffe85d71c6e736c47fee`.
+- **Why:** it is the only *blank* shell carrying the newest in-document
+  version stamp — footer "Version as of 03/30/2023" on both footers. It has
+  the full 3-row rates table and a clean 31-part package with styles
+  byte-identical (after stripping Word revision IDs) to the 2026-07-27 copy.
+- **The 2026-07-27 copy (A, `1bj288DhzOQQSZZcyxXgbaLETocMP8tWW`) is NOT a
+  blank shell** — it is a filled-in example (United Changers, Inc. Pension
+  Plan, Case Number 23173400, dates 01/01/2011 and 01/01/2003). Same 2023
+  template generation as B, so it stays useful as a filled-output
+  cross-check, but it must not be embedded as the template.
+- **The 2026-10-30 copy (C, `1WHehP8oTTKy7ZxgvmCmgvtsr1-XjQxYm`) is an
+  OLDER template revision despite its newer Drive date.** Its footer reads
+  "Version of 08/26/2020", its core.xml dates are all 2020-08-26, its Drive
+  createdTime equals its modifiedTime (copied into `shell-templates`, not
+  revised), its body text is identical to B but its rates table has only
+  2 rows (B has 3), it lacks `word/header2.xml`, and it carries copy
+  artifacts (`customXml/item5.xml`, `[trash]/` parts). Do not use.
+- Caveat: no copy has an explicit version/revision number; the footer date
+  is the only in-document version marker. If a newer shell appears later,
+  re-check the footer stamp first. Item status: RESOLVED (decision recorded);
+  the v0.6.0 template swap itself is still to be done.
 
 ## 2. Plan number format (OPEN)
 
@@ -610,18 +636,111 @@ documents the placement rule in its header comment.
 - A partial payload whose `documentColumns` names differ only in
   whitespace or case from the loaded documents is refused, not
   fuzzy-matched — the user must re-export with matching names.
-- **Filled adoptionDate does not reach the .docx Adoption Date row.**
-  The merge fills `provisions.adoptionDate[D]`, but the generated
-  .docx "Adoption Date:" header row renders from
-  `documentColumns[D].adoptionDate`, not from the provision — so on
-  St. Rose the merged value is in the data and in Review, but the
-  .docx row still shows the column date. Pre-existing generator
-  behaviour (the row is a document-column header); the other 6
-  filled items do reach the .docx. Open question: when the merge
-  fills adoptionDate (or planAnniversary), should it also update the
-  matching `documentColumns` field, or should the generator prefer
-  the provision answer for that row? Needs a decision, not a guess.
+- **Filled adoptionDate does not reach the .docx Adoption Date row —
+  CLOSED 2026-11-14 (v0.6.0).** Decided: one authoritative value per
+  document — the document column. The merge now writes a filled
+  `provisions.adoptionDate[D]` answer through to
+  `documentColumns[D].adoptionDate` when the value is a real date
+  (a non-date value leaves the column alone and is reported); the
+  Review edit save does the same; the generator renders the column
+  first, falling back to the provision answer when the column is
+  blank. Review has a per-document editor for the dates. See
+  `docs/TEMPLATE_FILL.md` ("Adoption dates").
 - The merge report is recorded in the audit log (`buildAuditLog`
   carries `mergeInfo` / `mergeIgnored`), but it is cleared from the
   screen on the next `loadData` — download the audit log before
   reloading if the merge record matters.
+
+## 15. External audit, 2026-11-14 — v0.5.0, commit 31a2b7b (Phase 1 BUILT 2026-11-14 — v0.6.0; Phases 2–4 OPEN)
+
+An external source-code and business-rule audit was received in the
+v2 chat on 2026-11-14. Verdict: functional foundation, NOT recommended
+for production PBGC casework. Muse checked the worst claims against
+the code the same day; the findings below marked CONFIRMED were
+verified in the code (line refs are to `r5-generator.html` at v0.5.0
+unless noted).
+
+**P0 — confirmed in code:**
+- **The app does NOT fill the official Word template.** It rebuilds
+  the .docx from scratch (`buildDocumentXml` / `buildDocxBytes`,
+  HTML lines 4887/4919). The official shell text does not appear
+  anywhere in the file (`grep "Plan Summary Shell"` = 0). The
+  generated file looks like the template but is not the template:
+  styles, margins and protected content are not preserved.
+  Required fix: use the approved shell as the input, modify
+  designated cells only. **BUILT 2026-11-14 (v0.6.0)** — see
+  `docs/TEMPLATE_FILL.md`.
+- **Unknown dates are faked as 2000-01-01.** HTML line 5487:
+  `effectiveDate: d.effectiveDate||"2000-01-01"`,
+  `adoptionDate: d.adoptionDate||d.effectiveDate||"2000-01-01"`;
+  same at HTML line 2972 and `flexImport.js:319`. Required fix:
+  store unknown dates as null, require explicit review, never
+  invent a date to satisfy the schema. **BUILT 2026-11-14 (v0.6.0)**
+  — unknown dates are null; the 2000-01-01 default is gone.
+- **Page citations are missing.** `scrape.js:1949` builds the
+  citation as `{ document, page: null, section, ... }` — page is
+  always null. Required fix: capture verifiable page + section
+  references; require correction before final approval.
+- **Adoption-date edits can be ignored.** Same gap as §14: the
+  .docx Adoption Date row renders from
+  `documentColumns[D].adoptionDate`, not the reviewed
+  `provisions.adoptionDate` answer. One authoritative value per
+  document is required; this is the §14 decision. **BUILT 2026-11-14
+  (v0.6.0)** — §14 CLOSED; see `docs/TEMPLATE_FILL.md`.
+- **Review gate permits incomplete summaries.** "Approve all"
+  approves missing and ambiguous items too (README §11 records
+  this); they render as "— missing —" in the .docx. Required fix:
+  block final generation while material items are unresolved, or
+  require documented exceptions.
+- **Rates can go stale.** The rates import validates DOPT at import
+  time (`ratesCalc.js` checks the uploaded calculator against the
+  header DOPT), but no mechanism was found that clears or
+  invalidates imported rates when DOPT (or another calculation
+  input) changes afterwards. Required fix: invalidate dependent
+  rates on input change.
+
+**P1 — consistent with the code (not all line-checked):**
+- N/A can be assigned without affirmative evidence in some rules
+  (scraper infers N/A from absence in places); distinguish
+  "not found" from "not applicable".
+- A new full JSON import replaces existing case data and review
+  state; no source registry or conflict-aware merge.
+- Amendments are not reconciled across effective dates; document
+  columns are largely independent extractions (no carry-forward /
+  supersession model).
+- No mechanism found that resets an item's approval when its value
+  or evidence is edited (`review.ts`: an 'approved' decision makes
+  `itemNeedsReview` return false).
+- Office validation (plain JS in the HTML) and the formal JSON
+  schema are two implementations; they can drift.
+- Phase-in model is percentage-only; the sample shell shows
+  $80/80% entries the model cannot represent. **BUILT 2026-11-14
+  (v0.6.0)** — `phaseInAmount` + `phaseInNote` added; schema v1.2.0.
+
+**P2 — confirmed:** no CI workflow (`.github/workflows` does not
+exist); no file-size limits, progress reporting, or measured
+end-to-end runtime benchmark on the office workstation.
+
+**Audit's recommended correction order (not yet agreed):**
+Phase 1 — template-cell population, adoption dates, phase-in.
+Phase 2 — citations, temporal provisions, N/A vs not-found, stop
+fabricated dates. Phase 3 — approval controls (invalidate on edit,
+stale rates, safe merge, block unresolved finals). Phase 4 —
+performance, office-browser tests, Word compatibility, CI.
+
+**Phase 1 — BUILT 2026-11-14 (v0.6.0, schema v1.2.0):** template fill
+on copy B (`docs/TEMPLATE_FILL.md`, `templateFill.js`, shell embedded
+as base64 with a SHA-256 check; from-scratch builder deleted);
+adoption dates — one authoritative value per document, write-through
+on merge and Review edit, per-document editor in Review (§14
+CLOSED); phase-in — full provision (percent + amount + note);
+effectiveDate 2000-01-01 default removed (unknown dates are null).
+Verified: 218 tests pass; `scripts/verify_template_fill.cjs` (35
+checks) + `scripts/verify_template_fill_docx.py` (46 checks);
+missing-items and rates harnesses still pass on the fill API.
+Phases 2–4 are not started.
+
+**What this does NOT change:** the app remains a development-test
+tool with synthetic documents. The audit's "not for production"
+verdict matches that status. Phase 1 is built; Phases 2–4 have not
+started — the order above needs the user's call before building them.

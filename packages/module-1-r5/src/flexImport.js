@@ -316,8 +316,10 @@ function flexEmptySkeleton(sourceType, sourceLabel) {
     documentColumns: [{
       documentName: sourceLabel || 'OCR JSON payload',
       documentType: sourceType || 'Other',
-      effectiveDate: '2000-01-01', adoptionDate: '2000-01-01',
-      phaseInPercent: null, imageViewerDocumentNumbers: [],
+      /* Unknown dates are null — never a made-up date (audit 2026-11-14). */
+      effectiveDate: null, adoptionDate: null,
+      phaseInPercent: null, phaseInAmount: null, phaseInNote: null,
+      imageViewerDocumentNumbers: [],
     }],
     provisions: provisions,
   };
@@ -631,7 +633,7 @@ function validatePartialAnswer(ans, where) {
    Returns {ok, data, filled, ignored, errors, report}. On refusal
    (ok false) data is null and the loaded data is untouched. */
 function mergePartialR5Json(current, payload) {
-  var result = { ok: false, data: null, filled: [], ignored: [], errors: [], report: [] };
+  var result = { ok: false, data: null, filled: [], ignored: [], errors: [], report: [], columnUpdates: [] };
   if (!current || typeof current !== 'object') { result.errors.push('No R5 data is loaded to merge into.'); return result; }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { result.errors.push('The partial payload is not an object.'); return result; }
   var curCols = Array.isArray(current.documentColumns) ? current.documentColumns : [];
@@ -659,7 +661,7 @@ function mergePartialR5Json(current, payload) {
   var docCount = Math.max(1, curCols.length);
   var data = JSON.parse(JSON.stringify(current));
   if (!data.provisions || typeof data.provisions !== 'object') data.provisions = {};
-  var filled = [], ignored = [], errors = [], unknownFields = [];
+  var filled = [], ignored = [], errors = [], unknownFields = [], columnUpdates = [];
   var headerKeys = [];
   if (payload.planMetadata) headerKeys.push('planMetadata');
   if (payload.coverPage) headerKeys.push('coverPage');
@@ -687,6 +689,20 @@ function mergePartialR5Json(current, payload) {
         if (ans.status === 'missing') return; /* still not found — stays missing */
         curList[di] = JSON.parse(JSON.stringify(ans));
         filled.push({ field: field, docIndex: di, value: ans.value });
+        /* One authoritative adoption date per document (OPEN_ITEMS.md §14):
+           a filled adoptionDate provision answer also sets the matching
+           documentColumns date — that is the value the .docx Adoption Date
+           row renders. Only when the value is a real date; otherwise the
+           column is left alone and the merge report says so. */
+        if (field === 'adoptionDate' && ans.status === 'present') {
+          var normDate = flexNormalizeDate(ans.value);
+          if (normDate !== null) {
+            data.documentColumns[di].adoptionDate = normDate;
+            columnUpdates.push({ field: field, docIndex: di, value: normDate, note: 'documentColumns adoptionDate set from the filled provision answer' });
+          } else {
+            columnUpdates.push({ field: field, docIndex: di, value: ans.value, note: 'provision answer present but not a date — documentColumns adoptionDate left alone' });
+          }
+        }
       } else {
         if (ans.status === 'missing') return; /* placeholder — the LLM was not asked about this slot */
         ignored.push({ field: field, docIndex: di, reason: 'already ' + curStatus + ' — not overwritten', value: ans.value });
@@ -699,6 +715,7 @@ function mergePartialR5Json(current, payload) {
   result.data = data;
   result.filled = filled;
   result.ignored = ignored;
+  result.columnUpdates = columnUpdates;
   var report = [];
   if (filled.length) {
     report.push('Partial import: filled ' + filled.length + ' missing slot(s): ' +
@@ -709,6 +726,12 @@ function mergePartialR5Json(current, payload) {
   if (ignored.length) {
     report.push('Ignored ' + ignored.length + ' value(s) the app already had (never overwritten): ' +
       ignored.map(function (g) { return g.field + ' D' + (g.docIndex + 1) + ' (' + g.reason + ')'; }).join(', ') + '.');
+  }
+  if (columnUpdates.length) {
+    columnUpdates.forEach(function (u) {
+      report.push('Adoption date D' + (u.docIndex + 1) + ': ' + u.note +
+        (u.value !== null && u.value !== undefined ? ' (' + u.value + ')' : '') + '.');
+    });
   }
   if (unknownFields.length) {
     report.push('Ignored unknown field(s): ' + unknownFields.join(', ') + ' — not one of the 61 R5 fields.');

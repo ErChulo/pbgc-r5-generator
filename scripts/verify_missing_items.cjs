@@ -18,9 +18,13 @@
  *  5. a SIMULATED LLM JSON payload for those 7 merges: all 7 slots filled,
  *     no other slot changed, a payload value for a filled slot ignored
  *  6. the Review UI shows the merge report card
- *  7. the generated .docx (R5.buildDocxBytes on the merged data) contains
- *     the filled values (checked by verify_missing_items_docx.py)
+ *  7. the generated .docx (R5.fillTemplate on the merged data, filling
+ *     the embedded Plan Summary shell) contains the filled values
+ *     (checked by verify_missing_items_docx.py)
  *
+ * v0.6.0: generation is template fill — see docs/TEMPLATE_FILL.md.
+ * Step 6 below fills the embedded shell (copy B) via R5.fillTemplate;
+ * the from-scratch builder is gone.
  * SIMULATED payload: the 7 missing provisions are genuinely absent from
  * the St. Rose document (verified by direct read), so the values below are
  * INVENTED for mechanism testing only — each is prefixed SIMULATED. They
@@ -92,6 +96,24 @@ vm.runInContext(script, ctx);
 
 const R5 = ctx.R5;
 check('R5 export exists', !!R5);
+check('R5.fillTemplate exposed', !!R5.fillTemplate);
+check('R5.PLAN_SUMMARY_SHELL_B64 exposed', typeof R5.PLAN_SUMMARY_SHELL_B64 === 'string' && R5.PLAN_SUMMARY_SHELL_B64.length > 10000, 'len ' + String(R5.PLAN_SUMMARY_SHELL_B64 && R5.PLAN_SUMMARY_SHELL_B64.length));
+check('embedded shell SHA-256 is copy B', (() => {
+  const crypto = require('crypto');
+  const bytes = R5.ratesCalc.decodeBase64ToBytes(R5.PLAN_SUMMARY_SHELL_B64);
+  return crypto.createHash('sha256').update(Buffer.from(bytes)).digest('hex') === '415a895bba675ef0b8052d82c24c7bdf7e5450aa34b7ffe85d71c6e736c47fee';
+})());
+/* Generate through the HTML's own template fill (v0.6.0). */
+function generateDocx(data) {
+  const shellBytes = R5.ratesCalc.decodeBase64ToBytes(R5.PLAN_SUMMARY_SHELL_B64);
+  return R5.fillTemplate(shellBytes, data, {
+    readZip: ctx.R5Extract.readZip, buildZip: R5.buildZip,
+    headerPlanNameCell: R5.headerPlanNameCell,
+    lumpSumSegmentText: R5.lumpSumSegmentText, annuityScheduleText: R5.annuityScheduleText, rateText: R5.rateText,
+    provisionCellForDoc: R5.formatProvisionCellForDoc,
+    blockDocuments: R5.blockDocuments, provisionRows: R5.PROVISION_ROWS,
+  }, {});
+}
 check('R5.missingPrompt exposed', !!R5.missingPrompt);
 check('R5.MISSING_ITEMS_PROMPT_TEMPLATE exposed', typeof R5.MISSING_ITEMS_PROMPT_TEMPLATE === 'string' && R5.MISSING_ITEMS_PROMPT_TEMPLATE.length > 1000, 'len ' + String(R5.MISSING_ITEMS_PROMPT_TEMPLATE && R5.MISSING_ITEMS_PROMPT_TEMPLATE.length));
 check('embedded template still carries its placeholders (filled at runtime)', R5.MISSING_ITEMS_PROMPT_TEMPLATE.includes('{{MISSING_ITEMS}}') && R5.MISSING_ITEMS_PROMPT_TEMPLATE.includes('{{MISSING_COUNT}}'));
@@ -234,8 +256,8 @@ check('Review shows the filled count', reviewHtml.includes('filled 7 missing slo
 check('Review lists the ignored accrualFactor value', reviewHtml.includes('accrualFactor') && reviewHtml.includes('not overwritten'));
 check('Review shows a filled SIMULATED value', reviewHtml.includes('SIMULATED 3% of comp'));
 
-/* 6. generate the .docx from the merged data (through the HTML's own builder) */
-const docxBytes = R5.buildDocxBytes(merged.data, {});
+/* 6. generate the .docx from the merged data (template fill, v0.6.0) */
+const docxBytes = generateDocx(merged.data);
 fs.writeFileSync('/tmp/missing-filled.docx', Buffer.from(docxBytes));
 check('filled .docx bytes non-empty', docxBytes.length > 10000, String(docxBytes.length));
 check('filled .docx is a ZIP (PK)', docxBytes[0] === 0x50 && docxBytes[1] === 0x4b);
