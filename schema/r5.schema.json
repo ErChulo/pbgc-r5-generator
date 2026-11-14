@@ -115,7 +115,7 @@
    "minItems": 1
   }
  },
- "description": "Derived from three sources in PBGC the book of job: Plan Summary Shell.docx (02_R5_Plan_Summary, 2026-07-27), plan-summary-rules.txt (08/03/2023), and r5-items.txt (61 questions). Each r5-items question maps to one shell field. v1.1.0: provisions carry one answer PER DOCUMENT COLUMN (array, documentColumns order); the legacy single-answer form still imports as the D1 answer. v1.2.0: documentColumns effectiveDate/adoptionDate may be null (unknown — never a made-up date); phaseInAmount (dollar amount) and phaseInNote (qualifying conditions as text) added next to phaseInPercent, which is kept. Rules applied: a provision absent from a document is 'N/A' (not omitted); every answer carries a citation (document, page, section) and an effective date; provisions in effect during the last 5 years before the earlier of BPD and DOPT must be documented; earlier provisions only if they affect a separated vested or majority owner at DOPT. No real case data; synthetic only. Values follow ASD STE 100 minimal style (docs/STE100_STYLE.md); citations render as minimal codes 'D1 §2.1 p3'.",
+ "description": "Derived from three sources in PBGC the book of job: Plan Summary Shell.docx (02_R5_Plan_Summary, 2026-07-27), plan-summary-rules.txt (08/03/2023), and r5-items.txt (61 questions). Each r5-items question maps to one shell field. v1.1.0: provisions carry one answer PER DOCUMENT COLUMN (array, documentColumns order); the legacy single-answer form still imports as the D1 answer. v1.2.0: documentColumns effectiveDate/adoptionDate may be null (unknown — never a made-up date); phaseInAmount (dollar amount) and phaseInNote (qualifying conditions as text) added next to phaseInPercent, which is kept. v1.3.0: optional headerSources records one source label per header fact (import source, 'Actuary entry' for hand-typed facts, 'Book of Job', or a prior work product); a fact with no entry has an unrecorded source, never a guessed one. Rules applied: a provision absent from a document is 'N/A' (not omitted); every answer carries a citation (document, page, section) and an effective date; provisions in effect during the last 5 years before the earlier of BPD and DOPT must be documented; earlier provisions only if they affect a separated vested or majority owner at DOPT. No real case data; synthetic only. Values follow ASD STE 100 minimal style (docs/STE100_STYLE.md); citations render as minimal codes 'D1 §2.1 p3'.",
  "properties": {
   "coverPage": {
    "description": "Dates from TWG memo / plan document. DOBF from the amendment adopting the freeze under 204(h), if available.",
@@ -319,6 +319,13 @@
     "type": "object"
    },
    "type": "array"
+  },
+  "headerSources": {
+   "description": "Per-fact header sources (v1.3.0, v0.7.1 correction): field name -> source label. The label is recorded where the fact arrived: the flex import records its sourceType (TWG Memo, Trusteeship Agreement, cms-screens, PIP, Plan Document, ...); the header form records 'Actuary entry' for a fact the actuary typed, and the reviewer can set any fact's source to a repository document, the Book of Job, or a prior work product ('PA_AMB contribution'). A field with no entry has an UNRECORDED source — the contribution says so (non-blocking), never a guessed source. Optional: absent means unrecorded for every field.",
+   "type": "object",
+   "additionalProperties": {
+    "type": "string"
+   }
   },
   "planMetadata": {
    "description": "From plan documents / CMS / TWG memo. See plan-summary-rules.txt, Cover Page.",
@@ -1023,6 +1030,6 @@
   "documentColumns",
   "provisions"
  ],
- "title": "R5 Plan Summary — JSON Schema (DRAFT v1.2.0, synthetic only)",
+ "title": "R5 Plan Summary — JSON Schema (DRAFT v1.3.0, synthetic only)",
  "type": "object"
 }

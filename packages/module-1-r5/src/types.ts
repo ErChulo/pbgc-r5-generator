@@ -102,7 +102,23 @@ export function rateProvenanceFor(
   return entries.find((e) => e.function === fn) ?? null;
 }
 
+/** Where one header fact came from (v1.3.0, v0.7.1 correction). The
+ * source label is recorded where the fact arrived — the flex import
+ * records its sourceType (TWG Memo, Trusteeship Agreement, cms-screens,
+ * PIP, ...); the header form records "Actuary entry" for a fact the
+ * actuary typed, and the reviewer can set any fact's source to a
+ * repository document, the Book of Job, or a prior work product
+ * ("PA_AMB contribution"). A fact with no entry here has an UNRECORDED
+ * source — the contribution says so (non-blocking), never a guessed
+ * source. The labels the header form offers are R5_HEADER_SOURCES in
+ * contribution.js; an import label outside that list is still cited
+ * verbatim as a repository document. */
+export type HeaderSource = string;
+
 export interface R5Json {
+  /** Per-fact header sources, keyed by field name (planMetadata and
+   * coverPage fields). Optional: absent means unrecorded. */
+  headerSources?: Record<string, HeaderSource>;
   planMetadata: {
     planName: string;
     planNumber?: string | null;
@@ -189,5 +205,15 @@ export function normalizeR5Json(data: unknown): R5Json {
     phaseInAmount: c.phaseInAmount ?? null,
     phaseInNote: c.phaseInNote ?? null,
   }));
-  return { ...d, documentColumns, provisions };
+  // Header sources pass through unchanged when present; absent means
+  // unrecorded (never a guessed source). A non-object value is dropped,
+  // and the key is omitted entirely when absent so the canonical
+  // contribution input is unchanged for data without sources.
+  const out: R5Json = { ...d, documentColumns, provisions };
+  if (d.headerSources && typeof d.headerSources === 'object' && !Array.isArray(d.headerSources)) {
+    out.headerSources = d.headerSources;
+  } else {
+    delete (out as Record<string, unknown>).headerSources;
+  }
+  return out;
 }

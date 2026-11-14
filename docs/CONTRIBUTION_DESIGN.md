@@ -1,17 +1,30 @@
-# R5 WorkProductContribution Export — Design (R5 Generator v0.7.0)
+# R5 WorkProductContribution Export — Design (R5 Generator v0.7.1)
 
 Status: **design only**. No implementation code is written here and no app
 file is changed by this document. The build worker implements exactly what
 this document specifies; where this document says OPEN, the builder leaves
 the item open and does not invent a value.
 
+**Correction v0.7.1 (user ruling, 2026-11-14):** §15 item 11 of the
+v0.7.0 design was wrong — it said header/document facts have no citable
+source and carry blocking `missing-evidence` issues on every package. The user ruled the flag wrong: header facts
+DO have sources (the Book of Job, the plan data repository — TWG Memo,
+Trusteeship Agreement, cms-screens, PIP — or a prior work product that
+computed them). §§5.1–5.5 and §6 below are rewritten for v0.7.1:
+header/document findings cite their real source, recorded per fact in
+`data.headerSources`; a fact whose source truly is not recorded says so
+in a NON-blocking `source-unrecorded` issue, never a blocking
+missing-evidence claim, and never a guessed source. The old
+The old framing is dead and is stated nowhere in this document as a
+live claim.
+
 ## 0. Purpose and scope
 
 Every work product exports its traditional file **and** a versioned
 `WorkProductContribution` package, the same thin way each time
 (user-confirmed rule, 2026-11-12). AMB did it first (Stage 4.5). R5 is
-next. This document designs the R5 export for R5 Generator v0.7.0
-(current app: v0.6.0, single HTML file).
+next. This document designs the R5 export for R5 Generator v0.7.1
+(current app: v0.7.0, single HTML file).
 
 **In scope**
 
@@ -87,6 +100,7 @@ flex-import queue, no rates-calculator file bytes).
 | State | Shape (source) | What it contributes |
 |---|---|---|
 | `planMetadata` | `planName`, `planNumber?`, `caseNumber`, `caseProcessingSection?`, `actuary?`, `auditor?`, `employerStatus?`, `successorPlan?`, `planAssets?`, `sparr?`, `fundingStatus?` (`types.ts`) | Identity finding (§5.5), front-page-facts finding (§5.6), `caseId`, `publishedBy` fallback. |
+| `headerSources` (v0.7.1, schema v1.3.0, optional) | One source label per header fact, keyed by field name (`types.ts`) | The source each header/date finding cites (§6.5). A fact with no entry has an unrecorded source — never a guessed one. |
 | `coverPage` | `dopt` (required), `dotr?`, `nodDate?`, `noitDate?`, `bpd?`, `dobf?`, `facilityClosingDate?`, `pbgcLumpSumSegments?`, `pbgcAnnuitySchedule?`, `rateProvenance?` (`types.ts`) | Date findings (§5.4), rates findings (§5.7). |
 | `documentColumns[]` | `documentName`, `documentType`, `effectiveDate` (null = unknown), `adoptionDate` (null = unknown), `phaseInPercent?`, `phaseInAmount?`, `phaseInNote?`, `imageViewerDocumentNumbers: string[]` (`types.ts`) | Document findings (§5.3); the Image Viewer number pool for §6.2. |
 | `provisions[61 fields]` | Per field, one `ProvisionAnswer` per document column: `status` (`present` \| `notApplicable` \| `missing` \| `ambiguous`), `value` (string \| number \| null), `citation?` (`{document?, page?, section?, imageViewerDocumentNumber?}`), `note?`, `audit?: string[]` (`types.ts`) | Provision findings (§5.2). The 61 fields are `PROVISION_FIELDS` (`types.ts`); shell row labels come from `PROVISION_ROWS` (`provisionRows.ts`). |
@@ -180,7 +194,7 @@ browser and `module.exports` in Node. Pure functions only, except
 ```js
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0'; // must equal AMB's
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.7.0';               // the R5 Generator version
+var R5_PRODUCT_VERSION = '0.7.1';               // the R5 Generator version
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 ```
 
@@ -206,6 +220,8 @@ findingIdForPair(field, docSlug)        // -> "r5:<field>:<docSlug>"
 findingIdForDocument(docSlug)           // -> "r5:document:<docSlug>"
 findingIdForDate(dateField)             // -> "r5:date:<dateField>"
 evidenceIdForPair(field, docSlug)       // -> "r5-ev:<field>:<docSlug>"
+evidenceIdForHeader(group, key)         // -> "r5-ev:<group>:<key>"
+                                        //   group: "date" | "header" | "document"
 evidenceIdForRates(kind)                // -> "r5-ev:rates:<kind>"
                                         //   kind: "lump-sum" | "annuity" | "sparr"
 contributionFilename(caseNumber)        // -> "<caseNumber>R5.contribution.json"
@@ -232,6 +248,33 @@ buildEvidenceRefForAnswer(field, docSlug, answer, documentColumn, productVersion
 //   a section, a page, or a number. location is always
 //   { kind: "document-section", fileName: <documentName>,
 //     section: <citation.section>, page: <citation.page ?? null> }.
+
+buildEvidenceRefForAnswerDocument(field, docSlug, answer, documentColumn, productVersion)
+//   -> EvidenceRef | null. Document-level ref for an answer whose
+//   citation records a source document but no section (§6.1, v0.7.1):
+//   location { kind: "document", fileName, section: null, page: null }.
+//   Returns null when no source document is recorded. Never invents a
+//   section. No Image Viewer number check applies.
+
+// --- header sources (§6.5, v0.7.1) ---
+// R5_HEADER_SOURCES: string[] — the source labels the header form offers
+//   ("Actuary entry", "TWG Memo", "Trusteeship Agreement", "cms-screens",
+//   "PIP", "Book of Job", "PA_AMB contribution"); a document column's own
+//   name is also a source. R5_HEADER_IDENTITY_FIELDS /
+//   R5_HEADER_FRONT_PAGE_FIELDS: the fields each multi-field header
+//   finding covers.
+headerSourceFor(data, field)            // -> source label string | null.
+//   The recorded source for one header fact, or null when unrecorded.
+resolveHeaderSourceKind(sourceLabel, columnNames)
+//   -> "actuary" | "book-of-job" | "work-product" | "plan-document"
+//      | "repository-document".
+buildEvidenceRefForHeader(evidenceId, sourceLabel, fieldLabel, data, productVersion, opts)
+//   -> EvidenceRef | null. The header fact's recorded source, cited as a
+//   whole document (§6.5). Returns null when no source was recorded.
+buildEvidenceRefForDocument(docSlug, documentColumn, productVersion)
+//   -> EvidenceRef | null. The document itself as the source of its own
+//   identity, type, dates, and phase-in (§6.5). Returns null only when
+//   there is no document column at all.
 
 buildEvidenceRefForRates(kind, rateProvenanceEntry, data, productVersion)
 //   -> EvidenceRef | null. File source: location is spreadsheet-cell on
@@ -260,7 +303,7 @@ publishR5Findings(input)                // -> WorkProductLog
 //     data: R5Json,                       // normalized, reviewed state
 //     decisions: Record<string, ReviewDecision>,
 //     sameMarks: Record<string, boolean>,
-//     productVersion: string,             // "0.7.0"
+//     productVersion: string,             // "0.7.1"
 //     publishedBy: string,                // "system" (§11.1)
 //     producedAt: string,                 // ISO date, caller-supplied
 //   }
@@ -279,7 +322,7 @@ assembleR5Contribution(input)           // -> WorkProductContribution
 //     log: WorkProductLog,
 //     status?: ContributionStatus,       // "draft" | "reviewed" only;
 //                                        // "approved" is refused (§7.4)
-//     approval?: null,                   // always null at v0.7.0; present
+//     approval?: null,                   // always null at v0.7.1; present
 //                                        // only so the signature mirrors AMB
 //   }
 //   Carries only evidence actually cited by findings (G7, deduped by
@@ -296,7 +339,7 @@ isStaleR5Contribution(pkg, currentSourceSnapshotId)
 // --- snapshot + validation (§11.2, §12.1) ---
 canonicalContributionInput(data, decisions, sameMarks)
 //   -> string. Deterministic JSON with sorted object keys of
-//   { data, decisions, sameMarks, productVersion: "0.7.0" }.
+//   { data, decisions, sameMarks, productVersion: "0.7.1" }.
 //   (Same stable-stringify rule as AMB's stableJson in contribution.ts.)
 
 computeSourceSnapshotId(canonicalJson)
@@ -324,13 +367,13 @@ re-renders (§12.2).
 
 One finding per reviewed unit below. `caseId` is `planMetadata.caseNumber`
 on every finding. `originatingWorkProduct` is `"R5"` on every finding.
-`originatingVersion` is `"0.7.0"` on every finding (R5 has no run ID to
+`originatingVersion` is `"0.7.1"` on every finding (R5 has no run ID to
 append; AMB appends ` / <runId>` — R5 has nothing to append). `subjectScope`
 is `"plan"` and `subjectIds` is `[]` on every finding (no participant
 data). `materiality` is `{ material: true, rule: null }` on every finding:
-the R5 module applies no case-level materiality rule at v0.7.0; every
+the R5 module applies no case-level materiality rule at v0.7.1; every
 finding is material unless a later version records a rule. `supersedes`
-is always `null` (R5 has no supersession at v0.7.0). `derivedFromFindingIds`
+is always `null` (R5 has no supersession at v0.7.1). `derivedFromFindingIds`
 is always `[]` (no R5 finding derives from another R5 finding).
 
 Finding IDs use the document **slug** (§4.1), never the document index:
@@ -357,10 +400,12 @@ one finding. The field label in statements is the shell row label from
   `"per <documentName>"`.
 - `effectivePeriod`: `{ start: <document effectiveDate or null>, end: null }`.
   The end is never inferred from the next document's effective date.
-- `rationale` (exact template): `"R5 review pair <field>:<docIndex>, decision <decision>. "` + (`"Cited <D-code §section>. "` if an EvidenceRef was built, where `<D-code>` is `D1`/`D2`/… for the column and `<§section>` is the citation section; else `"No passage citation recorded. "`) + (`"Audit: <audit entries joined with '; '>. "` if `audit` is non-empty). `<decision>` is the `decisions` entry for the pair, or `"pending"` when absent. The decision word is the raw `review.ts` value; it is **not** translated into a claim of approval (§7.4).
-- Uncitable `present` / `ambiguous` answers (no `citation.document`, or
-  no `citation.section` — the flex-import case, §6.1) carry exception:
-  `"Citation records a source document but no section; no passage-level citation exists for <Label> in <documentName>."`
+- `rationale` (exact template): `"R5 review pair <field>:<docIndex>, decision <decision>. "` + (`"Cited <D-code §section>. "` if a passage EvidenceRef was built, where `<D-code>` is `D1`/`D2`/… for the column and `<§section>` is the citation section; `"Cited <document> (document-level; no passage section recorded). "` if a document-level EvidenceRef was built (§6.1); else `"No passage citation recorded. "`) + (`"Audit: <audit entries joined with '; '>. "` if `audit` is non-empty). `<decision>` is the `decisions` entry for the pair, or `"pending"` when absent. The decision word is the raw `review.ts` value; it is **not** translated into a claim of approval (§7.4).
+- A `present` / `ambiguous` answer whose citation records a source
+  document but no section (the flex-import case, §6.1) cites the
+  document itself at document level — no section is invented. Only an
+  answer with no citation at all carries the exception:
+  `"No citation is recorded for <Label> in <documentName>; no source document is recorded for this answer."`
 - `intendedR1Topics`: the field's base topic from §8.1, plus overlays:
   `missing` adds `data_issues`; `ambiguous` adds `data_issues` **and**
   `interpretations`. Fields with no sourced placement (§9) get `[]` as
@@ -376,13 +421,13 @@ one finding. The field label in statements is the shell row label from
   `"80%"`, `"$80"`, plus the note as a second sentence when present.
 - `valueAndUnits`: `{ value: <documentName>, units: null, basis: <documentType> }`.
 - `effectivePeriod`: `{ start: <effectiveDate or null>, end: null }`.
-- `rationale`: `"R5 document column <docIndex + 1> of <count>: identity, type, dates, and phase-in as recorded in the reviewed R5 JSON. The adoption date shown is the document-column value; the provision-answer adoption date is reported separately as its own finding."`
-- `evidenceRefs`: `[]` with `missingEvidenceException`:
-  `"Document identity, type, effective date, and phase-in are recorded in the R5 document-columns table from reviewer entry or import; no single plan-document passage states them, so no passage citation exists."`
-  A `missing-evidence` open issue is recorded for each document finding
-  (blocking, because the finding is material — §7.3). This is the honest
-  AMB-conformant outcome for header facts: the exception is explicit, and
-  the issue is visible; the fact is never presented as passage-cited.
+- `rationale`: `"R5 document column <docIndex + 1> of <count>: identity, type, dates, and phase-in as recorded in the reviewed R5 JSON. The adoption date shown is the document-column value; the provision-answer adoption date is reported separately as its own finding. Source: the document itself (<documentName>)."`
+- `evidenceRefs`: one EvidenceRef citing the document itself
+  (`buildEvidenceRefForDocument`, §6.5): the document is the source of
+  its own identity, type, dates, and phase-in. `missingEvidenceException`
+  is `null`; no `missing-evidence` open issue is recorded for a document
+  finding. (v0.7.1 correction of the v0.7.0 design, which wrongly left
+  document findings uncited.)
 - `intendedR1Topics`: `["plan_documents"]`, plus `"phase_in"` when any of
   `phaseInPercent` / `phaseInAmount` / `phaseInNote` is non-null.
 
@@ -396,11 +441,18 @@ For each of `dopt`, `dotr`, `nodDate`, `noitDate`, `bpd`, `dobf`,
   `"<Date label>: <YYYY-MM-DD>."` Labels: DOPT → `"Date of Plan Termination (DOPT)"`; DOTR → `"Date of Trusteeship (DOTR)"`; NOD → `"Notice of Determination (NOD) date"`; NOIT → `"Notice of Intent to Terminate (NOIT) date"`; BPD → `"Bankruptcy Petition Date (BPD)"`; DOBF → `"Date of Benefit Freeze (DOBF)"`; facility closing → `"Facility Closing Date"`.
 - `valueAndUnits`: `{ value: <date>, units: null, basis: null }`.
 - `effectivePeriod`: `{ start: <date>, end: <date> }`.
-- `rationale`: `"Header date as recorded in the reviewed R5 JSON (coverPage.<field>). No plan-document passage citation is recorded for header dates."`
-- `evidenceRefs`: `[]` with `missingEvidenceException`:
-  `"Header dates are recorded in the R5 cover page from reviewer entry or import (TWG Memo / Trusteeship Agreement is the preferred source per the flex-import note); no passage citation is recorded."`
-  Plus a `missing-evidence` open issue per date finding (blocking when
-  material — all are material).
+- `rationale`: `"Header date as recorded in the reviewed R5 JSON (coverPage.<field>). Source: <source label, or 'unrecorded — record it in the header form; never guess one.'>."`
+- `evidenceRefs`: one EvidenceRef citing the date's recorded source
+  (`buildEvidenceRefForHeader`, §6.5), from `data.headerSources[<field>]`
+  — the Book of Job, a repository document (TWG Memo, Trusteeship
+  Agreement, cms-screens, PIP), a plan document, a prior work product,
+  or the actuary's own entry. Only a date whose source truly is not
+  recorded takes the exception path: `missingEvidenceException`
+  `"Source unrecorded for <Date label> (<date>): the date is recorded in the R5 cover page, but no source was recorded for it. Record the source in the header form — TWG Memo, Trusteeship Agreement, cms-screens, PIP, plan document, Book of Job, or actuary entry — never guess one."`
+  plus a NON-blocking `source-unrecorded` open issue (§6.5) — never a
+  blocking `missing-evidence` claim, never a guessed source.
+  (v0.7.1 correction: the v0.7.0 design wrongly flagged every header
+  date as missing evidence.)
 - `intendedR1Topics`: `["relevant_dates"]` for `dopt`, `dotr`,
   `nodDate`, `noitDate`, `bpd`, `facilityClosingDate`; `["plan_documents"]`
   for `dobf` (see §8.1 — the freeze-document sentence in §4; the §1
@@ -417,10 +469,16 @@ For each of `dopt`, `dotr`, `nodDate`, `noitDate`, `bpd`, `dobf`,
 - `findingStatement`: `"Plan: <planName> — Plan No. <planNumber or 'not recorded'>, case <caseNumber>."`
 - `valueAndUnits`: `{ value: <planName>, units: null, basis: "case <caseNumber>; plan number <planNumber or 'not recorded'>" }`.
 - `effectivePeriod`: `{ start: null, end: null }`.
-- `rationale`: `"Plan identity as recorded in the reviewed R5 JSON (planMetadata). Case processing section: <value or 'not recorded'>. Actuary: <value or 'not recorded'>. Auditor: <value or 'not recorded'>."`
-- `evidenceRefs`: `[]` with `missingEvidenceException`:
-  `"Plan identity is recorded in the R5 header from reviewer entry or import; no passage citation is recorded."`
-  Plus a `missing-evidence` open issue (blocking).
+- `rationale`: `"Plan identity as recorded in the reviewed R5 JSON (planMetadata). Case processing section: <value or 'not recorded'>. Actuary: <value or 'not recorded'>. Auditor: <value or 'not recorded'>. Sources: <distinct recorded source labels joined with '; ', or 'unrecorded — record it in the header form; never guess one.'>."`
+- `evidenceRefs`: one EvidenceRef per DISTINCT recorded source across
+  the identity fields (`planName`, `planNumber`, `caseNumber`,
+  `caseProcessingSection`, `actuary`, `auditor`), from
+  `data.headerSources` (§6.5). Fields whose source is unrecorded are
+  named in a NON-blocking `source-unrecorded` open issue. Only when NO
+  identity field has a recorded source does the finding carry a
+  `missingEvidenceException` (source unrecorded for the finding as a
+  whole). Never a blocking `missing-evidence` issue.
+  (v0.7.1 correction.)
 - `intendedR1Topics`: `[]` — no R1 topic key exists for the memo front
   page (§9.2). Plus a non-blocking `unplaced` open issue (§9.1).
 
@@ -431,9 +489,14 @@ For each of `dopt`, `dotr`, `nodDate`, `noitDate`, `bpd`, `dobf`,
 - `findingStatement`: `"Front-page facts: employer status <value or 'not recorded'>; successor plan <value or 'not recorded'>; plan assets <'$n' or 'not recorded'>; funding status <value or 'not recorded'>."`
 - `valueAndUnits`: `{ value: <fundingStatus or 'not recorded'>, units: null, basis: null }`.
 - `effectivePeriod`: `{ start: null, end: null }`.
-- `rationale`: `"Header facts as recorded in the reviewed R5 JSON (planMetadata). These are front-page values; no plan-document passage citation is recorded for them."`
-- `evidenceRefs`: `[]` with `missingEvidenceException` as in §5.4 (header
-  facts). Plus a `missing-evidence` open issue (blocking).
+- `rationale`: `"Header facts as recorded in the reviewed R5 JSON (planMetadata). These are front-page values. Sources: <distinct recorded source labels joined with '; ', or 'unrecorded — record it in the header form; never guess one.'>."`
+- `evidenceRefs`: one EvidenceRef per DISTINCT recorded source across
+  the front-page fields (`employerStatus`, `successorPlan`, `planAssets`,
+  `sparr`, `fundingStatus`), from `data.headerSources` (§6.5) — same
+  rule as §5.4: unrecorded fields are a NON-blocking
+  `source-unrecorded` issue; the exception path applies only when no
+  field has a recorded source. Never a blocking `missing-evidence`
+  issue. (v0.7.1 correction.)
 - `intendedR1Topics`: `[]` (§9.2). Plus a non-blocking `unplaced` open
   issue.
 
@@ -477,13 +540,21 @@ The export never calculates a rate and never reads the calculator file.
 
 ### 6.1 When an answer is citable
 
-An EvidenceRef is built for a `present` / `ambiguous` provision answer
-**only** when `citation.document` and `citation.section` are both
-non-null, non-empty strings. Otherwise the exception path (§5.1) is used.
-This matters because flex-import citations carry a document but no section
-(`flexImport.js`: `{ document: sourceLabel, page: null, section: null,
-imageViewerDocumentNumber: null }`) — those are uncitable at passage
-level, and the builder must not invent a section for them.
+A `present` / `ambiguous` provision answer is citable at **passage
+level** when `citation.document` and `citation.section` are both
+non-null, non-empty strings — the EvidenceRef below. An answer whose
+citation carries a document but no section (the flex-import case,
+`flexImport.js`: `{ document: sourceLabel, page: null, section: null,
+imageViewerDocumentNumber: null }`) is citable at **document level**
+instead (v0.7.1 correction): the source document exists and is
+recorded, so the finding cites the document itself
+(`buildEvidenceRefForAnswerDocument`) — location `{ kind: "document",
+fileName: <citation.document>, section: null, page: null }`,
+`sourceKind` `"plan document"` when the document is one of the reviewed
+columns, else `"other"`, no Image Viewer number check (a
+document-level citation has no passage number to be missing). No
+section is ever invented for it. Only an answer with no citation at
+all takes the exception path (§5.1).
 
 The EvidenceRef:
 
@@ -520,7 +591,7 @@ The EvidenceRef:
                                              // a present/ambiguous answer
                                              // with a section exists because
                                              // the passage was found.
-  workProductRef: { productId: "R5", productVersion: "0.7.0",
+  workProductRef: { productId: "R5", productVersion: "0.7.1",
                     locationInProduct: "<shell row label>" }
                                              // e.g. "Plan Summary provisions
                                              // table, row 'D.1.a. Accrual
@@ -588,7 +659,7 @@ as `#`.
   blocking issue, per the AMB rule),
   `originalExcerpt: null`,
   `accessStatus: "verified"`,
-  `workProductRef: { productId: "R5", productVersion: "0.7.0",
+  `workProductRef: { productId: "R5", productVersion: "0.7.1",
   locationInProduct: "R5 header rates table" }`.
   One EvidenceRef per rate group (lump-sum cites B3; annuity cites E3;
   SPARR cites B8) — not one per segment. The segment detail lives in the
@@ -602,9 +673,69 @@ as `#`.
   that file formulas were not verified; the EvidenceRef must not present
   the paste as file-verified.
 
+### 6.5 Header evidence (v0.7.1 correction)
+
+Header facts DO have sources (user ruling, 2026-11-14). Each header
+fact's source is recorded per fact in `data.headerSources[field]`
+(schema v1.3.0, optional): a source-label string, recorded where the
+fact arrived. The flex import records its `sourceType` for every header
+field it maps (TWG Memo, Trusteeship Agreement, cms-screens, PIP, ...);
+the header form records `"Actuary entry"` for a fact the actuary typed
+and lets the reviewer set any fact's source to a repository document,
+the Book of Job, or a prior work product. A fact with no entry has an
+UNRECORDED source — never a guessed one.
+
+`buildEvidenceRefForHeader(evidenceId, sourceLabel, fieldLabel, data,
+productVersion, opts)` returns `null` when no source was recorded.
+Otherwise, by source kind (`resolveHeaderSourceKind`):
+
+| Source label | Kind | EvidenceRef |
+|---|---|---|
+| `"Actuary entry"` | actuary | `documentId: "actuary-entry"`, location `{ kind: "user-entered", enteredBy: <publishedBy>, enteredDate: <producedAt>, entryForm: "R5 header form" }`, `acquisition: "user-entered"`, `sourceKind: "other"`, `title: "Actuary entry (R5 header form)"` |
+| `"Book of Job"` | book-of-job | `documentId: "Book of Job"`, location `{ kind: "document", fileName: "Book of Job", section: null, page: null }`, `acquisition: "imported"`, `sourceKind: "PBGC policy"`, `title: "Book of Job"` |
+| `"PA_AMB contribution"` | work-product | `documentId: "PA_AMB contribution"`, location `{ kind: "work-product", productId: "AMB", locationInProduct: <fieldLabel> }`, `acquisition: "derived"`, `sourceKind: "work product"`, `title: "PA_AMB contribution (prior work product)"` |
+| A reviewed document column's name | plan-document | `documentId: <label>`, location `{ kind: "document", fileName: <label>, section: null, page: null }`, `acquisition: "imported"`, `sourceKind: "plan document"`, `title: <label>` |
+| Any other recorded label (TWG Memo, Trusteeship Agreement, cms-screens, PIP, or an import source label) | repository-document | As for plan-document, but `sourceKind: "other"` |
+
+Common to all header refs: `imageViewerDocumentNumber: null`,
+`originalExcerpt: null`, `accessStatus: "verified"`,
+`workProductRef: { productId: "R5", productVersion: "0.7.1",
+locationInProduct: "R5 header: <fieldLabel>" }`. A header fact is
+sourced to a document as a whole, never to a passage: no section and
+no page are ever invented for it, and the Image Viewer number check
+does not apply to header refs (there is no passage number to be
+missing).
+
+Evidence ids: dates `r5-ev:date:<field>`; identity
+`r5-ev:header:identity` (one distinct source) or
+`r5-ev:header:identity:<source-slug>` (several distinct sources);
+front-page facts the same with `front-page-facts`; documents
+`r5-ev:document:<docSlug>` (`buildEvidenceRefForDocument`: the
+document itself is the source; its Image Viewer number is the column's
+single number when exactly one is recorded, else `null`).
+
+A finding whose source is unrecorded carries a `missingEvidenceException`
+saying the source is unrecorded, plus one NON-blocking open issue:
+
+```js
+{
+  issueId: "source-unrecorded:<findingId>",
+  kind: "other",
+  severity: "non-blocking",
+  status: "open",
+  message: "Source unrecorded for <what>. Record the source in the header form (TWG Memo, Trusteeship Agreement, cms-screens, PIP, plan document, Book of Job, or actuary entry) — never guess one.",
+  relatedFindingIds: [<findingId>],
+  relatedEvidenceIds: [],
+  relatedFragmentIds: [],
+}
+```
+
+This is not a missing-evidence claim: the fact itself is recorded;
+only its source is unrecorded. It never blocks the export.
+
 ## 7. Fragments, status, and assembly
 
-### 7.1 Fragments: none at v0.7.0
+### 7.1 Fragments: none at v0.7.1
 
 `fragments` is always `[]`. Justification: the R5 narrative already
 exists as a finished document — the filled Plan Summary `.docx` itself.
@@ -615,7 +746,7 @@ adding reviewable content, and R5 has no fragment-shaped material that
 the findings do not already carry (unlike AMB, whose acceptance summary
 is a genuine synthesis). The builder must not invent fragments to fill
 the array. A future version may add a `plan_documents` table fragment;
-that is explicitly **not** in v0.7.0.
+that is explicitly **not** in v0.7.1.
 
 ### 7.2 Log shape
 
@@ -653,7 +784,7 @@ empty, else `"draft"`. It never sets `"approved"`. A caller requesting
 `"approved"` gets `"draft"` plus the blocking warning
 `contribution-approval-missing` (AMB rule, same warning id and message
 shape: status recorded as `"draft"`; no approval is claimed, G13).
-`status: "superseded"` is never set by R5 at v0.7.0.
+`status: "superseded"` is never set by R5 at v0.7.1.
 
 ## 8. R1 placement table (sourced only)
 
@@ -779,7 +910,7 @@ sourced placement only where P982 names the subject (§8.1).
 `assembleR5Contribution` follows AMB's `assembleContribution` rules,
 adapted for R5 (no run, no determination, no fragments):
 
-- `productId: "R5"`, `productVersion: "0.7.0"`, `caseId` from
+- `productId: "R5"`, `productVersion: "0.7.1"`, `caseId` from
   `planMetadata.caseNumber`, `producedAt` / `publishedBy` caller-supplied
   (§11.1), `sourceSnapshotId` from `computeSourceSnapshotId` (§11.2),
   `calculationRunId: null`, `status` per §7.4.
@@ -820,7 +951,7 @@ alone does not make a package stale.
 - `producedAt`: the Step 5 handler supplies `new Date().toISOString()`
   at download time — the same call `buildAuditLog()` already makes.
   The module never calls a clock.
-- `publishedBy`: `"system"` at v0.7.0. The single-file app has no
+- `publishedBy`: `"system"` at v0.7.1. The single-file app has no
   authenticated user identity; the actuary name in `planMetadata` is a
   name, not a user id, and must not be passed off as one. The actuary
   name is recorded in the audit-log entry (§12.2), not in the package.
@@ -834,7 +965,7 @@ sourceSnapshotId = "sha256:" + hex(SHA-256(canonicalContributionInput(data, deci
 ```
 
 - `canonicalContributionInput` is the stable (sorted-key) JSON of
-  `{ data, decisions, sameMarks, productVersion: "0.7.0" }`, using the
+  `{ data, decisions, sameMarks, productVersion: "0.7.1" }`, using the
   same stable-stringify rule as AMB's `stableJson` (sorted object keys;
   `bigint` as `bigint:<decimal>` — not expected in R5 data, but the rule
   is copied so the two implementations agree).
@@ -859,7 +990,7 @@ in plain language. Rules (each is a separate error string; all
 applicable errors are reported at once):
 
 1. JSON parses and is an object; `protocolVersion` is exactly `"0.1.0"`.
-2. `productId` is `"R5"`; `productVersion` is `"0.7.0"`;
+2. `productId` is `"R5"`; `productVersion` is `"0.7.1"`;
    `caseId` is a non-empty string; `producedAt` is an ISO date string;
    `publishedBy` is a non-empty string; `sourceSnapshotId` is a
    non-empty string starting with `"sha256:"`; `calculationRunId` is
@@ -886,7 +1017,7 @@ applicable errors are reported at once):
    `reviewState: "disputed"` (G13; §7.3). A `disputed` finding means a
    rejected pair reached the export; the reviewer must resolve it in
    Review first.
-10. No finding has `supersedes` non-null (no supersession at v0.7.0).
+10. No finding has `supersedes` non-null (no supersession at v0.7.1).
 11. No finding carries a participant identifier: `subjectIds` is `[]`
     on every finding and no `findingStatement`, `rationale`, or `value`
     contains a `Customer ID`-shaped value. R5 has no participant data;
@@ -945,8 +1076,8 @@ Handler `download-contribution` (async):
 3. `snapshotId = await computeSourceSnapshotId(canonicalContributionInput(state.data, state.decisions, state.sameMarks))`.
    On rejection (no `crypto.subtle`), show the §11.2 plain-language
    error and stop.
-4. `log = publishR5Findings({ data: state.data, decisions: state.decisions, sameMarks: state.sameMarks, productVersion: "0.7.0", publishedBy, producedAt })`.
-5. `pkg = assembleR5Contribution({ caseId: state.data.planMetadata.caseNumber, productVersion: "0.7.0", producedAt, publishedBy, sourceSnapshotId: snapshotId, log })`.
+4. `log = publishR5Findings({ data: state.data, decisions: state.decisions, sameMarks: state.sameMarks, productVersion: "0.7.1", publishedBy, producedAt })`.
+5. `pkg = assembleR5Contribution({ caseId: state.data.planMetadata.caseNumber, productVersion: "0.7.1", producedAt, publishedBy, sourceSnapshotId: snapshotId, log })`.
 6. `check = validateR5Contribution(pkg)`. If invalid, show the errors in
    plain language and download nothing.
 7. `downloadBlob(new Blob([JSON.stringify(pkg, null, 2)], { type: "application/json" }), contributionFilename(caseNumber))`.
@@ -955,7 +1086,7 @@ Handler `download-contribution` (async):
    This matches the other generators' filename rule (`<case>BET.xlsx`,
    `<case>LL.xlsx`); it deliberately differs from the `.docx` name
    (`Plan-Summary-<case>.docx`), which is unchanged.
-8. On success, set `state.contributionExport = { filename, protocolVersion: "0.1.0", productVersion: "0.7.0", sourceSnapshotId: snapshotId, producedAt, status: pkg.status, findingCount: pkg.findings.length, citationCount: pkg.citations.length, warningCount: pkg.warnings.length, openIssueCount: <log.openIssues.length>, actuary: state.data.planMetadata.actuary || null }` and `state.contributionDownloaded = true`; re-render. The
+8. On success, set `state.contributionExport = { filename, protocolVersion: "0.1.0", productVersion: "0.7.1", sourceSnapshotId: snapshotId, producedAt, status: pkg.status, findingCount: pkg.findings.length, citationCount: pkg.citations.length, warningCount: pkg.warnings.length, openIssueCount: <log.openIssues.length>, actuary: state.data.planMetadata.actuary || null }` and `state.contributionDownloaded = true`; re-render. The
    `.docx` `downloaded` flag is separate and untouched.
 9. `share-contribution` follows the existing `shareBlob` pattern
    (share sheet → mark downloaded on close; fall back to plain download
@@ -984,7 +1115,7 @@ them as PBGC requirements.
 - **G3**: missing numbers are explicit unresolved blocking issues, never
   silent gaps (§6.2–6.3).
 - **G5**: no superseded finding silently replaces an approved one — at
-  v0.7.0 there is no supersession and no approval; `supersedes` is always
+  v0.7.1 there is no supersession and no approval; `supersedes` is always
   null and `reviewState` is never `approved` (§7.3).
 - **G6**: conflicting contributions stop silent publication — R5 has no
   merge, so the R5 form is: duplicate stable ids, or an adoption-date
@@ -1025,8 +1156,8 @@ silently skip an omitted row without the stated reason in a code comment.
 | publishFindings: indeterminate outcome (1) | **Omit as a group;** the R5 analogue (a `missing`-status finding publishes one `exception` finding, value `"missing"`, with the §5.1 exception) is covered in the validation-findings replacement row below. |
 | publishFindings: validation findings (2) | **Replace** with unresolved-flagging tests: each `missing` finding is an `exception` with `data_issues` added and a missing-evidence exception + blocking issue; each `ambiguous` finding is an `interpretation` with `data_issues` + `interpretations` added and its `[AMBIGUOUS: …]` statement; each `notApplicable` finding is a `fact` with value `"N/A"` and the negative-finding exception. |
 | publishFindings: determination + dropped evidence (7) | Determination tests (4): **omit** — R5 has no determination record and no `publishableDetermination` analogue. Dropped-evidence tests (3): **mirror in R5 form** — a citation naming a document not in `documentColumns` is dropped, never cited, with a blocking warning + missing-evidence issue; when every requested citation is dropped the finding still carries an exception, never an uncited fact; a material cited ref with an unknown Image Viewer number adds a blocking missing-number issue; a non-material case is vacuous (all R5 findings are material — assert the material path). |
-| assembleContribution (6) | **Mirror all 6**, adapted: versioned package fields (`productId "R5"`, `productVersion "0.7.0"`, `protocolVersion "0.1.0"`, `sourceSnapshotId "sha256:…"`, `calculationRunId null`, status `draft`/`reviewed`, downstream `["R1"]`); determinism G12 (same inputs → byte-identical JSON); citations carry only cited evidence (G7); requested `"approved"` recorded as `"draft"` with the blocking `contribution-approval-missing` warning (G13); `requiredFollowups` default to open blocking-issue messages; `isStaleR5Contribution` fresh/stale incl. product-version-bump-alone-is-fresh. |
-| buildAmbDataIssuesFragment (6) | **Omit.** No fragments at v0.7.0 (§7.1). Replace with one test asserting `fragments` is `[]` in both the log and the package. |
+| assembleContribution (6) | **Mirror all 6**, adapted: versioned package fields (`productId "R5"`, `productVersion "0.7.1"`, `protocolVersion "0.1.0"`, `sourceSnapshotId "sha256:…"`, `calculationRunId null`, status `draft`/`reviewed`, downstream `["R1"]`); determinism G12 (same inputs → byte-identical JSON); citations carry only cited evidence (G7); requested `"approved"` recorded as `"draft"` with the blocking `contribution-approval-missing` warning (G13); `requiredFollowups` default to open blocking-issue messages; `isStaleR5Contribution` fresh/stale incl. product-version-bump-alone-is-fresh. |
+| buildAmbDataIssuesFragment (6) | **Omit.** No fragments at v0.7.1 (§7.1). Replace with one test asserting `fragments` is `[]` in both the log and the package. |
 | gates (10) | **Mirror all 10** in R5 form: G1 (every material claim cited or excepted); G2 (numbers verified, exactly preserved, leading zero); G3 (missing numbers are open blocking issues); G5 (no supersession, no approval claimed); G6 (duplicate stable ids refuse export; adoption-date divergence is an explicit blocking warning); G7 (dedup without losing distinct-section citations); G8 (`claimType` + `reviewState` distinguish fact / derived result / interpretation / exception / draft / reviewed); G9 (stale on snapshot change, fresh otherwise); G12 (deterministic rebuild of log and package); G13 (draft determination/package agreement — R5 form: all-approved pairs → package `"reviewed"` with findings `"reviewed"`, never `"approved"`; requested `"approved"` → `"draft"`). |
 | publishableDetermination (6) | **Omit.** No determination record exists in R5; there is nothing to check publishable. The G13 protection is covered by the gates row above. |
 
@@ -1040,8 +1171,18 @@ Additional R5-only unit tests (no AMB counterpart):
 - Image Viewer resolution (§6.2): answer number wins; single column
   number used; zero numbers → pending + blocking issue; multiple numbers
   → pending + blocking `other` issue, and no number is picked.
-- Uncitable answers: citation without section (flex-import shape) →
-  exception path, never an invented section.
+- Document-level citations (v0.7.1): an answer whose citation records a
+  source document but no section (flex-import shape) cites the document
+  itself, never an invented section; an answer with no citation at all
+  takes the exception path.
+- Header sources (v0.7.1, §6.5): a recorded date source carries an
+  EvidenceRef and no exception; an import-sourced date cites the import
+  source (TWG Memo); a hand-typed fact cites the actuary's entry
+  (user-entered); mixed sources on one finding give one ref per distinct
+  source; an unrecorded source is a NON-blocking `source-unrecorded`
+  issue, never a blocking missing-evidence claim; ZERO blocking
+  missing-evidence issues on any header/document finding in the demo
+  (and in St. Rose); a document finding cites the document itself.
 - Rates: segments/annuity/SPARR with provenance → `derived_result` +
   `valuation_rates` (SPARR: `[]` + unplaced issue); without provenance →
   `exception` + missing-evidence exception; no rates at all → no rates
@@ -1054,8 +1195,10 @@ Additional R5-only unit tests (no AMB counterpart):
   over the demo JSON (3 documents, all pairs approved) yields the exact
   expected finding count (183 provision + 3 document + 5 date + 1
   identity + 1 front-page-facts + 1 SPARR-exception = 194 findings;
-  0 rates-derived findings), package status `"reviewed"`, and a stable
-  snapshot id across two runs with the same `producedAt`.
+  0 rates-derived findings), 136 citations, 3 required follow-ups (the
+  SPARR rate without provenance + 2 adoption-date divergences), package
+  status `"reviewed"`, and a stable snapshot id across two runs with the
+  same `producedAt`.
 
 ### 14.2 E2E harness checks
 
@@ -1066,7 +1209,7 @@ generate, click Download contribution) and assert, against the downloaded
 bytes:
 
 1. **Contribution shape**: parses as JSON; `protocolVersion "0.1.0"`;
-   `productId "R5"`; `productVersion "0.7.0"`; `caseId` equals the demo
+   `productId "R5"`; `productVersion "0.7.1"`; `caseId` equals the demo
    case; `calculationRunId` null; `findings` / `citations` / `warnings` /
    `requiredFollowups` / `downstreamDependencies` present; `fragments`
    is `[]`.
@@ -1085,6 +1228,11 @@ bytes:
    demo — the harness must also run a second fixture with one missing
    pair) appears as an `exception` with a missing-evidence exception and
    a blocking issue; no finding has neither evidence nor exception.
+   Header/document findings carry their real sources: ZERO blocking
+   `missing-evidence` issues on any header/document finding (demo and
+   St. Rose); the only blocking missing-evidence left on the demo is the
+   SPARR rate without provenance, on St. Rose the 7 missing provisions
+   plus SPARR.
 5. **No masked values**: every finding has `subjectIds: []` and
    `subjectScope: "plan"`; no finding statement or value contains a
    participant identifier.
@@ -1128,13 +1276,23 @@ bytes:
     SPARR have no topic key. If the R1 module later defines a front-page
     key, these three findings are the ones to re-point; the design coins
     nothing.
-11. **Header/document facts are passage-uncited by construction**
-    (§5.2–§5.5): every package will carry blocking `missing-evidence`
-    issues for its header and document findings. That is the honest
-    AMB-conformant outcome, but the user should confirm he accepts
-    blocking issues on every R5 package, or say what evidence would
-    resolve them (e.g. citing the TWG Memo / Trusteeship Agreement
-    passages for header dates — R5 currently records no such citations).
-12. **R5 version for the package**: `productVersion "0.7.0"` assumes the
-    build ships as R5 Generator v0.7.0. If the release number differs,
-    the builder changes the one constant and the tests, not the design.
+11. **Header facts flagged as missing evidence —
+    CORRECTED v0.7.1, item closed.** The v0.7.0 design said every package
+    would carry blocking `missing-evidence` issues for its header and
+    document findings. That was wrong, and the user ruled it wrong on
+    2026-11-14: header facts DO have sources — the Book of Job, the plan
+    data repository (TWG Memo, Trusteeship Agreement, cms-screens, PIP),
+    or a prior work product that computed them. v0.7.1 records one source
+    per header fact (`data.headerSources`, schema v1.3.0) and cites it
+    (§§5.2–5.5, §6.5); document findings cite the document itself. A
+    fact whose source truly is not recorded says so in a NON-blocking
+    `source-unrecorded` issue — never a blocking missing-evidence claim,
+    never a guessed source. Measured on v0.7.1: demo blocking
+    missing-evidence issues 11 → 1 (only the SPARR rate without
+    provenance remains), St. Rose 16 → 8 (7 missing provisions + SPARR);
+    header/document blocking missing-evidence is ZERO on both. The old
+    The old framing is dead and is stated nowhere in this document
+    as a live claim.
+12. **R5 version for the package**: `productVersion "0.7.1"` — the build
+    shipped as R5 Generator v0.7.1. If the release number differs, the
+    builder changes the one constant and the tests, not the design.

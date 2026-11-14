@@ -488,9 +488,19 @@ describe('template fill on the real shell bytes', () => {
   });
 });
 
-describe('schema v1.2.0', () => {
+describe('schema v1.3.0', () => {
   it('the demo validates', () => {
     expect(validateR5Json(DEMO_R5_JSON).valid).toBe(true);
+  });
+  it('headerSources validate: recorded sources pass, a non-object value fails', () => {
+    const d = demoData();
+    expect(validateR5Json(d).valid).toBe(true);
+    const bare = demoData();
+    delete bare.headerSources;
+    expect(validateR5Json(bare).valid).toBe(true);
+    const bad = demoData();
+    bad.headerSources = 'TWG Memo';
+    expect(validateR5Json(bad).valid).toBe(false);
   });
   it('null dates validate', () => {
     const d = demoData();
@@ -505,9 +515,9 @@ describe('schema v1.2.0', () => {
     d.documentColumns[1].phaseInNote = 'after 5 yrs service';
     expect(validateR5Json(d).valid).toBe(true);
   });
-  it('the schema title is v1.2.0', async () => {
+  it('the schema title is v1.3.0', async () => {
     const schema = JSON.parse(readFileSync(path.join(HERE, '..', '..', '..', 'schema', 'r5.schema.json'), 'utf-8'));
-    expect(schema.title).toContain('v1.2.0');
+    expect(schema.title).toContain('v1.3.0');
   });
 });
 

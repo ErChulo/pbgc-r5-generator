@@ -302,6 +302,12 @@ function flexEmptySkeleton(sourceType, sourceLabel) {
     provisions[f] = [{ status: 'missing', value: null, citation: null, note: null, audit: ['flex import: not in payload'] }];
   });
   return {
+    /* Header sources (v0.7.1 correction): every header fact this import
+       maps records the import's sourceType, so the contribution can cite
+       the real source instead of flagging the fact as missing evidence.
+       A field the import never maps keeps no entry — unrecorded, never
+       guessed. */
+    headerSources: {},
     planMetadata: {
       planName: '', planNumber: null, caseNumber: '', caseProcessingSection: null,
       actuary: null, auditor: null, employerStatus: null, successorPlan: null,
@@ -383,10 +389,13 @@ function importFlexJson(payload, opts) {
         note: 'Two sources disagree on ' + target + ': "' + p.value + '" vs "' + value + '". Pick one in Review — neither was kept.',
       });
     });
-    /* A conflicted header field is left empty for the human to choose. */
+    /* A conflicted header field is left empty for the human to choose —
+       and its source entry goes with it: neither source won, so no
+       source is recorded for the field. */
     if (FLEX_HEADER_TARGETS[target]) {
       if (FLEX_HEADER_TARGETS[target].section === 'planMetadata') data.planMetadata[target] = (target === 'planName' || target === 'caseNumber') ? '' : null;
       else data.coverPage[target] = (target === 'dopt') ? '' : null;
+      delete data.headerSources[target];
     }
   }
 
@@ -470,6 +479,9 @@ function importFlexJson(payload, opts) {
       seen[target] = prev.concat([{ value: norm, path: path }]);
       if (header.section === 'planMetadata') data.planMetadata[target] = norm;
       else data.coverPage[target] = norm;
+      /* Record where this header fact came from (v0.7.1 correction). A
+         conflicted field is left empty above and gets no source entry. */
+      data.headerSources[target] = sourceType;
       result.mapped.push({ path: path, target: target, value: norm });
       return;
     }

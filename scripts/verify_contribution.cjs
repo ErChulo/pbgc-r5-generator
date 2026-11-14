@@ -1,4 +1,4 @@
-/* E2E harness for the v0.7.0 WorkProductContribution export, run through
+/* E2E harness for the v0.7.1 WorkProductContribution export, run through
  * the HTML's own code. Saved in the repo so the export can be re-verified
  * after any rebuild:
  *   node scripts/verify_contribution.cjs
@@ -245,7 +245,7 @@ async function republishLog(pkg) {
   // log (open issues) behind the package and to check the snapshot pin.
   const log = C.publishR5Findings({
     data: ctx.state.data, decisions: ctx.state.decisions, sameMarks: ctx.state.sameMarks,
-    productVersion: '0.7.0', publishedBy: 'system', producedAt: pkg.producedAt,
+    productVersion: '0.7.1', publishedBy: 'system', producedAt: pkg.producedAt,
   });
   const snapshotId = await C.computeSourceSnapshotId(
     C.canonicalContributionInput(ctx.state.data, ctx.state.decisions, ctx.state.sameMarks));
@@ -266,19 +266,19 @@ async function republishLog(pkg) {
     check('Step 5 shows the contribution button', (els.main._html || '').includes('data-action="download-contribution"'));
     const pkg = await downloadContribution();
     check('demo contribution parses as JSON with protocolVersion 0.1.0', pkg.protocolVersion === '0.1.0');
-    check('demo contribution: productId R5, productVersion 0.7.0', pkg.productId === 'R5' && pkg.productVersion === '0.7.0');
+    check('demo contribution: productId R5, productVersion 0.7.1', pkg.productId === 'R5' && pkg.productVersion === '0.7.1');
     check('demo contribution: caseId 98765400', pkg.caseId === '98765400');
     check('demo contribution: calculationRunId null', pkg.calculationRunId === null);
     check('demo contribution: fragments []', Array.isArray(pkg.fragments) && pkg.fragments.length === 0);
     check('demo contribution: 194 findings', pkg.findings.length === 194, 'got ' + pkg.findings.length);
-    check('demo contribution: 126 citations', pkg.citations.length === 126, 'got ' + pkg.citations.length);
+    check('demo contribution: 136 citations', pkg.citations.length === 136, 'got ' + pkg.citations.length);
     check('demo contribution: status reviewed', pkg.status === 'reviewed', pkg.status);
     check('demo contribution: downstream ["R1"]', JSON.stringify(pkg.downstreamDependencies) === '["R1"]');
     check('demo contribution: validates against the module validator', C.validateR5Contribution(pkg).valid,
       JSON.stringify(C.validateR5Contribution(pkg).errors));
     const { log, snapshotId } = await republishLog(pkg);
     check('demo contribution: snapshot id pins the reviewed state', pkg.sourceSnapshotId === snapshotId, pkg.sourceSnapshotId);
-    check('demo contribution: requiredFollowups are the open blocking issues', pkg.requiredFollowups.length === 13, 'got ' + pkg.requiredFollowups.length);
+    check('demo contribution: requiredFollowups are the open blocking issues', pkg.requiredFollowups.length === 3, 'got ' + pkg.requiredFollowups.length);
     checkPlacements(pkg, log, 'demo contribution');
     checkNoMaskedValues(pkg, 'demo contribution');
     // unresolved-flagging: the demo's ambiguous finding
@@ -290,6 +290,23 @@ async function republishLog(pkg) {
       !!amb && amb.findingStatement.includes('— AMBIGUOUS:'));
     check('demo: every finding has evidence or an exception',
       pkg.findings.every((f) => f.evidenceRefs.length > 0 || f.missingEvidenceException !== null));
+    // v0.7.1 correction: header/document findings cite their real source —
+    // ZERO blocking missing-evidence issues on any of them.
+    const headerFindings = pkg.findings.filter((f) => f.findingId.startsWith('r5:date:') || f.findingId.startsWith('r5:header:') || f.findingId.startsWith('r5:document:'));
+    check('demo: 10 header/document findings', headerFindings.length === 10, 'got ' + headerFindings.length);
+    check('demo: every header/document finding carries evidence, no exception',
+      headerFindings.every((f) => f.evidenceRefs.length > 0 && f.missingEvidenceException === null));
+    check('demo: ZERO blocking missing-evidence issues on header/document findings',
+      !log.openIssues.some((i) => i.kind === 'missing-evidence' && /r5:(document|date|header):/.test(i.issueId) && i.severity === 'blocking'));
+    const doptRef = pkg.citations.find((c) => c.evidenceId === 'r5-ev:date:dopt');
+    check('demo: DOPT cites the actuary entry (user-entered)',
+      !!doptRef && doptRef.acquisition === 'user-entered' && doptRef.location.kind === 'user-entered' && doptRef.location.entryForm === 'R5 header form');
+    const docRef = pkg.citations.find((c) => c.evidenceId === 'r5-ev:document:' + C.slugForDocument(ctx.state.data.documentColumns[0].documentName));
+    check('demo: document finding cites the document itself (plan document)',
+      !!docRef && docRef.sourceKind === 'plan document' && docRef.documentId === ctx.state.data.documentColumns[0].documentName);
+    check('demo: only blocking missing-evidence left is the SPARR rate without provenance',
+      log.openIssues.filter((i) => i.kind === 'missing-evidence' && i.severity === 'blocking').map((i) => i.issueId).join(',') === 'missing-evidence:r5:rates:sparr',
+      log.openIssues.filter((i) => i.kind === 'missing-evidence').map((i) => i.issueId).join(','));
     // download filename
     const dl = createdEls.filter((e) => e.download === '98765400R5.contribution.json');
     check('download filename is 98765400R5.contribution.json', dl.length >= 1, 'got ' + createdEls.map((e) => e.download).filter(Boolean).join(', '));
@@ -352,6 +369,10 @@ async function republishLog(pkg) {
     // The reviewer fills the header (synthetic case number for the harness).
     ctx.state.data.planMetadata.planName = 'College of St. Rose Non-Contract Employees Pension Plan';
     ctx.state.data.planMetadata.caseNumber = '11111111';
+    // The reviewer typed the plan name and case number: their source is
+    // the actuary's entry. The dates are demo leftovers with no recorded
+    // source — they must stay unrecorded (non-blocking), never guessed.
+    ctx.state.data.headerSources = { planName: 'Actuary entry', caseNumber: 'Actuary entry' };
     R5.handleAction('approve-all');
     R5.handleAction('to-generate');
     R5.handleAction('generate');
@@ -372,6 +393,18 @@ async function republishLog(pkg) {
     checkNoMaskedValues(rose, 'St. Rose contribution');
     const roseDl = createdEls.filter((e) => e.download === '11111111R5.contribution.json');
     check('St. Rose download filename is 11111111R5.contribution.json', roseDl.length >= 1);
+    check('St. Rose: ZERO blocking missing-evidence issues on header/document findings',
+      !roseLog.openIssues.some((i) => i.kind === 'missing-evidence' && /r5:(document|date|header):/.test(i.issueId) && i.severity === 'blocking'));
+    check('St. Rose: identity finding cites the actuary entry',
+      rose.findings.find((f) => f.findingId === 'r5:header:identity').evidenceRefs.includes('r5-ev:header:identity'));
+    check('St. Rose: document finding cites the document itself',
+      rose.findings.find((f) => f.findingId.startsWith('r5:document:')).evidenceRefs.length === 1);
+    check('St. Rose: unrecorded date sources are non-blocking source-unrecorded issues',
+      roseLog.openIssues.filter((i) => i.issueId.startsWith('source-unrecorded:r5:date:')).length === 5 &&
+      roseLog.openIssues.filter((i) => i.issueId.startsWith('source-unrecorded:')).every((i) => i.severity === 'non-blocking'));
+    check('St. Rose: only blocking missing-evidence left is 7 missing provisions + SPARR',
+      roseLog.openIssues.filter((i) => i.kind === 'missing-evidence' && i.severity === 'blocking').length === 8,
+      roseLog.openIssues.filter((i) => i.kind === 'missing-evidence').map((i) => i.issueId).join(','));
   } catch (err) {
     failed++;
     console.log('FAIL  harness error :: ' + (err && err.stack ? err.stack : String(err)));

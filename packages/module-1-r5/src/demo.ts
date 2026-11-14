@@ -38,6 +38,17 @@ function na(document: string): ProvisionAnswer {
 const DOC_CODE: Record<string, string> = { [DOC1]: 'D1', [DOC2]: 'D2', [DOC3]: 'D3' };
 
 export const DEMO_R5_JSON: R5Json = {
+  // Header sources (v0.7.1 correction): every demo header fact was typed
+  // by hand into this fixture, so its source is the actuary's own entry.
+  // bpd and facilityClosingDate are null — no fact, no source entry.
+  headerSources: {
+    planName: 'Actuary entry', planNumber: 'Actuary entry', caseNumber: 'Actuary entry',
+    caseProcessingSection: 'Actuary entry', actuary: 'Actuary entry', auditor: 'Actuary entry',
+    employerStatus: 'Actuary entry', successorPlan: 'Actuary entry', planAssets: 'Actuary entry',
+    sparr: 'Actuary entry', fundingStatus: 'Actuary entry',
+    dopt: 'Actuary entry', dotr: 'Actuary entry', nodDate: 'Actuary entry',
+    noitDate: 'Actuary entry', dobf: 'Actuary entry',
+  },
   planMetadata: {
     planName: 'Riverbend Manufacturing Pension Plan',
     planNumber: '001',

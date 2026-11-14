@@ -1,10 +1,21 @@
 // R5 WorkProductContribution export — plain JavaScript, no modules, no fetch.
-// Implements docs/CONTRIBUTION_DESIGN.md (R5 Generator v0.7.0) exactly as
-// written. One new module, same plain-JS pattern as templateFill.js /
-// ratesCalc.js: globalThis.R5Contribution in the browser, module.exports
-// in Node. Pure functions only, except computeSourceSnapshotId (async,
-// SHA-256 via crypto.subtle). No clock anywhere in this module:
-// producedAt is caller-supplied by the Step 5 handler.
+// Implements docs/CONTRIBUTION_DESIGN.md (R5 Generator v0.7.1). Same
+// plain-JS pattern as templateFill.js / ratesCalc.js:
+// globalThis.R5Contribution in the browser, module.exports in Node. Pure
+// functions only, except computeSourceSnapshotId (async, SHA-256 via
+// crypto.subtle). No clock anywhere in this module: producedAt is
+// caller-supplied by the Step 5 handler.
+//
+// CORRECTION v0.7.1 (user ruling, 2026-11-14): header facts DO have
+// sources — the Book of Job, the plan data repository (TWG Memo,
+// Trusteeship Agreement, cms-screens, PIP), or a prior work product
+// that computed them. They are never flagged as missing evidence.
+// Header/document findings cite their real source (recorded per fact
+// in data.headerSources, defaulting to the actuary's own entry for
+// hand-typed facts). A fact whose source truly is not recorded says so
+// in a NON-blocking source-unrecorded issue — never a blocking
+// missing-evidence claim, and never a guessed source. See
+// docs/CONTRIBUTION_DESIGN.md §15 item 11 (rewritten).
 //
 // Record shapes are copied from the AMB protocol
 // (~/workspace/pbgc-pa-amb-analysis/src/contribution.ts): protocol
@@ -26,7 +37,7 @@
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.7.0';
+var R5_PRODUCT_VERSION = '0.7.1';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -243,6 +254,59 @@ var R5_DATE_FIELDS = [
   { field: 'dobf', label: 'Date of Benefit Freeze (DOBF)', topics: ['plan_documents'] },
   { field: 'facilityClosingDate', label: 'Facility Closing Date', topics: ['relevant_dates'] },
 ];
+
+/* Header sources (v0.7.1 correction). Every header fact carries its real
+   source in data.headerSources[field] — a source label string, recorded
+   where the fact arrived: the flex import records its sourceType
+   (TWG Memo, Trusteeship Agreement, cms-screens, PIP, Plan Document,
+   ...); the header form records "Actuary entry" for a fact the actuary
+   typed, and the reviewer can set any fact's source to a repository
+   document, the Book of Job, or a prior work product. Nothing is
+   invented: a fact with no recorded source is unrecorded (§6.5), never
+   given a guessed source. The labels below are the only sources the
+   header form offers besides the document columns' own names; a label
+   arriving from an import that is not in this list is still cited
+   verbatim as a repository document (see resolveHeaderSourceKind). */
+var R5_HEADER_SOURCES = [
+  'Actuary entry',
+  'TWG Memo',
+  'Trusteeship Agreement',
+  'cms-screens',
+  'PIP',
+  'Book of Job',
+  'PA_AMB contribution',
+];
+
+/* The header fields grouped by finding, for source resolution. The
+   identity finding covers the plan-identity fields; the front-page
+   finding covers the front-page fields; each date finding covers one
+   date field. */
+var R5_HEADER_IDENTITY_FIELDS = ['planName', 'planNumber', 'caseNumber', 'caseProcessingSection', 'actuary', 'auditor'];
+var R5_HEADER_FRONT_PAGE_FIELDS = ['employerStatus', 'successorPlan', 'planAssets', 'sparr', 'fundingStatus'];
+
+/** The recorded source label for one header fact, or null when no source
+ * was recorded for it. data.headerSources is optional; absent means
+ * unrecorded for every field — never a guessed source. */
+function headerSourceFor(data, field) {
+  var sources = (data && data.headerSources && typeof data.headerSources === 'object') ? data.headerSources : {};
+  var s = sources[field];
+  return (typeof s === 'string' && s !== '') ? s : null;
+}
+
+/** What kind of source a label is. "Actuary entry" is the actuary's own
+ * typing; "Book of Job" is the Book of Job; "PA_AMB contribution" is a
+ * prior work product; a label matching a reviewed document column is
+ * that plan document; anything else recorded is a repository document
+ * (TWG Memo, Trusteeship Agreement, cms-screens, PIP, or an import
+ * source label). The kind decides the EvidenceRef shape (§6.5); the
+ * label itself is always cited verbatim. */
+function resolveHeaderSourceKind(sourceLabel, columnNames) {
+  if (sourceLabel === 'Actuary entry') return 'actuary';
+  if (sourceLabel === 'Book of Job') return 'book-of-job';
+  if (sourceLabel === 'PA_AMB contribution') return 'work-product';
+  if (Array.isArray(columnNames) && columnNames.indexOf(sourceLabel) !== -1) return 'plan-document';
+  return 'repository-document';
+}
 
 /* JSON Schemas, copied verbatim from AMB src/contribution.ts
    (CONTRIBUTION_JSON_SCHEMAS). The R5 validator checks emitted packages
@@ -587,6 +651,159 @@ function buildEvidenceRefForRates(kind, rateProvenanceEntry, data, productVersio
   return ref;
 }
 
+/* ---------------- header evidence (§6.5, v0.7.1 correction) ---------------- */
+
+/** Evidence id for a header finding's source ref. Dates: one per date
+ * field. Identity / front-page: one per distinct source, suffixed with
+ * the source slug when a finding cites more than one source (a single
+ * source uses the plain id). Documents: one per document column. */
+function evidenceIdForHeader(group, key) {
+  return 'r5-ev:' + group + ':' + key;
+}
+
+/** Build the EvidenceRef for one header fact's recorded source. Returns
+ * null when no source was recorded — the caller then takes the
+ * source-unrecorded path (§6.5), never a guessed source. The ref cites
+ * the source as a whole document (location kind "document", no section,
+ * no page): header facts are sourced to a document, not to a passage,
+ * and no passage is ever invented for them. The actuary's own entry is
+ * a user-entered location on the R5 header form; a prior work product
+ * is a work-product ref to that product. opts carries the publish
+ * context: { publishedBy, producedAt }. */
+function buildEvidenceRefForHeader(evidenceId, sourceLabel, fieldLabel, data, productVersion, opts) {
+  if (!sourceLabel || typeof sourceLabel !== 'string' || sourceLabel === '') return null;
+  if (typeof evidenceId !== 'string' || evidenceId === '') {
+    throw new TypeError('buildEvidenceRefForHeader: evidenceId must be a non-empty string.');
+  }
+  var pv = productVersion || R5_PRODUCT_VERSION;
+  var columnNames = (data && Array.isArray(data.documentColumns))
+    ? data.documentColumns.map(function (c) { return c.documentName; }) : [];
+  var kind = resolveHeaderSourceKind(sourceLabel, columnNames);
+  var ref = {
+    evidenceId: evidenceId,
+    derivation: null,
+    sourceFileHash: null,
+    versionOrDate: null,
+    imageViewerDocumentNumber: null,
+    originalExcerpt: null,
+    accessStatus: 'verified',
+    workProductRef: {
+      productId: 'R5',
+      productVersion: pv,
+      locationInProduct: 'R5 header: ' + fieldLabel,
+    },
+  };
+  if (kind === 'actuary') {
+    ref.documentId = 'actuary-entry';
+    ref.location = {
+      kind: 'user-entered',
+      enteredBy: (opts && opts.publishedBy) || 'system',
+      enteredDate: (opts && opts.producedAt) || null,
+      entryForm: 'R5 header form',
+    };
+    ref.acquisition = 'user-entered';
+    ref.sourceKind = 'other';
+    ref.title = 'Actuary entry (R5 header form)';
+  } else if (kind === 'book-of-job') {
+    ref.documentId = 'Book of Job';
+    ref.location = { kind: 'document', fileName: 'Book of Job', section: null, page: null };
+    ref.acquisition = 'imported';
+    ref.sourceKind = 'PBGC policy';
+    ref.title = 'Book of Job';
+  } else if (kind === 'work-product') {
+    ref.documentId = 'PA_AMB contribution';
+    ref.location = { kind: 'work-product', productId: 'AMB', locationInProduct: fieldLabel };
+    ref.acquisition = 'derived';
+    ref.sourceKind = 'work product';
+    ref.title = 'PA_AMB contribution (prior work product)';
+  } else if (kind === 'plan-document') {
+    ref.documentId = sourceLabel;
+    ref.location = { kind: 'document', fileName: sourceLabel, section: null, page: null };
+    ref.acquisition = 'imported';
+    ref.sourceKind = 'plan document';
+    ref.title = sourceLabel;
+  } else {
+    ref.documentId = sourceLabel;
+    ref.location = { kind: 'document', fileName: sourceLabel, section: null, page: null };
+    ref.acquisition = 'imported';
+    ref.sourceKind = 'other';
+    ref.title = sourceLabel;
+  }
+  return ref;
+}
+
+/** Build the EvidenceRef for a document finding: the document itself is
+ * the source of its identity, type, dates, and phase-in. The Image
+ * Viewer number is the column's single number when exactly one is
+ * recorded, else null — and no missing-number issue is raised for it
+ * here: the number is surfaced by the passage citations to the same
+ * document, and a document-identity citation without one is not a
+ * missing passage citation. */
+function buildEvidenceRefForDocument(docSlug, documentColumn, productVersion) {
+  if (!documentColumn) return null;
+  var pv = productVersion || R5_PRODUCT_VERSION;
+  var resolution = resolveImageViewerNumber({ citation: { imageViewerDocumentNumber: null } }, documentColumn);
+  return {
+    evidenceId: evidenceIdForHeader('document', docSlug),
+    documentId: documentColumn.documentName,
+    location: { kind: 'document', fileName: documentColumn.documentName, section: null, page: null },
+    acquisition: 'imported',
+    derivation: null,
+    sourceFileHash: null,
+    sourceKind: 'plan document',
+    title: documentColumn.documentName,
+    versionOrDate: (documentColumn.effectiveDate === null || documentColumn.effectiveDate === undefined)
+      ? null : documentColumn.effectiveDate,
+    imageViewerDocumentNumber: resolution.number,
+    originalExcerpt: null,
+    accessStatus: 'verified',
+    workProductRef: {
+      productId: 'R5',
+      productVersion: pv,
+      locationInProduct: 'R5 document columns: ' + documentColumn.documentName,
+    },
+  };
+}
+
+/** Build the EvidenceRef for a present / ambiguous provision answer
+ * whose citation records a source document but no section (the
+ * flex-import shape). The source document exists and is recorded, so
+ * the finding cites the document itself — at document level, with no
+ * passage section invented. Returns null when no source document is
+ * recorded at all. */
+function buildEvidenceRefForAnswerDocument(field, docSlug, answer, documentColumn, productVersion) {
+  var cit = (answer && answer.citation) || null;
+  if (!cit || typeof cit.document !== 'string' || cit.document === '') return null;
+  if (typeof field !== 'string' || typeof docSlug !== 'string') {
+    throw new TypeError('buildEvidenceRefForAnswerDocument: field and docSlug must be strings.');
+  }
+  var pv = productVersion || R5_PRODUCT_VERSION;
+  var columnNames = documentColumn ? [documentColumn.documentName] : [];
+  var isColumn = columnNames.indexOf(cit.document) !== -1;
+  var resolution = resolveImageViewerNumber(answer, documentColumn);
+  var label = R5_PROVISION_LABELS[field] || null;
+  return {
+    evidenceId: evidenceIdForPair(field, docSlug),
+    documentId: cit.document,
+    location: { kind: 'document', fileName: cit.document, section: null, page: null },
+    acquisition: 'imported',
+    derivation: null,
+    sourceFileHash: null,
+    sourceKind: isColumn ? 'plan document' : 'other',
+    title: cit.document,
+    versionOrDate: (documentColumn && documentColumn.effectiveDate !== undefined && documentColumn.effectiveDate !== null)
+      ? documentColumn.effectiveDate : null,
+    imageViewerDocumentNumber: isColumn ? resolution.number : null,
+    originalExcerpt: null,
+    accessStatus: 'verified',
+    workProductRef: {
+      productId: 'R5',
+      productVersion: pv,
+      locationInProduct: label ? ("Plan Summary provisions table, row '" + label + "'") : null,
+    },
+  };
+}
+
 /* ---------------- citation builder (AMB, §6.3, unchanged) ---------------- */
 
 /** Page number a citation can carry, from the evidence location. Only
@@ -712,6 +929,24 @@ function contribMissingEvidenceIssue(findingId, exceptionText) {
     severity: 'blocking',
     status: 'open',
     message: exceptionText,
+    relatedFindingIds: [findingId],
+    relatedEvidenceIds: [],
+    relatedFragmentIds: [],
+  };
+}
+
+/** NON-blocking open issue for a header fact whose source truly is not
+ * recorded anywhere (v0.7.1 correction). This is not a missing-evidence
+ * claim: the fact itself is recorded; only its source is unrecorded.
+ * The message names what to record, so the reviewer can resolve it in
+ * the header form. Never blocking, never a guessed source. */
+function contribSourceUnrecordedIssue(findingId, what) {
+  return {
+    issueId: 'source-unrecorded:' + findingId,
+    kind: 'other',
+    severity: 'non-blocking',
+    status: 'open',
+    message: 'Source unrecorded for ' + what + '. Record the source in the header form (TWG Memo, Trusteeship Agreement, cms-screens, PIP, plan document, Book of Job, or actuary entry) — never guess one.',
     relatedFindingIds: [findingId],
     relatedEvidenceIds: [],
     relatedFragmentIds: [],
@@ -948,13 +1183,29 @@ function publishR5Findings(input) {
             ref = buildEvidenceRefForAnswer(field, docSlug, answer, citedCol, productVersion);
             resolutionReason = resolveImageViewerNumber(answer, citedCol).reason;
           }
+        } else if (answer.citation && typeof answer.citation.document === 'string' && answer.citation.document !== '') {
+          /* Document-level citation (v0.7.1 correction): the source
+             document is recorded — the flex-import case, where the
+             citation carries a document but no section — so the finding
+             cites the document itself. No passage section is invented.
+             The dropped-citation rule does not apply here: that rule is
+             for a PASSAGE claim (with a section) naming a document that
+             is not one of the reviewed columns. */
+          var docCol = null;
+          for (var di2 = 0; di2 < columns.length; di2++) {
+            if (columns[di2].documentName === answer.citation.document) { docCol = columns[di2]; break; }
+          }
+          ref = buildEvidenceRefForAnswerDocument(field, docSlug, answer, docCol, productVersion);
+          resolutionReason = 'document-level';
         } else {
-          exception = 'Citation records a source document but no section; no passage-level citation exists for ' + label + ' in ' + docName + '.';
+          exception = 'No citation is recorded for ' + label + ' in ' + docName + '; no source document is recorded for this answer.';
         }
       }
 
       var citedPart;
-      if (ref) {
+      if (ref && ref.location && ref.location.kind === 'document') {
+        citedPart = 'Cited ' + answer.citation.document + ' (document-level; no passage section recorded). ';
+      } else if (ref) {
         citedPart = 'Cited ' + dCode + ' §' + answer.citation.section + '. ';
       } else {
         citedPart = 'No passage citation recorded. ';
@@ -973,7 +1224,12 @@ function publishR5Findings(input) {
       if (ref) {
         finding.evidenceRefs = [ref.evidenceId];
         evidenceRefs.push(ref);
-        recordRefIssues(ref, resolutionReason);
+        /* Passage citations get the Image Viewer number check; a
+           document-level citation does not — its source has no passage
+           number to be missing. */
+        if (ref.location && ref.location.kind === 'document-section') {
+          recordRefIssues(ref, resolutionReason);
+        }
       } else if (exception) {
         finding.missingEvidenceException = exception;
       }
@@ -1038,7 +1294,10 @@ function publishR5Findings(input) {
       ', adopted ' +
       ((col.adoptionDate === null || col.adoptionDate === undefined || col.adoptionDate === '') ? 'date unknown' : col.adoptionDate) +
       '. Phase-in: ' + phasePart;
-    var exception = 'Document identity, type, effective date, and phase-in are recorded in the R5 document-columns table from reviewer entry or import; no single plan-document passage states them, so no passage citation exists.';
+    /* The document itself is the source; no exception text is needed.
+       (Kept as a defensive fallback only — buildEvidenceRefForDocument
+       returns null solely when there is no document column at all.) */
+    var exception = 'No document column is recorded for this finding; the document itself could not be cited as its source.';
     var topics = ['plan_documents'];
     if (col.phaseInPercent !== null && col.phaseInPercent !== undefined ||
         col.phaseInAmount !== null && col.phaseInAmount !== undefined ||
@@ -1049,39 +1308,106 @@ function publishR5Findings(input) {
       findingId, 'fact', col.documentName, null, col.documentType,
       { start: (col.effectiveDate === null || col.effectiveDate === undefined) ? null : col.effectiveDate, end: null },
       statement,
-      'R5 document column ' + (docIndex + 1) + ' of ' + columns.length + ': identity, type, dates, and phase-in as recorded in the reviewed R5 JSON. The adoption date shown is the document-column value; the provision-answer adoption date is reported separately as its own finding.',
+      'R5 document column ' + (docIndex + 1) + ' of ' + columns.length + ': identity, type, dates, and phase-in as recorded in the reviewed R5 JSON. The adoption date shown is the document-column value; the provision-answer adoption date is reported separately as its own finding. Source: the document itself (' + col.documentName + ').',
       'reviewed', topics,
     );
-    finding.missingEvidenceException = exception;
-    addIssue(contribMissingEvidenceIssue(findingId, exception));
+    /* v0.7.1 correction: the document itself is the source of its own
+       identity, type, dates, and phase-in — the finding cites it, with
+       no missing-evidence exception and no missing-evidence issue. */
+    var docRef = buildEvidenceRefForDocument(docSlug, col, productVersion);
+    if (docRef) {
+      finding.evidenceRefs = [docRef.evidenceId];
+      evidenceRefs.push(docRef);
+    } else {
+      finding.missingEvidenceException = exception;
+    }
     findings.push(finding);
   });
 
   /* ---- 5.3 header date findings: one per non-null cover-page date ---- */
-  var dateException = 'Header dates are recorded in the R5 cover page from reviewer entry or import (TWG Memo / Trusteeship Agreement is the preferred source per the flex-import note); no passage citation is recorded.';
+  /* v0.7.1 correction: a header date DOES have a source — the Book of
+     Job, the plan data repository (TWG Memo, Trusteeship Agreement,
+     cms-screens, PIP), a plan document, or the actuary's own entry —
+     recorded per fact in data.headerSources. The finding cites that
+     source. Only a date whose source truly is not recorded takes the
+     exception path, and then only as a NON-blocking source-unrecorded
+     issue — never a blocking missing-evidence claim, never a guessed
+     source. */
   R5_DATE_FIELDS.forEach(function (df) {
     var date = coverPage[df.field];
     if (date === null || date === undefined || date === '') return;
     var dateStr = String(date);
     var findingId = findingIdForDate(df.field);
+    var source = headerSourceFor(data, df.field);
     var finding = newFinding(
       findingId, 'fact', dateStr, null, null,
       { start: dateStr, end: dateStr },
       df.label + ': ' + dateStr + '.',
-      'Header date as recorded in the reviewed R5 JSON (coverPage.' + df.field + '). No plan-document passage citation is recorded for header dates.',
+      'Header date as recorded in the reviewed R5 JSON (coverPage.' + df.field + '). Source: ' + (source || 'unrecorded — record it in the header form; never guess one.') + '.',
       'reviewed', df.topics.slice(),
     );
-    finding.missingEvidenceException = dateException;
-    addIssue(contribMissingEvidenceIssue(findingId, dateException));
+    if (source) {
+      var dateRef = buildEvidenceRefForHeader(evidenceIdForHeader('date', df.field), source, df.label, data, productVersion, { publishedBy: publishedBy, producedAt: producedAt });
+      if (dateRef) {
+        finding.evidenceRefs = [dateRef.evidenceId];
+        evidenceRefs.push(dateRef);
+      }
+    }
+    if (finding.evidenceRefs.length === 0) {
+      finding.missingEvidenceException = 'Source unrecorded for ' + df.label + ' (' + dateStr + '): the date is recorded in the R5 cover page, but no source was recorded for it. Record the source in the header form — TWG Memo, Trusteeship Agreement, cms-screens, PIP, plan document, Book of Job, or actuary entry — never guess one.';
+      addIssue(contribSourceUnrecordedIssue(findingId, df.label + ' (' + dateStr + ')'));
+    }
     findings.push(finding);
   });
+
+  /* Helper for the two multi-field header findings (identity,
+     front-page facts): one EvidenceRef per DISTINCT recorded source
+     (one ref when every recorded field shares a source), and the list
+     of fields whose source is unrecorded. Returns { refs, unrecorded }.
+     The finding cites its real sources; unrecorded fields are named in
+     a non-blocking source-unrecorded issue, never a blocking
+     missing-evidence claim. */
+  function headerGroupRefs(findingKind, findingKey, fields, fieldLabel) {
+    var bySource = {};
+    var sourceOrder = [];
+    var unrecorded = [];
+    fields.forEach(function (field) {
+      var s = headerSourceFor(data, field);
+      if (!s) { unrecorded.push(field); return; }
+      if (!bySource[s]) { bySource[s] = true; sourceOrder.push(s); }
+    });
+    var refs = sourceOrder.map(function (s) {
+      var id = sourceOrder.length === 1
+        ? evidenceIdForHeader(findingKind, findingKey)
+        : evidenceIdForHeader(findingKind, findingKey + ':' + slugForDocument(s));
+      return buildEvidenceRefForHeader(id, s, fieldLabel, data, productVersion, { publishedBy: publishedBy, producedAt: producedAt });
+    }).filter(function (r) { return !!r; });
+    return { refs: refs, unrecorded: unrecorded, sources: sourceOrder };
+  }
+  function applyHeaderGroup(finding, group, fieldLabels) {
+    if (group.refs.length) {
+      finding.evidenceRefs = group.refs.map(function (r) { return r.evidenceId; });
+      group.refs.forEach(function (r) { evidenceRefs.push(r); });
+    }
+    if (group.unrecorded.length) {
+      var names = group.unrecorded.map(function (f) { return fieldLabels[f] || f; }).join(', ');
+      addIssue(contribSourceUnrecordedIssue(finding.findingId, fieldLabels.__what + ' — ' + names));
+    }
+    if (finding.evidenceRefs.length === 0) {
+      finding.missingEvidenceException = 'Source unrecorded for ' + fieldLabels.__what + ': the facts are recorded in the R5 header, but no source was recorded for any of them. Record the source in the header form — TWG Memo, Trusteeship Agreement, cms-screens, PIP, plan document, Book of Job, or actuary entry — never guess one.';
+    }
+    return finding;
+  }
 
   /* ---- 5.4 plan-identity finding: one per package ---- */
   var planNumber = planMetadata.planNumber;
   var planNumberText = (planNumber === null || planNumber === undefined || planNumber === '')
     ? 'not recorded' : String(planNumber);
   var planName = (planMetadata.planName === null || planMetadata.planName === undefined) ? '' : String(planMetadata.planName);
-  var identityException = 'Plan identity is recorded in the R5 header from reviewer entry or import; no passage citation is recorded.';
+  var identityGroup = headerGroupRefs('header', 'identity', R5_HEADER_IDENTITY_FIELDS, 'plan identity');
+  var identitySourcesText = identityGroup.sources.length
+    ? identityGroup.sources.join('; ')
+    : 'unrecorded — record it in the header form; never guess one.';
   var identityFinding = newFinding(
     'r5:header:identity', 'fact', planName, null, 'case ' + caseId + '; plan number ' + planNumberText,
     { start: null, end: null },
@@ -1091,11 +1417,18 @@ function publishR5Findings(input) {
       '. Actuary: ' +
       ((planMetadata.actuary === null || planMetadata.actuary === undefined || planMetadata.actuary === '') ? 'not recorded' : String(planMetadata.actuary)) +
       '. Auditor: ' +
-      ((planMetadata.auditor === null || planMetadata.auditor === undefined || planMetadata.auditor === '') ? 'not recorded' : String(planMetadata.auditor)) + '.',
+      ((planMetadata.auditor === null || planMetadata.auditor === undefined || planMetadata.auditor === '') ? 'not recorded' : String(planMetadata.auditor)) +
+      '. Sources: ' + identitySourcesText,
     'reviewed', [],
   );
-  identityFinding.missingEvidenceException = identityException;
-  addIssue(contribMissingEvidenceIssue('r5:header:identity', identityException));
+  /* v0.7.1 correction: plan identity cites its recorded sources (one
+     ref per distinct source); unrecorded fields are a non-blocking
+     source-unrecorded issue, never a blocking missing-evidence claim. */
+  applyHeaderGroup(identityFinding, identityGroup, {
+    __what: 'plan identity (plan name, plan number, case number)',
+    planName: 'plan name', planNumber: 'plan number', caseNumber: 'case number',
+    caseProcessingSection: 'case processing section', actuary: 'actuary', auditor: 'auditor',
+  });
   addIssue(contribUnplacedIssue('unplaced:r5:identity:header', 'r5:header:identity',
     'plan identity (plan name, plan number, case number)'));
   findings.push(identityFinding);
@@ -1106,6 +1439,10 @@ function publishR5Findings(input) {
   }
   var assetsText = (planMetadata.planAssets === null || planMetadata.planAssets === undefined)
     ? 'not recorded' : '$' + Number(planMetadata.planAssets).toLocaleString('en-US');
+  var frontPageGroup = headerGroupRefs('header', 'front-page-facts', R5_HEADER_FRONT_PAGE_FIELDS, 'front-page facts');
+  var frontPageSourcesText = frontPageGroup.sources.length
+    ? frontPageGroup.sources.join('; ')
+    : 'unrecorded — record it in the header form; never guess one.';
   var frontPageFinding = newFinding(
     'r5:header:front-page-facts', 'fact',
     orNotRecorded(planMetadata.fundingStatus), null, null,
@@ -1114,11 +1451,17 @@ function publishR5Findings(input) {
       '; successor plan ' + orNotRecorded(planMetadata.successorPlan) +
       '; plan assets ' + assetsText +
       '; funding status ' + orNotRecorded(planMetadata.fundingStatus) + '.',
-    'Header facts as recorded in the reviewed R5 JSON (planMetadata). These are front-page values; no plan-document passage citation is recorded for them.',
+    'Header facts as recorded in the reviewed R5 JSON (planMetadata). These are front-page values. Sources: ' + frontPageSourcesText,
     'reviewed', [],
   );
-  frontPageFinding.missingEvidenceException = identityException;
-  addIssue(contribMissingEvidenceIssue('r5:header:front-page-facts', identityException));
+  /* v0.7.1 correction: same as plan identity — cite the recorded
+     sources; unrecorded fields are a non-blocking source-unrecorded
+     issue, never a blocking missing-evidence claim. */
+  applyHeaderGroup(frontPageFinding, frontPageGroup, {
+    __what: 'front-page facts (employer status, successor plan, plan assets, funding status)',
+    employerStatus: 'employer status', successorPlan: 'successor plan', planAssets: 'plan assets',
+    sparr: 'SPARR', fundingStatus: 'funding status',
+  });
   addIssue(contribUnplacedIssue('unplaced:r5:front-page-facts:header', 'r5:header:front-page-facts',
     'front-page facts (employer status, successor plan, plan assets, funding status)'));
   findings.push(frontPageFinding);
@@ -1336,7 +1679,7 @@ function isStaleR5Contribution(pkg, currentSourceSnapshotId) {
 /* ---------------- snapshot (§11.2) ---------------- */
 
 /** Deterministic JSON with sorted object keys of
- * { data, decisions, sameMarks, productVersion: "0.7.0" } — the same
+ * { data, decisions, sameMarks, productVersion: "0.7.1" } — the same
  * stable-stringify rule as AMB's stableJson. */
 function canonicalContributionInput(data, decisions, sameMarks) {
   return contribStableJson({
@@ -1431,7 +1774,7 @@ function validateR5Contribution(pkg, log) {
   if (!Array.isArray(pkg.warnings)) errors.push('warnings must be an array.');
   if (!Array.isArray(pkg.downstreamDependencies)) errors.push('downstreamDependencies must be an array.');
   if (fragments && fragments.length > 0) {
-    errors.push('fragments must be [] at v0.7.0 — R5 publishes no narrative fragments.');
+    errors.push('fragments must be [] at v0.7.1 — R5 publishes no narrative fragments.');
   }
   if (findings) {
     findings.forEach(function (f, i) {
@@ -1495,9 +1838,9 @@ function validateR5Contribution(pkg, log) {
     if (typeof f.reviewState === 'string' && R5_REVIEW_STATES.indexOf(f.reviewState) === -1) {
       errors.push('Finding "' + (f.findingId || '?') + '" has unknown reviewState "' + f.reviewState + '".');
     }
-    /* Rule 10: no supersession at v0.7.0. */
+    /* Rule 10: no supersession at v0.7.1. */
     if (f.supersedes !== null && f.supersedes !== undefined) {
-      errors.push('Finding "' + (f.findingId || '?') + '" has a non-null supersedes; R5 has no supersession at v0.7.0.');
+      errors.push('Finding "' + (f.findingId || '?') + '" has a non-null supersedes; R5 has no supersession at v0.7.1.');
     }
     /* Rule 11: no participant identifiers (Phase 0: no full masked
        values anywhere). */
@@ -1534,7 +1877,8 @@ function validateR5Contribution(pkg, log) {
     if (typeof c.evidenceId === 'string') {
       var pairEv = /^r5-ev:[a-z][a-zA-Z]*:[a-z0-9]+(-[a-z0-9]+)*$/.test(c.evidenceId);
       var ratesEv = /^r5-ev:rates:(lump-sum|annuity|sparr)$/.test(c.evidenceId);
-      if (!pairEv && !ratesEv) errors.push('evidenceId "' + c.evidenceId + '" does not match the r5-ev: construction rules (§4.1, §6).');
+      var headerEv = /^r5-ev:(date:[a-zA-Z]+|header:(identity|front-page-facts)(:[a-z0-9]+(-[a-z0-9]+)*)?|document:[a-z0-9]+(-[a-z0-9]+)*)$/.test(c.evidenceId);
+      if (!pairEv && !ratesEv && !headerEv) errors.push('evidenceId "' + c.evidenceId + '" does not match the r5-ev: construction rules (§4.1, §6).');
     }
     /* Rule 13: Image Viewer number is null or a non-empty string. */
     if (c.imageViewerDocumentNumber !== null && c.imageViewerDocumentNumber !== undefined &&
@@ -1579,6 +1923,9 @@ var R5ContributionExport = {
   R5_FIELD_TOPICS: R5_FIELD_TOPICS,
   R5_OPEN_FIELDS: R5_OPEN_FIELDS,
   R5_DATE_FIELDS: R5_DATE_FIELDS,
+  R5_HEADER_SOURCES: R5_HEADER_SOURCES,
+  R5_HEADER_IDENTITY_FIELDS: R5_HEADER_IDENTITY_FIELDS,
+  R5_HEADER_FRONT_PAGE_FIELDS: R5_HEADER_FRONT_PAGE_FIELDS,
   CONTRIBUTION_JSON_SCHEMAS: CONTRIBUTION_JSON_SCHEMAS,
   slugForDocument: slugForDocument,
   findingIdForPair: findingIdForPair,
@@ -1586,9 +1933,15 @@ var R5ContributionExport = {
   findingIdForDate: findingIdForDate,
   evidenceIdForPair: evidenceIdForPair,
   evidenceIdForRates: evidenceIdForRates,
+  evidenceIdForHeader: evidenceIdForHeader,
   contributionFilename: contributionFilename,
   resolveImageViewerNumber: resolveImageViewerNumber,
+  headerSourceFor: headerSourceFor,
+  resolveHeaderSourceKind: resolveHeaderSourceKind,
   buildEvidenceRefForAnswer: buildEvidenceRefForAnswer,
+  buildEvidenceRefForAnswerDocument: buildEvidenceRefForAnswerDocument,
+  buildEvidenceRefForHeader: buildEvidenceRefForHeader,
+  buildEvidenceRefForDocument: buildEvidenceRefForDocument,
   buildEvidenceRefForRates: buildEvidenceRefForRates,
   citationPageNumber: citationPageNumber,
   renderCitation: renderCitation,

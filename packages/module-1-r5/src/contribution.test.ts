@@ -1,5 +1,5 @@
 // Tests for the R5 WorkProductContribution export (contribution.js) —
-// R5 Generator v0.7.0, per docs/CONTRIBUTION_DESIGN.md §14.1. Payloads
+// R5 Generator v0.7.1, per docs/CONTRIBUTION_DESIGN.md §14.1. Payloads
 // here are INVENTED (Riverbend demo, synthetic) — no real case data.
 // The AMB suite has 73 tests in 12 groups; the R5 suite mirrors,
 // adapts, or omits each group as the design's §14.1 table directs, and
@@ -12,10 +12,12 @@ import * as ContributionModule from './contribution.js';
 import {
   R5_CONTRIBUTION_PROTOCOL_VERSION, R5_PRODUCT_ID, R5_PRODUCT_VERSION,
   R1_TOPIC_KEYS, R5_PROVISION_FIELDS, R5_PROVISION_LABELS, R5_FIELD_TOPICS,
-  R5_OPEN_FIELDS, CONTRIBUTION_JSON_SCHEMAS, IMAGE_VIEWER_NUMBER_PENDING,
+  R5_OPEN_FIELDS, R5_HEADER_SOURCES, CONTRIBUTION_JSON_SCHEMAS, IMAGE_VIEWER_NUMBER_PENDING,
   slugForDocument, findingIdForPair, findingIdForDocument, findingIdForDate,
-  evidenceIdForPair, evidenceIdForRates, contributionFilename,
-  resolveImageViewerNumber, buildEvidenceRefForAnswer, buildEvidenceRefForRates,
+  evidenceIdForPair, evidenceIdForRates, evidenceIdForHeader, contributionFilename,
+  resolveImageViewerNumber, headerSourceFor, resolveHeaderSourceKind,
+  buildEvidenceRefForAnswer, buildEvidenceRefForAnswerDocument,
+  buildEvidenceRefForHeader, buildEvidenceRefForDocument, buildEvidenceRefForRates,
   citationPageNumber, renderCitation, missingImageViewerIssue,
   appendMissingImageViewerIssue, citeEvidence, dedupeCitations, renderCitations,
   createEmptyLog, isEmptyLog, reviewStateForPair,
@@ -45,13 +47,13 @@ function allApproved(data) {
 function publish(data, decisions, extra) {
   return publishR5Findings({
     data, decisions: decisions || {}, sameMarks: {},
-    productVersion: '0.7.0', publishedBy: 'system', producedAt: PRODUCED_AT,
+    productVersion: '0.7.1', publishedBy: 'system', producedAt: PRODUCED_AT,
     ...(extra || {}),
   });
 }
 function assemble(log, extra) {
   return assembleR5Contribution({
-    caseId: '98765400', productVersion: '0.7.0', producedAt: PRODUCED_AT,
+    caseId: '98765400', productVersion: '0.7.1', producedAt: PRODUCED_AT,
     publishedBy: 'system', sourceSnapshotId: SNAPSHOT, log, ...(extra || {}),
   });
 }
@@ -71,9 +73,9 @@ describe('protocol version and product identity', () => {
     expect(m && m[1]).toBe('0.1.0');
     expect(R5_CONTRIBUTION_PROTOCOL_VERSION).toBe(m && m[1]);
   });
-  it('product id is "R5" and product version is "0.7.0"', () => {
+  it('product id is "R5" and product version is "0.7.1"', () => {
     expect(R5_PRODUCT_ID).toBe('R5');
-    expect(R5_PRODUCT_VERSION).toBe('0.7.0');
+    expect(R5_PRODUCT_VERSION).toBe('0.7.1');
   });
   it('the 29 R1 topic keys are the AMB set, in AMB order', () => {
     expect(R1_TOPIC_KEYS).toHaveLength(29);
@@ -247,7 +249,7 @@ describe('citation builder (AMB, adapted to document-section refs)', () => {
   it('no invented numbers: a null number stays null on the ref', () => {
     const data = demoData();
     data.documentColumns[0].imageViewerDocumentNumbers = [];
-    const built = buildEvidenceRefForAnswer('accrualFactor', D1_SLUG, answer(data, 'accrualFactor', 0), data.documentColumns[0], '0.7.0');
+    const built = buildEvidenceRefForAnswer('accrualFactor', D1_SLUG, answer(data, 'accrualFactor', 0), data.documentColumns[0], '0.7.1');
     expect(built.imageViewerDocumentNumber).toBeNull();
     expect(renderCitation(built)).toBe(IMAGE_VIEWER_NUMBER_PENDING);
   });
@@ -347,7 +349,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(f.intendedR1Topics).toEqual(['benefit_formula']);
     expect(f.caseId).toBe('98765400');
     expect(f.originatingWorkProduct).toBe('R5');
-    expect(f.originatingVersion).toBe('0.7.0');
+    expect(f.originatingVersion).toBe('0.7.1');
     expect(f.subjectScope).toBe('plan');
     expect(f.subjectIds).toEqual([]);
     expect(f.materiality).toEqual({ material: true, rule: null });
@@ -356,7 +358,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(ref.location).toEqual({ kind: 'document-section', fileName: 'Riverbend Manufacturing Pension Plan (full plan document)', section: '5.1', page: 9 });
     expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-001');
     expect(ref.accessStatus).toBe('verified');
-    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.7.0', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
+    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.7.1', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
   });
   it('a pending pair publishes as draft; an approved pair as reviewed', () => {
     const data = demoData();
@@ -397,13 +399,26 @@ describe('publishR5Findings: provision findings', () => {
     expect(findingById(log, 'r5:additionalProvisions:' + D2_SLUG).intendedR1Topics).toEqual(['plan_documents', 'interpretations']);
     expect(findingById(log, 'r5:additionalProvisions:' + D3_SLUG).intendedR1Topics).toEqual(['plan_documents', 'interpretations']);
   });
-  it('uncitable answers (flex-import shape: document, no section) take the exception path', () => {
+  it('flex-import answers (document, no section) cite the document itself — no section invented (v0.7.1)', () => {
     const data = demoData();
     answer(data, 'accrualFactor', 0).citation = { document: 'Pasted text', page: null, section: null, imageViewerDocumentNumber: null };
     const log = publish(data, allApproved(data));
     const f = findingById(log, 'r5:accrualFactor:' + D1_SLUG);
+    expect(f.evidenceRefs).toEqual(['r5-ev:accrualFactor:' + D1_SLUG]);
+    expect(f.missingEvidenceException).toBeNull();
+    expect(f.rationale).toContain('Cited Pasted text (document-level; no passage section recorded). ');
+    const ref = log.evidenceRefs.find((r) => r.evidenceId === f.evidenceRefs[0]);
+    expect(ref.documentId).toBe('Pasted text');
+    expect(ref.location).toEqual({ kind: 'document', fileName: 'Pasted text', section: null, page: null });
+    expect(ref.sourceKind).toBe('other');
+  });
+  it('a present answer with no citation at all takes the exception path, never an invented ref', () => {
+    const data = demoData();
+    answer(data, 'accrualFactor', 0).citation = null;
+    const log = publish(data, allApproved(data));
+    const f = findingById(log, 'r5:accrualFactor:' + D1_SLUG);
     expect(f.evidenceRefs).toEqual([]);
-    expect(f.missingEvidenceException).toBe('Citation records a source document but no section; no passage-level citation exists for    a. Accrual Factor: in Riverbend Manufacturing Pension Plan (full plan document).');
+    expect(f.missingEvidenceException).toBe('No citation is recorded for    a. Accrual Factor: in Riverbend Manufacturing Pension Plan (full plan document); no source document is recorded for this answer.');
     expect(f.rationale).toContain('No passage citation recorded. ');
   });
 });
@@ -502,8 +517,15 @@ describe('publishR5Findings: document, date, identity, front-page findings', () 
     expect(docs[0].findingStatement).toBe('Plan document Riverbend Manufacturing Pension Plan (full plan document) (full plan document): effective 2011-01-01, adopted 2010-12-15. Phase-in: $80/80%. qualifying service only.');
     expect(docs[0].valueAndUnits).toEqual({ value: 'Riverbend Manufacturing Pension Plan (full plan document)', units: null, basis: 'full plan document' });
     expect(docs[0].intendedR1Topics).toEqual(['plan_documents', 'phase_in']);
-    expect(docs[0].missingEvidenceException).toContain('no single plan-document passage states them');
-    expect(log.openIssues.some((i) => i.issueId === 'missing-evidence:' + docs[0].findingId && i.severity === 'blocking')).toBe(true);
+    // v0.7.1 correction: the document itself is the source — cited, never
+    // flagged as missing evidence.
+    expect(docs[0].missingEvidenceException).toBeNull();
+    expect(docs[0].evidenceRefs).toEqual(['r5-ev:document:' + D1_SLUG]);
+    expect(log.openIssues.some((i) => i.issueId === 'missing-evidence:' + docs[0].findingId)).toBe(false);
+    const ref = log.evidenceRefs.find((r) => r.evidenceId === docs[0].evidenceRefs[0]);
+    expect(ref.documentId).toBe('Riverbend Manufacturing Pension Plan (full plan document)');
+    expect(ref.sourceKind).toBe('plan document');
+    expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-001');
   });
   it('a document with no phase-in has no phase_in topic', () => {
     const data = demoData();
@@ -547,6 +569,162 @@ describe('publishR5Findings: document, date, identity, front-page findings', () 
     expect(f.valueAndUnits.value).toBe('Insufficient');
     expect(f.intendedR1Topics).toEqual([]);
     expect(log.openIssues.some((i) => i.issueId === 'unplaced:r5:front-page-facts:header' && i.severity === 'non-blocking')).toBe(true);
+  });
+});
+
+describe('header sources (v0.7.1 correction — the header-evidence flag was wrong)', () => {
+  it('headerSourceFor reads the recorded source, null when unrecorded — never a guess', () => {
+    const data = demoData();
+    expect(headerSourceFor(data, 'dopt')).toBe('Actuary entry');
+    expect(headerSourceFor(data, 'bpd')).toBeNull();
+    const bare = demoData();
+    delete bare.headerSources;
+    expect(headerSourceFor(bare, 'dopt')).toBeNull();
+    expect(headerSourceFor(bare, 'planName')).toBeNull();
+  });
+  it('resolveHeaderSourceKind classifies the recorded labels', () => {
+    expect(resolveHeaderSourceKind('Actuary entry', [])).toBe('actuary');
+    expect(resolveHeaderSourceKind('Book of Job', [])).toBe('book-of-job');
+    expect(resolveHeaderSourceKind('PA_AMB contribution', [])).toBe('work-product');
+    expect(resolveHeaderSourceKind('TWG Memo', [])).toBe('repository-document');
+    expect(resolveHeaderSourceKind('Trusteeship Agreement', [])).toBe('repository-document');
+    expect(resolveHeaderSourceKind('cms-screens', [])).toBe('repository-document');
+    expect(resolveHeaderSourceKind('PIP', [])).toBe('repository-document');
+    expect(resolveHeaderSourceKind('Riverbend Manufacturing Pension Plan (full plan document)',
+      ['Riverbend Manufacturing Pension Plan (full plan document)'])).toBe('plan-document');
+  });
+  it('buildEvidenceRefForHeader: actuary entry is a user-entered ref', () => {
+    const ref = buildEvidenceRefForHeader('r5-ev:date:dopt', 'Actuary entry', 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', { publishedBy: 'system', producedAt: PRODUCED_AT });
+    expect(ref.documentId).toBe('actuary-entry');
+    expect(ref.acquisition).toBe('user-entered');
+    expect(ref.sourceKind).toBe('other');
+    expect(ref.location).toEqual({ kind: 'user-entered', enteredBy: 'system', enteredDate: PRODUCED_AT, entryForm: 'R5 header form' });
+    expect(ref.imageViewerDocumentNumber).toBeNull();
+  });
+  it('buildEvidenceRefForHeader: TWG Memo is an imported repository ref', () => {
+    const ref = buildEvidenceRefForHeader('r5-ev:date:dopt', 'TWG Memo', 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', { publishedBy: 'system', producedAt: PRODUCED_AT });
+    expect(ref.documentId).toBe('TWG Memo');
+    expect(ref.acquisition).toBe('imported');
+    expect(ref.location).toEqual({ kind: 'document', fileName: 'TWG Memo', section: null, page: null });
+  });
+  it('buildEvidenceRefForHeader: Book of Job is a PBGC-policy ref; PA_AMB is a work-product ref', () => {
+    const book = buildEvidenceRefForHeader('r5-ev:date:dopt', 'Book of Job', 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', { publishedBy: 'system', producedAt: PRODUCED_AT });
+    expect(book.sourceKind).toBe('PBGC policy');
+    expect(book.documentId).toBe('Book of Job');
+    const amb = buildEvidenceRefForHeader('r5-ev:header:front-page-facts', 'PA_AMB contribution', 'front-page facts', demoData(), '0.7.1', { publishedBy: 'system', producedAt: PRODUCED_AT });
+    expect(amb.sourceKind).toBe('work product');
+    expect(amb.acquisition).toBe('derived');
+    expect(amb.location.kind).toBe('work-product');
+  });
+  it('buildEvidenceRefForHeader returns null for an unrecorded source', () => {
+    expect(buildEvidenceRefForHeader('r5-ev:date:dopt', null, 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', {})).toBeNull();
+    expect(buildEvidenceRefForHeader('r5-ev:date:dopt', '', 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', {})).toBeNull();
+  });
+  it('demo header/date findings carry real sources: ZERO blocking missing-evidence on any header/document finding', () => {
+    const log = publish(demoData(), allApproved(demoData()));
+    const headerFindings = log.findings.filter((f) =>
+      f.findingId.startsWith('r5:date:') || f.findingId.startsWith('r5:header:') || f.findingId.startsWith('r5:document:'));
+    expect(headerFindings).toHaveLength(10);
+    for (const f of headerFindings) {
+      expect(f.evidenceRefs.length).toBeGreaterThan(0);
+      expect(f.missingEvidenceException).toBeNull();
+    }
+    expect(log.openIssues.some((i) => i.kind === 'missing-evidence' &&
+      /r5:(document|date|header):/.test(i.issueId))).toBe(false);
+    // The date findings cite the actuary's entry; the rationale names it.
+    const dopt = findingById(log, 'r5:date:dopt');
+    expect(dopt.evidenceRefs).toEqual(['r5-ev:date:dopt']);
+    expect(dopt.rationale).toContain('Source: Actuary entry.');
+    const ref = log.evidenceRefs.find((r) => r.evidenceId === 'r5-ev:date:dopt');
+    expect(ref.location.kind).toBe('user-entered');
+    // Identity + front-page facts share one source, so one ref each.
+    expect(findingById(log, 'r5:header:identity').evidenceRefs).toEqual(['r5-ev:header:identity']);
+    expect(findingById(log, 'r5:header:front-page-facts').evidenceRefs).toEqual(['r5-ev:header:front-page-facts']);
+  });
+  it('an import-sourced date cites the import source (TWG Memo)', () => {
+    const data = demoData();
+    data.headerSources.dopt = 'TWG Memo';
+    data.headerSources.dotr = 'Trusteeship Agreement';
+    const log = publish(data, allApproved(data));
+    const dopt = findingById(log, 'r5:date:dopt');
+    expect(dopt.evidenceRefs).toEqual(['r5-ev:date:dopt']);
+    expect(dopt.missingEvidenceException).toBeNull();
+    expect(log.evidenceRefs.find((r) => r.evidenceId === 'r5-ev:date:dopt').documentId).toBe('TWG Memo');
+    expect(log.evidenceRefs.find((r) => r.evidenceId === 'r5-ev:date:dotr').documentId).toBe('Trusteeship Agreement');
+    expect(log.openIssues.some((i) => i.kind === 'missing-evidence' && i.issueId.includes('r5:date:'))).toBe(false);
+  });
+  it('mixed sources on one finding give one ref per distinct source', () => {
+    const data = demoData();
+    data.headerSources.planName = 'TWG Memo';
+    data.headerSources.caseNumber = 'cms-screens';
+    const log = publish(data, allApproved(data));
+    const f = findingById(log, 'r5:header:identity');
+    expect(f.evidenceRefs).toHaveLength(3);
+    expect(f.evidenceRefs).toContain('r5-ev:header:identity:twg-memo');
+    expect(f.evidenceRefs).toContain('r5-ev:header:identity:cms-screens');
+    expect(f.evidenceRefs).toContain('r5-ev:header:identity:actuary-entry');
+    expect(f.missingEvidenceException).toBeNull();
+  });
+  it('an unrecorded source is a NON-blocking source-unrecorded issue — never blocking missing-evidence, never a guessed source', () => {
+    const data = demoData();
+    delete data.headerSources;
+    const log = publish(data, allApproved(data));
+    const headerFindings = log.findings.filter((f) =>
+      f.findingId.startsWith('r5:date:') || f.findingId.startsWith('r5:header:'));
+    expect(headerFindings).toHaveLength(7);
+    for (const f of headerFindings) {
+      expect(f.evidenceRefs).toEqual([]);
+      expect(f.missingEvidenceException).toContain('Source unrecorded');
+    }
+    // Document findings still cite the document itself.
+    expect(log.findings.filter((f) => f.findingId.startsWith('r5:document:')).every((f) => f.evidenceRefs.length === 1)).toBe(true);
+    expect(log.openIssues.some((i) => i.kind === 'missing-evidence' &&
+      /r5:(document|date|header):/.test(i.issueId) && i.severity === 'blocking')).toBe(false);
+    const issues = log.openIssues.filter((i) => i.issueId.startsWith('source-unrecorded:'));
+    expect(issues).toHaveLength(7);
+    expect(issues.every((i) => i.severity === 'non-blocking' && i.status === 'open')).toBe(true);
+    expect(issues[0].message).toContain('never guess one');
+    // The package still validates: every finding has evidence or an exception.
+    expect(validateR5Contribution(assemble(log)).valid).toBe(true);
+  });
+  it('a partially recorded identity names the unrecorded fields, non-blocking', () => {
+    const data = demoData();
+    data.headerSources = { planName: 'Actuary entry', caseNumber: 'Actuary entry' };
+    const log = publish(data, allApproved(data));
+    const f = findingById(log, 'r5:header:identity');
+    expect(f.evidenceRefs).toEqual(['r5-ev:header:identity']);
+    expect(f.missingEvidenceException).toBeNull();
+    const issue = log.openIssues.find((i) => i.issueId === 'source-unrecorded:r5:header:identity');
+    expect(issue).toBeDefined();
+    expect(issue.severity).toBe('non-blocking');
+    expect(issue.message).toContain('plan number');
+    expect(issue.message).toContain('actuary');
+  });
+  it('changing a header source changes the source snapshot id', () => {
+    const a = demoData();
+    const b = demoData();
+    b.headerSources.dopt = 'TWG Memo';
+    const ia = canonicalContributionInput(a, {}, {});
+    const ib = canonicalContributionInput(b, {}, {});
+    expect(ia).not.toBe(ib);
+  });
+  it('the validator accepts the new header evidence id shapes', () => {
+    const log = publish(demoData(), allApproved(demoData()));
+    const data = demoData();
+    data.headerSources.planName = 'TWG Memo';
+    data.headerSources.caseNumber = 'cms-screens';
+    const mixed = publish(data, allApproved(data));
+    expect(validateR5Contribution(assemble(log)).valid).toBe(true);
+    expect(validateR5Contribution(assemble(mixed)).valid).toBe(true);
+    expect(evidenceIdForHeader('date', 'dopt')).toBe('r5-ev:date:dopt');
+    expect(evidenceIdForHeader('header', 'identity')).toBe('r5-ev:header:identity');
+    expect(evidenceIdForHeader('document', 'some-doc')).toBe('r5-ev:document:some-doc');
+  });
+  it('R5_HEADER_SOURCES lists the sources the header form offers', () => {
+    expect(R5_HEADER_SOURCES).toEqual([
+      'Actuary entry', 'TWG Memo', 'Trusteeship Agreement', 'cms-screens',
+      'PIP', 'Book of Job', 'PA_AMB contribution',
+    ]);
   });
 });
 
@@ -641,7 +819,7 @@ describe('publishR5Findings: rates findings', () => {
     expect(f.rationale).toContain('pasted from calculator Outputs (file formulas not verified)');
   });
   it('buildEvidenceRefForRates returns null without a provenance entry', () => {
-    expect(buildEvidenceRefForRates('lump-sum', null, demoData(), '0.7.0')).toBeNull();
+    expect(buildEvidenceRefForRates('lump-sum', null, demoData(), '0.7.1')).toBeNull();
   });
   it('rates without provenance -> exception + missing-evidence exception + blocking issue', () => {
     const data = demoData();
@@ -672,7 +850,7 @@ describe('assembleR5Contribution', () => {
     const pkg = assemble(publish(demoData(), allApproved(demoData())));
     expect(pkg.protocolVersion).toBe('0.1.0');
     expect(pkg.productId).toBe('R5');
-    expect(pkg.productVersion).toBe('0.7.0');
+    expect(pkg.productVersion).toBe('0.7.1');
     expect(pkg.caseId).toBe('98765400');
     expect(pkg.sourceSnapshotId).toBe(SNAPSHOT);
     expect(pkg.calculationRunId).toBeNull();
@@ -690,7 +868,7 @@ describe('assembleR5Contribution', () => {
   it('citations carry only cited evidence (G7)', () => {
     const log = publish(demoData(), allApproved(demoData()));
     const pkg = assemble(log);
-    expect(pkg.citations).toHaveLength(126);
+    expect(pkg.citations).toHaveLength(136);
     const cited = new Set(pkg.findings.flatMap((f) => f.evidenceRefs));
     expect(pkg.citations.every((c) => cited.has(c.evidenceId))).toBe(true);
     expect(new Set(pkg.citations.map((c) => c.evidenceId)).size).toBe(pkg.citations.length);
@@ -708,7 +886,11 @@ describe('assembleR5Contribution', () => {
     const pkg = assemble(log);
     const blocking = log.openIssues.filter((i) => i.severity === 'blocking').map((i) => i.message);
     expect(pkg.requiredFollowups).toEqual(blocking);
-    expect(pkg.requiredFollowups.length).toBe(13);
+    // v0.7.1: the only blocking issues left on the demo are the SPARR
+    // rate without provenance (1) and the two adoption-date divergences
+    // (D2, D3). Header/document findings no longer carry blocking
+    // missing-evidence issues.
+    expect(pkg.requiredFollowups.length).toBe(3);
     // Non-blocking unplaced issues do not become follow-ups.
     expect(pkg.requiredFollowups.some((m) => m.includes('Left unplaced'))).toBe(false);
   });
@@ -716,7 +898,7 @@ describe('assembleR5Contribution', () => {
     const pkg = assemble(publish(demoData(), allApproved(demoData())));
     expect(isStaleR5Contribution(pkg, SNAPSHOT)).toBe(false);
     expect(isStaleR5Contribution(pkg, 'sha256:' + '1'.repeat(64))).toBe(true);
-    const bumped = { ...pkg, productVersion: '0.7.1' };
+    const bumped = { ...pkg, productVersion: '0.7.2' };
     expect(isStaleR5Contribution(bumped, SNAPSHOT)).toBe(false);
   });
   it('status is "draft" while any pair still needs review', () => {
@@ -919,9 +1101,9 @@ describe('snapshot', () => {
     const a = canonicalContributionInput(data, { b: 'approved' }, {});
     const b = canonicalContributionInput(data, { b: 'approved' }, {});
     expect(a).toBe(b);
-    expect(a).toContain('"productVersion":"0.7.0"');
+    expect(a).toContain('"productVersion":"0.7.1"');
     // Key order does not matter: rebuild the object with keys reversed.
-    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.7.0' };
+    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.7.1' };
     expect(canonicalContributionInput(shuffled.data, shuffled.decisions, shuffled.sameMarks)).toBe(a);
   });
   it('computeSourceSnapshotId is SHA-256 hex and stable; a same-mark change changes it', async () => {

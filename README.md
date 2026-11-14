@@ -253,27 +253,47 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.7.1 — Header-evidence correction (2026-11-14, user ruling): the
+v0.7.0 design flagged header/document facts as missing evidence. The
+user ruled that flag wrong — header facts DO have sources (the Book of
+Job, the plan data repository, or a prior work product). Every header
+fact now carries its source (`data.headerSources`, schema v1.3.0): the
+header form has one Source picker per fact, typing a value marks it as
+the actuary's own entry, and a flex import records its source type per
+fact. Header/document findings cite their real source; a fact whose
+source truly is not recorded says so in a NON-blocking
+`source-unrecorded` issue, never a blocking missing-evidence claim,
+never a guessed source. A provision answer with a document but no
+section now cites the document itself instead of taking the exception
+path. Measured: demo blocking missing-evidence 11 → 1 (only the SPARR
+rate without provenance), St. Rose 16 → 8 (7 missing provisions +
+SPARR); header/document blocking missing-evidence is ZERO on both.
+Demo case 194 findings, 136 citations, 3 required follow-ups. Verified:
+338 tests pass (18 new), vm E2E harness
+`scripts/verify_contribution.cjs` (60 checks: demo + St. Rose),
+existing harnesses still pass (template-fill 35 + 46, missing-items
+60 + 15, rates 37). The ledger, registry, and R1 assembly are NOT
+built — this is the R5 side only.
 v0.7.0 — WorkProductContribution export (2026-11-14): Step 5 now
 downloads `<caseNumber>R5.contribution.json` — the R5 contribution to
 the shared ledger that feeds R1 (protocol `0.1.0`, same as AMB). One
 finding per (field, document) pair, one per document column, one per
 non-null header date, one plan-identity, one front-page-facts, up to
-three rates findings; demo case 194 findings, 126 citations, status
-`reviewed`. R1 placements only from the sourced §8 table
-(`docs/CONTRIBUTION.md`); 9 fields plus identity, front-page facts,
-and SPARR are unplaced with a non-blocking `unplaced` issue — no topic
-was coined. Missing is never silently resolved (exception finding +
-blocking issue); ambiguous is an interpretation with its AMBIGUOUS
-statement. The download is guarded by `state.generated` (the reviewed
-state that generated the `.docx`), validated before writing, and
-recorded in the audit log. Review edits now clear `state.generated`,
-so the `.docx` button also refuses a stale `.docx`. The `.docx` path
-itself is untouched. Verified: 320 tests pass (102 new), vm E2E
-harness `scripts/verify_contribution.cjs` (49 checks: demo + St. Rose
-via the app's own PDF extraction + scraper, 70 findings, 7 missing),
-existing harnesses still pass (template-fill 35 + 46, missing-items
-60 + 15, rates 37). The ledger, registry, and R1 assembly are NOT
-built — this is the R5 side only.
+three rates findings; demo case 194 findings, status `reviewed`. R1
+placements only from the sourced §8 table (`docs/CONTRIBUTION.md`); 9
+fields plus identity, front-page facts, and SPARR are unplaced with a
+non-blocking `unplaced` issue — no topic was coined. Missing is never
+silently resolved (exception finding + blocking issue); ambiguous is an
+interpretation with its AMBIGUOUS statement. The download is guarded
+by `state.generated` (the reviewed state that generated the `.docx`),
+validated before writing, and recorded in the audit log. Review edits
+now clear `state.generated`, so the `.docx` button also refuses a stale
+`.docx`. The `.docx` path itself is untouched. Verified: 320 tests pass
+(102 new), vm E2E harness `scripts/verify_contribution.cjs` (49 checks:
+demo + St. Rose via the app's own PDF extraction + scraper, 70
+findings, 7 missing), existing harnesses still pass (template-fill
+35 + 46, missing-items 60 + 15, rates 37). The ledger, registry, and
+R1 assembly are NOT built — this is the R5 side only.
 v0.6.0 — Template fill, adoption dates, phase-in (2026-11-14, audit
 Phase 1): Generate now fills the official Plan Summary shell (copy B,
 Version as of 03/30/2023) instead of rebuilding the .docx from scratch

@@ -51,6 +51,34 @@ describe('flexible JSON import', () => {
     expect(r.data.planMetadata.fundingStatus).toBe('Insufficient');
     expect(r.mapped.length).toBeGreaterThanOrEqual(8);
   });
+  it('records the import source per header fact (v0.7.1 correction)', () => {
+    const r = importFlexJson({
+      'Plan Name': 'Riverbend Manufacturing Pension Plan',
+      plan_no: '001',
+      Case_No: '98765400',
+      DOPT: '2025-06-30',
+      DOTR: '07/15/2025',
+      Actuary: 'Synthetic Actuary',
+    }, { sourceType: 'TWG Memo', sourceLabel: 'TWG Memo' });
+    expect(r.errors).toEqual([]);
+    expect(r.data.headerSources).toEqual({
+      planName: 'TWG Memo', planNumber: 'TWG Memo', caseNumber: 'TWG Memo',
+      dopt: 'TWG Memo', dotr: 'TWG Memo', actuary: 'TWG Memo',
+    });
+    // A field the payload never mapped has no entry — unrecorded, never guessed.
+    expect(r.data.headerSources.nodDate).toBeUndefined();
+    expect(r.data.headerSources.sparr).toBeUndefined();
+  });
+  it('a conflicted header field keeps no value and no source entry', () => {
+    const r = importFlexJson({
+      DOPT: '2025-06-30',
+      'Date of Plan Termination': '2025-07-01',
+      planName: 'Riverbend',
+    }, { sourceType: 'TWG Memo', sourceLabel: 'TWG Memo' });
+    expect(r.data.coverPage.dopt).toBe('');
+    expect(r.data.headerSources.dopt).toBeUndefined();
+    expect(r.data.headerSources.planName).toBe('TWG Memo');
+  });
   it('flattens nested objects with dot paths', () => {
     const r = importFlexJson({
       metadata: { planName: 'Riverbend', caseNumber: '98765400' },

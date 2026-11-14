@@ -1,8 +1,8 @@
-# Open items — R5 Generator (v0.7.0 single-file build)
+# Open items — R5 Generator (v0.7.1 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
-## 16. WorkProductContribution export — open placements and rulings (OPEN, v0.7.0)
+## 16. WorkProductContribution export — open placements and rulings (OPEN, v0.7.1)
 
 `docs/CONTRIBUTION.md` describes the export. The ledger, registry,
 and R1 assembly are NOT built — this is the R5 side only. Still open:
@@ -27,8 +27,21 @@ and R1 assembly are NOT built — this is the R5 side only. Still open:
 - **Benefit-increase facts** (§15 of the design): no R5 source yet.
 - **Customer IDs** (§16): findings carry none by construction
   (`subjectIds []`); whether R5 should ever carry one is undecided.
-- **Header / document facts are passage-uncited by construction;**
-  whether that is acceptable for R1 is open.
+- **Header-evidence flag — CORRECTED v0.7.1 (user ruling, 2026-11-14).**
+  The v0.7.0 design flagged header/document facts as missing evidence.
+  The user ruled that flag wrong: header facts DO have sources — the
+  Book of Job, the plan data repository (TWG Memo, Trusteeship
+  Agreement, cms-screens, PIP), or a prior work product that computed
+  them. v0.7.1 records one source per header fact
+  (`data.headerSources`, schema v1.3.0) and cites it; document findings
+  cite the document itself. A fact whose source truly is not recorded
+  says so in a NON-blocking `source-unrecorded` issue — never a blocking
+  missing-evidence claim, never a guessed source. Measured: demo
+  blocking missing-evidence 11 → 1 (only the SPARR rate without
+  provenance), St. Rose 16 → 8 (7 missing provisions + SPARR);
+  header/document blocking missing-evidence is ZERO on both. Still
+  open: whether R1 accepts a header finding whose source is unrecorded
+  — the reviewer records the source in the header form.
 - **Freeze-substring deviation:** the design said `"freez"`, but the
   design's own demo example is `"frozen"`; the build matches
   `/freez|froz/i`. If the rule should be narrower, say so.

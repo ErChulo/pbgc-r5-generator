@@ -1,4 +1,4 @@
-# R5 WorkProductContribution export (v0.7.0)
+# R5 WorkProductContribution export (v0.7.1)
 
 Step 5 of the generator downloads `<caseNumber>R5.contribution.json` —
 the R5 contribution to the shared ledger that feeds R1. One file, one
@@ -14,10 +14,10 @@ two differ, the deviations are listed below.
 - Protocol `0.1.0`, the same version AMB publishes
   (`~/workspace/pbgc-pa-amb-analysis/src/contribution.ts`). One additive
   top-level field: `protocolVersion: "0.1.0"`.
-- `productId "R5"`, `productVersion "0.7.0"`, `downstreamDependencies
+- `productId "R5"`, `productVersion "0.7.1"`, `downstreamDependencies
   ["R1"]`, `calculationRunId null`, `publishedBy "system"`,
   `subjectScope "plan"`, `subjectIds []` on every finding.
-- `fragments []` — the filled `.docx` is the narrative; v0.7.0 carries
+- `fragments []` — the filled `.docx` is the narrative; v0.7.1 carries
   no narrative fragments.
 - Status is `reviewed` iff every pair was reviewed, else `draft`. It is
   never `approved`. A rejected pair makes its finding `disputed`, and
@@ -50,15 +50,19 @@ Every finding has `materiality { material: true, rule: null }`,
 - Missing → `exception`, value `"missing"`, a missing-evidence
   exception, and a blocking open issue.
 - Not applicable → `fact`, value `"n/a"`, no issue.
-- Uncitable (a present or ambiguous answer with no document + section)
-  → `exception` with a missing-evidence exception, never a guessed
-  citation. A citation naming a document that is not one of the
-  reviewed columns is dropped, never cited (see deviation below).
+- Document-level (a present or ambiguous answer whose citation records
+  a source document but no section — the flex-import shape) → cites the
+  document itself, never an invented section. Only an answer with no
+  citation at all → `exception`, never a guessed citation. A passage
+  citation naming a document that is not one of the reviewed columns
+  is dropped, never cited (see deviation below).
 
 ## Evidence
 
-- Citable only when the citation has a document AND a section, both
-  non-empty strings. Page is null unless actually recorded.
+- Passage-citable only when the citation has a document AND a section,
+  both non-empty strings. Page is null unless actually recorded. A
+  citation with a document but no section cites the document itself
+  (document-level ref, v0.7.1) — never an invented section.
 - Citation text: `"Image Viewer Document #N"` plus `", page N"` when a
   page is known; `"Image Viewer document number pending"` when the
   number is unknown.
@@ -67,6 +71,20 @@ Every finding has `materiality { material: true, rule: null }`,
   → a blocking open issue (`missing-image-viewer-number` /
   `multiple-image-viewer-numbers`). The number is flagged, never
   guessed.
+- Header evidence (v0.7.1 correction — the v0.7.0 design wrongly left
+  header/document findings uncited): every header fact carries its real
+  source, recorded per fact in `data.headerSources` (schema v1.3.0) —
+  the Book of Job, a repository document (TWG Memo, Trusteeship
+  Agreement, cms-screens, PIP), a plan document, a prior work product
+  (`PA_AMB contribution`), or the actuary's own entry for a hand-typed
+  fact. The header form has one Source picker per fact; typing a value
+  marks it as the actuary's entry; a flex import records its source
+  type per fact. Header refs cite the source as a whole document (no
+  section, no page, no Image Viewer number check). Document findings
+  cite the document itself. A fact whose source truly is not recorded
+  says so in a NON-blocking `source-unrecorded` issue — never a blocking
+  missing-evidence claim, never a guessed source. Demo: 136 citations
+  (was 126); header/document blocking missing-evidence is ZERO.
 - Rates evidence: file source = spreadsheet-cell on the Outputs sheet
   of `pbgc-rates-r5-header-v1.1.2.xlsx` (B3 lump-sum, E3 annuity, B8
   SPARR), `acquisition "imported"`, `sourceKind "work product"`. Paste
@@ -192,6 +210,19 @@ open issue count, actuary. The audit filename stays
 12. **Acquisition always `"imported"` for provision refs** — the audit
     trail never says whether an answer came from reviewer entry, so no
     per-answer guess is made.
+13. **Header-evidence correction (v0.7.1, user ruling 2026-11-14).** The
+    v0.7.0 design left header/document findings uncited with blocking
+    `missing-evidence` issues. The user ruled that flag wrong: header
+    facts DO have sources. v0.7.1 records one source per header fact
+    (`data.headerSources`, schema v1.3.0) and cites it (design §6.5);
+    document findings cite the document itself; a present/ambiguous
+    provision answer with a document but no section cites the document
+    itself at document level. A fact whose source truly is not recorded
+    is a NON-blocking `source-unrecorded` issue, never blocking
+    missing-evidence, never a guessed source. Measured: demo blocking
+    missing-evidence 11 → 1 (only the SPARR rate without provenance),
+    St. Rose 16 → 8 (7 missing provisions + SPARR); header/document
+    blocking missing-evidence is ZERO on both.
 
 ## Implementation decisions recorded for the next reader
 
@@ -209,16 +240,21 @@ open issue count, actuary. The audit filename stays
 
 ## Verification
 
-- `npm test`: 320 pass (218 baseline + 102 new in
-  `packages/module-1-r5/src/contribution.test.ts`).
-- `scripts/verify_contribution.cjs`: 49 checks, 0 failed — demo case
-  (194 findings, 126 citations, status `reviewed`, snapshot pins the
-  reviewed state, filename `98765400R5.contribution.json`, audit-log
-  entry, stale-state refusal) and St. Rose via the app's own PDF
-  extraction + scraper (70 findings, 7 missing).
+- `npm test`: 338 pass (320 baseline + 18 new: 15 contribution
+  header-source tests, 2 flex-import source tests, 1 schema v1.3.0
+  test).
+- `scripts/verify_contribution.cjs`: 60 checks, 0 failed — demo case
+  (194 findings, 136 citations, status `reviewed`, 3 required
+  follow-ups, snapshot pins the reviewed state, filename
+  `98765400R5.contribution.json`, audit-log entry, stale-state refusal,
+  ZERO blocking missing-evidence on header/document findings) and
+  St. Rose via the app's own PDF extraction + scraper (70 findings,
+  7 missing, ZERO blocking missing-evidence on header/document
+  findings; unrecorded date sources are non-blocking
+  `source-unrecorded` issues).
 - Existing harnesses still pass: template-fill 35 + 46, missing-items
   60 + 15, rates round-trip 37.
-- Build: `python3 scripts/build_single_file.py --version v0.7.0`,
+- Build: `python3 scripts/build_single_file.py --version v0.7.1`,
   byte-identical on re-run; 0 fetch, 0 `<script src` / `<link`.
 
 ## Still open (design §15–§16)
@@ -242,8 +278,9 @@ open issue count, actuary. The audit filename stays
 - Front-page placements: plan identity and front-page facts are
   unplaced; whether they belong in `plan_documents` or elsewhere is
   open.
-- Header / document facts are passage-uncited by construction (no
-  citation object carries them); whether that is acceptable for R1 is
-  open.
+- Header facts whose source is unrecorded: a fact with no recorded
+  source says so in a NON-blocking `source-unrecorded` issue (v0.7.1).
+  Whether R1 accepts a header finding whose source is unrecorded is
+  open — the reviewer records the source in the header form.
 - The ledger, registry, and R1 assembly are NOT built — this export is
   the R5 side only.
