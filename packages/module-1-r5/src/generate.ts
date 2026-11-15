@@ -24,7 +24,7 @@ import {
 import { blockDocuments, citationCode, headerPlanNameCell } from './columns';
 import { PROVISION_ROWS } from './provisionRows';
 import type { ProvisionAnswer, ProvisionAnswers, R5Json } from './types';
-import { PROVISION_FIELDS, rateProvenanceEntries, rateProvenanceFor } from './types';
+import { PROVISION_FIELDS, hasDocumentedNaBasis, rateProvenanceEntries, rateProvenanceFor } from './types';
 import type { DocumentDateKind } from './types';
 import {
   isMateriallyUnresolved,
@@ -344,7 +344,13 @@ export function buildR5Document(data: R5Json, sameMarks: Record<string, boolean>
       text: '*Insufficient, GB Sufficient, Sufficient for all BLs',
       children: [new TextRun({ text: '*Insufficient, GB Sufficient, Sufficient for all BLs', size: 22 })],
     }),
-    new Paragraph({ text: `Effective Date of Original Plan: ${data.documentColumns[0]?.effectiveDate ?? ''}` }),
+    // The original-plan effective date comes ONLY from
+    // planMetadata.originalPlanEffectiveDate (schema v1.5.0) — never
+    // from D1's date. D1 may be a later restatement or amendment;
+    // its effective date is not the original plan's. Null means
+    // unknown and the row is left blank (mirror of
+    // originalPlanEffectiveDateForDoc in templateFill.js).
+    new Paragraph({ text: `Effective Date of Original Plan: ${data.planMetadata?.originalPlanEffectiveDate ?? ''}` }),
     headerTable(data),
     new Paragraph({ text: '' }),
     ratesTable(data),
@@ -458,6 +464,9 @@ function pairBlockerReason(
 ): string {
   if (!answer) return 'No answer for this document — needs review.';
   if (answer.status === 'notApplicable' && decision === 'rejected') return 'N/A rejected — needs review.';
+  if (answer.status === 'notApplicable' && !hasDocumentedNaBasis(answer)) {
+    return 'N/A has no documented basis — say what shows the plan has no such provision.';
+  }
   if (decision !== 'approved') {
     if (answer.status === 'missing') return 'Missing — needs explicit review.';
     if (answer.status === 'ambiguous') return 'Ambiguous — needs explicit review.';

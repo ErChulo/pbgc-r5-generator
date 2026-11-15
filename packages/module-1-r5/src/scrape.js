@@ -64,6 +64,14 @@ function numWord(s) {
   var m = t.match(/^(\w+)andone-?half$/);
   if (m && WORD_NUMBERS[m[1]] !== undefined) return WORD_NUMBERS[m[1]] + 0.5;
   if (t === 'one-half' || t === 'onehalf') return 0.5;
+  // Quarters, the same rule generally: "one and one-quarter" -> 1.25 ;
+  // "two and three-quarters" -> 2.75 ; "three-quarters" -> 0.75.
+  var q = t.match(/^(\w+)andone-?quarter$/);
+  if (q && WORD_NUMBERS[q[1]] !== undefined) return WORD_NUMBERS[q[1]] + 0.25;
+  if (t === 'one-quarter' || t === 'onequarter') return 0.25;
+  var tq = t.match(/^(\w+)andthree-?quarters$/);
+  if (tq && WORD_NUMBERS[tq[1]] !== undefined) return WORD_NUMBERS[tq[1]] + 0.75;
+  if (t === 'three-quarters' || t === 'threequarters') return 0.75;
   return null;
 }
 
@@ -211,6 +219,138 @@ function compNumbers(nlp, sentenceText) {
 }
 
 // --- rule helpers ---------------------------------------------------------
+// --- general number readers (v0.9.0) -------------------------------------
+// Plan drafting writes the same number three ways — digits ("5"), a
+// number-word with parenthetical digits ("five (5)"), and a number-word
+// alone ("five") — and qualifies the service ("Year of Eligibility
+// Service", "Years of Credited Service"). The readers below handle all
+// three forms for ANY number-word numWord knows, never one plan's
+// wording, and return null when the source does not support a reading —
+// a missing value is safer than an incorrect one. Where a word and
+// parenthetical digits disagree ("five (6) years"), no number is
+// picked: the conflict is for the human.
+
+// One number token: digits, a number-word, a tens+units compound
+// ("twenty-one"), or a hundreds/thousands phrase ("one thousand").
+var NUMBER_TOKEN = '(?:\\d[\\d,]*(?:\\.\\d+)?|(?:one|two|three|four|five|six|seven|eight|nine)\\s+(?:hundred|thousand)|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)';
+
+// Years of service, in any of the three number forms, with any service
+// qualifier ("eligibility", "participation", "credited", "vesting",
+// "benefit") or none: "one (1) Year of Eligibility Service" -> 1,
+// "ten (10) or more years of Service" -> 10, "five years of service"
+// -> 5. With a qualifier, the number must attach to THAT kind of
+// service: yearsOfServiceValue(text, 'vesting') reads "ten (10) Years
+// of Vesting Service" as 10, never "fifteen (15) Years of Credited
+// Service" in the same sentence as 15 vesting years. A rule that
+// claims a kind's years must read that kind's years — the first
+// "N years of ... service" in a sentence is not necessarily the
+// kind the rule is about (Blond §4.02 lists credited-service years
+// and vesting-service years in one sentence).
+function yearsOfServiceValue(text, qualifier) {
+  var kind = qualifier
+    ? '(?:' + qualifier + '\\s+)?service\\b'
+    : '(?:eligibility\\s+|participation\\s+|credited\\s+|vesting\\s+|benefit\\s+)?service\\b';
+  var re = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*(\\d+)\\s*\\)\\s*)?(?:or more\\s+)?years?\\s+of\\s+' + kind, 'i');
+  var m = String(text || '').match(re);
+  if (!m) return null;
+  var word = numWord(m[1]);
+  var digits = m[2] !== undefined ? parseInt(m[2], 10) : null;
+  if (word === null) return digits;
+  if (digits !== null && digits !== word) return null;
+  return word;
+}
+
+// Hours of Service as a number: "1,000 Hours", "one thousand (1,000)
+// Hours", "five hundred Hours". The PLURAL "Hours" is required: a
+// singular "one (1) Hour of Service" is a de minimis threshold, not
+// the crediting rule.
+function hoursOfServiceNumber(text) {
+  var low = String(text || '').toLowerCase();
+  var m = low.match(/\(?\s*([\d,]+)\s*\)?\s+hours of service/);
+  if (m) return parseFloat(m[1].replace(/,/g, ''));
+  var w = low.match(new RegExp('(' + NUMBER_TOKEN + ')\\s+hours of service'));
+  if (w) { var n = numWord(w[1]); if (n !== null) return n; }
+  return null;
+}
+
+/* Does the text state a REDUCTION (as opposed to no reduction)?
+ * "unreduced" contains "reduced", and "without reduction" contains
+ * "reduction" — a bare /reduced|reduction/ test reads both as a
+ * reduction, which made the early-unreduced rule (item 8) unable to
+ * fire at all (E02). The unreduced-meaning phrases are stripped
+ * first, so only a remaining "reduced" / "reduction" word counts.
+ * "subsidized" is unreduced too (parseReductionSegments reads it as
+ * a no-reduction segment), so it is stripped as well. */
+function hasReductionWord(text) {
+  var t = String(text || '').toLowerCase();
+  t = t.replace(/unreduced|without reduction|no reduction|not reduced|subsidized/g, '');
+  return /\breduced\b|\breduction\b/.test(t);
+}
+
+// A percent written in words, with no parenthetical digits: "five
+// percent" -> 5, "one and one-half percent" -> 1.5, "one and
+// one-quarter percent" -> 1.25, "seventy-five percent" -> 75. The
+// alternation lists the longest phrases first, so "one and one-half"
+// is never read as "one". A phrase numWord cannot parse returns null —
+// missing/ambiguous for the human, never a rounded guess.
+var WORD_PERCENT_ALT = 'one and one-half|two and one-half|three and one-half|one and one-quarter|two and one-quarter|three and one-quarter|one and three-quarters|two and three-quarters|three and three-quarters|one-half|one-quarter|three-quarters|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|one hundred';
+
+// A percent (digits or words) followed by `contextSource` (a regex
+// source fragment for what must follow the percent, e.g. "of\\s+..."
+// or "per year"). Returns {percent, match} or null. The digit form
+// wins when present ("fifty percent (50%)" reads 50 from the digits);
+// the word form is read only when no digits state the percent.
+function matchPercent(text, contextSource) {
+  var re = new RegExp('((?:\\d+(?:\\.\\d+)?)|' + WORD_PERCENT_ALT + ')\\s*(?:%|percent)' + (contextSource ? '\\s*' + contextSource : ''), 'i');
+  var m = String(text || '').match(re);
+  if (!m) return null;
+  var p = /^\d/.test(m[1]) ? parseFloat(m[1]) : numWord(m[1]);
+  return p === null ? null : { percent: p, match: m };
+}
+
+// A percent anywhere in the text, digits or words — for callers whose
+// context gate already ran (the sentence is about the provision).
+function readPercent(text) {
+  var pm = matchPercent(text, '');
+  return pm ? pm.percent : null;
+}
+
+// --- N/A basis (v0.9.0, P0-3) --------------------------------------------
+// An N/A answer carries its basis on `naBasis`:
+//   { kind: 'explicit' | 'documentSearch',
+//     text: the quoted sentence (explicit) or the search statement
+//       (documentSearch: which terms were searched, in which document),
+//     section: plan section of the explicit sentence, else null,
+//     documentTypeEstablished: true when the source document is
+//       established as a full plan document / restatement (or the basis
+//       is an explicit sentence, which stands on its own). }
+// A document-search basis whose document type was never established is
+// RECORDED but not SUFFICIENT: the reviewer must confirm the document
+// is a full plan document before the N/A can stand, and the
+// reconciliation layer downgrades it (a bare absence claim is not
+// affirmative evidence). hasDocumentedNaBasis is the gate helper:
+// true only for a sufficient basis. A bare audit line ("D1: no
+// provision") is never a basis.
+function hasDocumentedNaBasis(answer) {
+  if (!answer || answer.status !== 'notApplicable') return false;
+  var b = answer.naBasis;
+  if (b && typeof b.text === 'string' && b.text.trim() !== '') {
+    if (b.kind === 'explicit') return true;
+    if (b.kind === 'documentSearch' && b.documentTypeEstablished) return true;
+    return false;
+  }
+  // Legacy / imported answers without naBasis: quoted supporting text,
+  // a builder affirmative-evidence statement, or the reconciled
+  // evidence statement in the note counts (the v1.4.0 contract in
+  // review.ts). A bare audit line alone does not.
+  if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return true;
+  if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return true;
+  if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return true;
+  if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return true;
+  if (typeof answer.note === 'string' && answer.note.trim() !== '') return true;
+  return false;
+}
+
 function ageServiceValue(sent) {
   // "attained age 65 and completed 5 years of service" -> "Age 65; 5 yrs service"
   // Also: "his fifty-fifth (55) birthday", "on or after his 55th birthday".
@@ -246,8 +386,7 @@ function ageServiceValue(sent) {
       age = numWord(card);
     }
   }
-  m = sent.lower.match(/(\d+|five|ten|fifteen|twenty)\s*(?:\(?\d+\)?\s*)?(?:or more\s+)?years? of (?:credited |vesting |benefit )?service/);
-  if (m) yrs = numWord(m[1]);
+  yrs = yearsOfServiceValue(sent.lower);
   if (age === null && yrs === null) return null;
   var parts = [];
   if (age !== null) parts.push('Age ' + age);
@@ -257,18 +396,15 @@ function ageServiceValue(sent) {
 
 function hoursValue(sent) {
   // "at least one thousand (1,000) Hours of Service" — the digits sit in
-  // parentheses; "1,000 Hours" also occurs bare. The match must be the
-  // PLURAL "Hours": a singular "one (1) Hour of Service" is a de minimis
-  // applicability threshold (Blond §7.02(d) grandfather rule), not the
-  // crediting rule — reading it as the rule invents "1 hrs".
-  var m = sent.lower.match(/\(?\s*([\d,]+)\s*\)?\s+hours of service/);
-  if (!m) {
-    var w = sent.lower.match(/(one thousand|five hundred)\s+hours of service/);
-    if (w) m = [null, w[1] === 'one thousand' ? '1,000' : '500'];
-  }
-  if (!m) return null;
+  // parentheses; "1,000 Hours" also occurs bare; "one thousand Hours"
+  // has no digits at all. The match must be the PLURAL "Hours": a
+  // singular "one (1) Hour of Service" is a de minimis applicability
+  // threshold (Blond §7.02(d) grandfather rule), not the crediting
+  // rule — reading it as the rule invents "1 hrs".
+  var n = hoursOfServiceNumber(sent.lower);
+  if (n === null) return null;
   var period = sent.lower.match(/12-month|12 month|twelve-month|plan year|computation period/) ? '12-mo period' : null;
-  return m[1] + ' hrs' + (period ? ' in ' + period : '');
+  return n.toLocaleString('en-US') + ' hrs' + (period ? ' in ' + period : '');
 }
 
 // First-day-of-month start rule reader: "first day of the (calendar)
@@ -469,9 +605,17 @@ function parseBenefitFormula(text) {
   var t = flat(String(text || ''));
   var low = t.toLowerCase();
   var tiers = [];
-  var tierRe = /(?:\(\s*)?(\d+(?:\.\d+)?)\s*(?:%|percent)\)?\s+of\s+(?:the\s+|his\s+|her\s+)?(average\s+(?:monthly\s+)?compensation|final\s+average\s+compensation|career\s+average\s+compensation|average\s+compensation|compensation)/gi;
+  // The percent is digits ("1.5%") or words ("one and one-half percent",
+  // "two percent") — a percent written only in words, with no
+  // parenthetical digits, is still a stated percent. A word phrase
+  // numWord cannot parse is skipped (never a rounded guess).
+  var tierRe = new RegExp('(?:\\(\\s*)?((?:\\d+(?:\\.\\d+)?)|' + WORD_PERCENT_ALT + ')\\s*(?:%|percent)\\)?\\s+of\\s+(?:the\\s+|his\\s+|her\\s+)?(average\\s+(?:monthly\\s+)?compensation|final\\s+average\\s+compensation|career\\s+average\\s+compensation|average\\s+compensation|compensation)', 'gi');
   var m, matches = [];
-  while ((m = tierRe.exec(t)) !== null) matches.push({ m: m, index: m.index });
+  while ((m = tierRe.exec(t)) !== null) {
+    var pct = /^\d/.test(m[1]) ? parseFloat(m[1]) : numWord(m[1]);
+    if (pct === null) continue;
+    matches.push({ m: m, index: m.index, percent: pct });
+  }
   if (!matches.length) return null;
   matches.forEach(function (hit, i) {
     var end = i + 1 < matches.length ? matches[i + 1].index : Math.min(t.length, hit.index + hit.m[0].length + 90);
@@ -494,7 +638,7 @@ function parseBenefitFormula(text) {
     else if (/\bthereafter\b/.test(tail)) servicePeriod = { type: 'thereafter', years: null };
     var base = hit.m[2].toLowerCase();
     tiers.push({
-      percent: parseFloat(hit.m[1]),
+      percent: hit.percent,
       compensationBase: /final average/.test(base) ? 'finalAvgComp' : (/career average/.test(base) ? 'careerAvgComp' : (/average/.test(base) ? 'avgComp' : 'comp')),
       qualifier: qualifier,
       servicePeriod: servicePeriod,
@@ -733,16 +877,19 @@ function reductionSegmentsValue(segments) {
 function parseAverageCompensation(text) {
   var t = flat(String(text || ''));
   var low = t.toLowerCase();
+  // Any number-word numWord knows (digits, "seven", "twenty-one") —
+  // the averaging period is a stated number, never a fixed list.
+  var NUM_ALT = '(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three|four|five|six|seven|eight|nine))?';
   var averagingYears = null;
-  var am = low.match(/highest\s+(\d+|five|three|ten)\s*(?:\(\s*\d+\s*\))?\s+consecutive/);
+  var am = low.match(new RegExp('highest\\s+(' + NUM_ALT + ')\\s*(?:\\(\\s*\\d+\\s*\\))?\\s+consecutive'));
   if (am) averagingYears = numWord(am[1]);
   if (averagingYears === null) {
-    am = low.match(/(\d+|five|three|ten)\s*(?:\(\s*\d+\s*\))?\s+consecutive(?:\s+plan)?\s+years?/);
+    am = low.match(new RegExp('(' + NUM_ALT + ')\\s*(?:\\(\\s*\\d+\\s*\\))?\\s+consecutive(?:\\s+plan)?\\s+years?'));
     if (am) averagingYears = numWord(am[1]);
   }
   var consecutive = /\bconsecutive\b/.test(low);
   var selectionYears = null;
-  var sm = low.match(/(?:in|within|during|out of)\s+the\s+(?:last|preceding)\s+(\d+|ten|five)\s*(?:\(\s*\d+\s*\))?\s+(?:plan\s+)?years?/);
+  var sm = low.match(new RegExp('(?:in|within|during|out of)\\s+the\\s+(?:last|preceding)\\s+(' + NUM_ALT + ')\\s*(?:\\(\\s*\\d+\\s*\\))?\\s+(?:plan\\s+)?years?'));
   if (sm) selectionYears = numWord(sm[1]);
   var divisor = null;
   // "divided by twelve (12)" (Blond §1.10) and "by sixty (60)"
@@ -759,6 +906,15 @@ function parseAverageCompensation(text) {
     var pd = low.match(/by\s+[a-z]+(?:-[a-z]+)?\s*\(\s*(\d+)\s*\)\s*(?:\.|;|,|$)/);
     if (pd) divisor = parseInt(pd[1], 10);
   }
+  if (divisor === null) {
+    // Number-word divisor with no parenthetical digits and no listed
+    // word ("by sixty.", "by eighteen."): any number-word numWord
+    // knows, read generally. The terminator guard matters: "by five
+    // (5) consecutive Plan Years" is an averaging period, not a
+    // divisor, so a word not followed by a terminator never matches.
+    var wd = low.match(/\bby\s+((?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:-(?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\s*(?:\.|;|,|$)/);
+    if (wd) divisor = numWord(wd[1]);
+  }
   var exclusions = [];
   var em = low.match(/(?:excluding|excludes?|shall not include|does not include)\s+([a-z][a-z, ]{2,80}?)(?:\.|;| and (?:any|all)|$)/);
   if (em) {
@@ -768,7 +924,7 @@ function parseAverageCompensation(text) {
     });
   }
   var lessThanPeriodRule = null;
-  var lm = t.match(/if (?:a participant has )?(?:completed )?less than\s+(?:\d+|five)\s*(?:\(\s*\d+\s*\))?\s+years?[^.]{0,160}/i);
+  var lm = t.match(new RegExp('if (?:a participant has )?(?:completed )?less than\\s+(?:' + NUM_ALT + ')\\s*(?:\\(\\s*\\d+\\s*\\))?\\s+years?[^.]{0,160}', 'i'));
   if (lm) lessThanPeriodRule = lm[0].replace(/\s+/g, ' ').trim();
   var partialYearRule = null;
   if (/partial(?:\s+plan)?\s+year[^.]{0,90}?annualiz/i.test(t) || /annualiz[^.]{0,60}?partial(?:\s+plan)?\s+year/i.test(t)) partialYearRule = 'partial yr annualized';
@@ -807,10 +963,15 @@ function averageCompensationValue(p) {
 // defaulted. Returns the percent as a number, or null.
 function qjsaPercent(text) {
   var t = String(text || '');
-  var m = t.match(/survivor (?:benefit|annuity)[^.]{0,140}?(?:equal to\s+)?(\d+|fifty|seventy-five|one hundred)\s*(?:%|percent)/i);
-  if (m) return numWord(m[1]);
-  m = t.match(/(\d+|fifty|seventy-five|one hundred)\s*(?:%|percent)\s+survivor/i);
-  if (m) return numWord(m[1]);
+  // The percent is read as written for the survivor benefit — digits
+  // ("50%") or words ("fifty percent", "seventy-five percent") with
+  // no parenthetical digits. A bare "Qualified Joint and Survivor
+  // Annuity" with no percentage returns null — no percentage is ever
+  // defaulted.
+  var m = t.match(new RegExp('survivor (?:benefit|annuity)[^.]{0,140}?(?:equal to\\s+)?((?:\\d+(?:\\.\\d+)?)|' + WORD_PERCENT_ALT + ')\\s*(?:%|percent)', 'i'));
+  if (m) { var p = /^\d/.test(m[1]) ? parseFloat(m[1]) : numWord(m[1]); if (p !== null) return p; }
+  m = t.match(new RegExp('((?:\\d+(?:\\.\\d+)?)|' + WORD_PERCENT_ALT + ')\\s*(?:%|percent)\\s+survivor', 'i'));
+  if (m) { var p2 = /^\d/.test(m[1]) ? parseFloat(m[1]) : numWord(m[1]); if (p2 !== null) return p2; }
   return null;
 }
 
@@ -832,11 +993,14 @@ function parseQpsa(text) {
   var pm = t.match(/\(\s*(\d+(?:\.\d+)?)\s*%\s*\)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i);
   if (pm) percent = parseFloat(pm[1]);
   else {
-    pm = t.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i);
-    if (pm) percent = parseFloat(pm[1]);
+    // Digits or words ("50 percent of ...", "fifty percent of ..."):
+    // a percent written only in words, with no parenthetical digits,
+    // is still a stated percent.
+    var pm2 = matchPercent(t, 'of\\s+(?:the\\s+)?(?:participant\'?s\\s+)?(?:accrued benefit|vested accrued benefit)');
+    if (pm2) percent = pm2.percent;
     else {
-      pm = t.match(/(?:equal to|amount equal to)\s+(\d+(?:\.\d+)?)\s*(?:%|percent)/i);
-      if (pm) percent = parseFloat(pm[1]);
+      var eq = t.match(/(?:equal to|amount equal to)\s+/i);
+      if (eq) { var pm3 = matchPercent(t.slice(eq.index + eq[0].length), ''); if (pm3) percent = pm3.percent; }
     }
   }
   var lumpSum = null;
@@ -873,19 +1037,36 @@ function qpsaValue(p) {
 function parseEmployeeContributions(text, kind) {
   var t = flat(String(text || ''));
   var low = t.toLowerCase();
-  var term = kind === 'mandatory'
-    ? /mandatory (employee |participant )?contributions?/i
-    : /voluntary (employee |participant )?contributions?/i;
-  if (!term.test(t)) return null;
-  // An employer-contribution sentence that merely sits next to the
-  // words ("benefits derived from Employer contributions ... failure
+  // The provision is named three ways, and all three are the same
+  // provision: the noun phrase ("Voluntary Employee Contributions",
+  // "Voluntary Contributions by Participants", "Mandatory Participant
+  // Contributions") and the verb phrase ("Employees may contribute
+  // voluntarily", "a Participant may elect to make voluntary
+  // contributions"). The verb form matters: "Employees may contribute
+  // voluntarily" IS a voluntary employee contribution provision, and
+  // "The Employer may contribute voluntarily" is NOT — the contributor
+  // is the Employer, not the employee. An employer-contribution
+  // sentence never reads as an employee contribution, so a sentence
+  // whose contributor is the Employer is refused even when it
+  // contains the word "voluntarily".
+  var nounRe = new RegExp(kind + ' (employee |participant )?contributions?', 'i');
+  // The adverb is "voluntarily" ("voluntar" + "ily", not "voluntary" +
+  // a suffix), so the verb form is matched on the stem.
+  var stem = kind.replace(/y$/, '');
+  var verbRe = new RegExp('\\b(employees?|participants?)\\b[^.]{0,60}?\\bcontribut\\w*\\b[^.]{0,40}?\\b' + stem + '\\w*', 'i');
+  if (!nounRe.test(t) && !verbRe.test(t)) return null;
+  // ("voluntarily" is "voluntar" + "ily", not "voluntary" + a suffix —
+  // a \bvoluntary\w* test misses it, and the same miss would let an
+  // employer-contribution sentence through the guard below.)
+  if (/employer[^.]{0,40}?\b(mandator|voluntar)\w*/i.test(t) && !/\b(employees?|participants?)\b/i.test(t)) return null;
+  // An employer-contribution sentence that merely sits next to the words ("benefits derived from Employer contributions ... failure
   // to make mandatory employee contributions") is about the employee
   // contribution — the term above is the gate, not the word
   // "employer". A sentence with ONLY employer contributions never
   // reaches here (no mandatory/voluntary term).
   var rate = null;
-  var rm = low.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:average\s+)?compensation/);
-  if (rm) rate = parseFloat(rm[1]);
+  var rm = matchPercent(low, 'of\\s+(?:average\\s+)?compensation');
+  if (rm) rate = rm.percent;
   var discontinued = /(discontinued|ceased|terminated|eliminated|no longer required|shall cease)/i.test(t);
   var discontinuedDate = discontinued ? parseDate(t) : null;
   var remainsAtDopt = /remain|still (?:held|in the plan)|retained|balances? (?:remain|are held)/i.test(t);
@@ -940,6 +1121,68 @@ function vestingProseSchedule(text) {
 // --- the rules ------------------------------------------------------------
 // Each rule: { field, na?: boolean, test(sent, ctx) -> {value, note?} | null }
 // ctx: { nlp, sentences, text, docName, docIndex }
+
+// Explicit-removal sentences (E02, general): "The Plan provides no
+// unreduced Early Retirement Pension", "The Plan does not provide a
+// disability pension", "No lump sum option is provided". A sentence
+// that explicitly states the plan provides no such provision IS
+// affirmative evidence for N/A — the provision is removed, not
+// silent — so it records an explicit naBasis (quoted sentence +
+// section), exactly like the other explicit N/A rules below. The
+// removal language is general ("provides no", "does not provide",
+// "shall/will not provide", "no ... is provided"); the provision is
+// named by the phrase table. The LONGEST matching phrase wins across
+// the whole table, so "provides no unreduced Early Retirement
+// Pension" removes only the unreduced benefit (item 8), never the
+// reduced one (item 9) whose phrase is a substring of it. A limit
+// is not a removal: "provides no lump sum in excess of $5,000"
+// states a cap, so a phrase followed by "in excess of / greater
+// than / exceeding / more than" does not count. A sentence that
+// removes two provisions at once records only the longest match;
+// the other stays missing for the human. This runs as a pre-pass
+// over the sentences (see scrapePlanText), before the rule loop.
+var EXPLICIT_REMOVAL = [
+  { field: 'earlyUnreducedAgeService', phrases: ['unreduced early retirement pension', 'unreduced early retirement benefit', 'unreduced early retirement'] },
+  { field: 'earlyReducedAgeService', phrases: ['early retirement pension', 'early retirement benefit'] },
+  { field: 'lateRetirement', phrases: ['late retirement benefit', 'postponed retirement benefit'] },
+  { field: 'disabilityEligibility', phrases: ['disability pension', 'disability retirement benefit', 'disability benefit'] },
+  { field: 'preRetirementDeathBenefit', phrases: ['qualified pre-retirement survivor annuity', 'pre-retirement death benefit', 'pre-retirement survivor annuity'] },
+  { field: 'postRetirementDeathBenefit', phrases: ['post-retirement death benefit', 'post-retirement survivor benefit'] },
+  { field: 'suspensionOfBenefits', phrases: ['suspension of benefits'] },
+  { field: 'consensualLumpSum', phrases: ['lump sum option', 'lump sum election', 'lump sum'] },
+  { field: 'transferProvisions', phrases: ['transfer of service', 'transfer of benefits', 'transfers'] },
+  { field: 'supplementalEligibility', phrases: ['supplemental benefit'] },
+  { field: 'supplementalAmount', phrases: ['supplemental benefit'] },
+  { field: 'supplementalDuration', phrases: ['supplemental benefit'] },
+  { field: 'shortServiceFactor', phrases: ['short service factor'] },
+];
+function explicitRemovalField(sent) {
+  var low = String(sent.lower || '');
+  var best = null; // {field, phrase, index}
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    entry.phrases.forEach(function (phrase) {
+      var esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var pats = [
+        '\\b(?:provides? no|does not provide|do not provide|shall not provide|will not provide|does not offer|provides? not)\\b[^.]{0,60}?\\b' + esc + '\\b',
+        '\\bno\\b[^.]{0,40}?\\b' + esc + '\\b[^.]{0,40}?\\bis (?:not )?provided\\b',
+      ];
+      pats.forEach(function (p) {
+        var m = low.match(new RegExp(p, 'i'));
+        if (!m) return;
+        // "provides no benefit except an unreduced early retirement
+        // pension" GRANTS the provision — an exception clause between
+        // the removal language and the phrase is not a removal.
+        if (/\bexcept\b|\bother than\b|\bunless\b/i.test(m[0])) return;
+        // A limit is not a removal: "no lump sum in excess of $5,000".
+        var after = low.slice(m.index + m[0].length, m.index + m[0].length + 40);
+        if (/in excess of|greater than|exceeding|more than|above/i.test(after)) return;
+        if (!best || phrase.length > best.phrase.length) best = { field: entry.field, phrase: phrase, index: m.index };
+      });
+    });
+  });
+  return best ? best.field : null;
+}
+
 var RULES = [
   // 1 Adoption date
   { field: 'adoptionDate', test: function (s) {
@@ -1014,10 +1257,14 @@ var RULES = [
     var age = null, yrs = null, hrs = null;
     var m = s.lower.match(/age\s+(\d+|twenty-one)/);
     if (m) age = numWord(m[1]);
-    m = s.lower.match(/(\d+|one|two)\s+years? of service/);
-    if (m) yrs = numWord(m[1]);
-    m = s.lower.match(/([\d,]+)\s+hours? of service/);
-    if (m) hrs = m[1];
+    // The years are read generally (v0.9.0): digits, a number-word
+    // with parenthetical digits, or a number-word alone, with any
+    // service qualifier — "one (1) Year of Eligibility Service" is
+    // one year of service, not just the age. All three conditions
+    // (age, years, hours) are kept: dropping any one of them changes
+    // who is eligible.
+    yrs = yearsOfServiceValue(s.lower);
+    hrs = hoursOfServiceNumber(s.lower);
     // Blond §3.01: eligible on first Entry Date after first Hour of Service.
     if (age === null && yrs === null && hrs === null && /first (earned an )?hour of service/i.test(s.lower)) return { value: '1 hr service' };
     // St. Rose §3.1(b): age 21 + a 12-month period of employment.
@@ -1030,13 +1277,26 @@ var RULES = [
     var parts = [];
     if (age !== null) parts.push('Age ' + age);
     if (yrs !== null) parts.push(yrs + ' yr service');
-    if (hrs !== null) parts.push('(' + hrs + ' hrs)');
+    if (hrs !== null) parts.push('(' + hrs.toLocaleString('en-US') + ' hrs)');
     return { value: parts.join('; ') };
   } },
-  // 5 Participation date
+  // 5 Participation date — the wording class is the provision (defect 2,
+  // same as items 7 and 10): "coincident with", "next following" and
+  // "coincident with or next following" are three different entry
+  // rules, never collapsed into one "1st day of month after
+  // eligibility". The value keeps the class verbatim; `structured`
+  // carries the classified wording (`wordingClass`) + the phrase as
+  // written. A plan that says only "coincident with" does not say
+  // "next following", and the scraper must not pretend it does.
   { field: 'participationDate', test: function (s) {
-    if (/first day of the (calendar )?month (coincident with or )?next following/i.test(s.text) && /participat|eligib/i.test(s.lower)) {
-      return { value: '1st day of month after eligibility' };
+    if (/participat|eligib/i.test(s.lower)) {
+      var kind = firstDayRuleKind(s.text);
+      if (kind) {
+        var wording = kind.cls === 'coincident' ? '1st day of month coincident with eligibility'
+          : (kind.cls === 'nextFollowing' ? '1st day of month next following eligibility'
+            : '1st day of month coincident with or next following eligibility');
+        return { value: wording, structured: { wordingClass: kind.cls, wording: kind.phrase } };
+      }
     }
     // Blond §3.01: first Entry Date after first Hour of Service.
     if (/first entry date/i.test(s.lower) && /hour of service|eligible/i.test(s.lower)) {
@@ -1071,7 +1331,7 @@ var RULES = [
   // (no "or" / "later of" marker) and reads as before.
   { field: 'normalRetirementAgeService', test: function (s) {
     if (!/normal retirement (age|date)|normal retirement benefit/i.test(s.lower)) return null;
-    if (/early|deferred|disability|reduced|reduction|commences prior/i.test(s.lower)) return null;
+    if (/early|deferred|disability|commences prior/i.test(s.lower) || hasReductionWord(s.lower)) return null;
     // A payment-timing sentence is not the Normal Retirement Age:
     // "no payment shall be made ... prior to the later of his Normal
     // Retirement Age or Age sixty (60)" (Blond §6.09), "Payment of
@@ -1144,11 +1404,15 @@ var RULES = [
         : '1st day of month coincident with or next following ');
     return { value: wording + ref, structured: { wordingClass: kind.cls, wording: kind.phrase } };
   } },
-  // 8 Early unreduced
+  // 8 Early unreduced — the guard must not read "unreduced" as a
+  // reduction (E02): "unreduced" contains "reduced", so a bare
+  // /reduced/ test rejects every unreduced sentence before the rule
+  // can fire. The trigger is any unreduced phrasing ("unreduced",
+  // "without reduction", "no reduction", "not reduced", "subsidized").
   { field: 'earlyUnreducedAgeService', test: function (s) {
     if (!/early retirement/i.test(s.lower) && !/early retirement/i.test(s.sectionText)) return null;
-    if (/reduced|reduction/i.test(s.lower)) return null;
-    if (/unreduced/i.test(s.lower)) {
+    if (hasReductionWord(s.lower)) return null;
+    if (/unreduced|without reduction|no reduction|not reduced|subsidized/i.test(s.lower)) {
       var v = ageServiceValue(s); return v ? { value: v } : null;
     }
     return null;
@@ -1159,6 +1423,10 @@ var RULES = [
     // A reduction sentence ("reduced by 1/15 … before age 65") is not an
     // eligibility sentence — it would give a false "Age 65" candidate.
     if (/reduced by|reduction/i.test(s.lower)) return null;
+    // And an unreduced sentence is not a reduced benefit either: it
+    // states no reduction ("unreduced", "without reduction"), so it
+    // belongs to item 8, never to item 9.
+    if (/unreduced|without reduction|no reduction|not reduced|subsidized/i.test(s.lower)) return null;
     var v = ageServiceValue(s);
     if (v) return { value: v };
     return null;
@@ -1185,8 +1453,18 @@ var RULES = [
   // the plan's Normal Retirement Age in the post-pass (exactly one
   // evidenced age), never from a hardcoded 65. A deferred-vested
   // sentence with no readable age or service is not a value.
+  // A sentence that states a provision only for a top-heavy year
+  // ("eligible for a Deferred Vested Pension if ... terminated in a
+  // Plan Year in which the Plan is a Top-Heavy Plan", St. Rose
+  // §6.2(c)) is the top-heavy minimum rule, not the general
+  // deferred-vested rule — a conditional variant is not the general
+  // provision (same principle as the top-heavy conditional in
+  // SCRAPER_PATTERNS.md: it returns nothing for the general item).
+  // Without this guard the top-heavy 2-year rule rivals the general
+  // 5-year rule and the field reads ambiguous.
   { field: 'deferredVestedNormalAgeService', test: function (s) {
     if (!/deferred vested/i.test(s.lower)) return null;
+    if (/top-heavy|top heavy/i.test(s.lower)) return null;
     var v = ageServiceValue(s);
     if (v) return { value: v };
     return null;
@@ -1194,6 +1472,7 @@ var RULES = [
   { field: 'deferredVestedEarlyAgeService', test: function (s) {
     if (!/deferred vested/i.test(s.lower)) return null;
     if (!/early/i.test(s.lower)) return null;
+    if (/top-heavy|top heavy/i.test(s.lower)) return null;
     var v = ageServiceValue(s);
     return v ? { value: v } : null;
   } },
@@ -1221,9 +1500,7 @@ var RULES = [
     // Hours-of-service crediting sentences mention disability too ("hours
     // credited during disability leave") — they are not an eligibility rule.
     if (!/eligible|pension|benefit|retirement/i.test(s.lower)) return null;
-    var yrs = null;
-    var m = s.lower.match(/(\d+|ten)\s*(?:\(\d+\)\s*)?(?:or more\s+)?years? of (?:credited |vesting |benefit )?service/);
-    if (m) yrs = numWord(m[1]);
+    var yrs = yearsOfServiceValue(s.lower);
     // "has attained age 40" in the same sentence (Blond §4.04).
     var am = s.lower.match(/attained age\s+(\d+|forty)/);
     if (am) {
@@ -1270,14 +1547,48 @@ var RULES = [
   // own subject terms).
   { field: 'vestingService', test: function (s) {
     if (!/vesting service/i.test(s.lower)) return null;
+    // A benefit-eligibility sentence ("completed ten (10) Years of
+    // Vesting Service shall be eligible for an Early Retirement
+    // Pension") states a threshold FOR that pension, not what counts
+    // as a year of service — the crediting rule is read from
+    // definition sentences ("Year of Vesting Service shall mean ...",
+    // "Vesting Service shall be credited ..."), never from an
+    // eligibility threshold. Without this guard the eligibility
+    // sentence rivals the definition and the field reads ambiguous.
+    if (/\beligible for\b[^.]{0,60}?\b(early|normal|disability|deferred|late)?\s*(retirement|pension|benefit)/i.test(s.lower)) return null;
+    // An eligibility-conditions list ("(b) Completed fifteen (15)
+    // Years of Credited Service; or (c) Completed ten (10) Years of
+    // Vesting Service") lists alternative thresholds FOR a benefit —
+    // the "eligible for" is in the sentence before the list, so the
+    // guard above cannot see it. Two or more completed-service
+    // thresholds in one sentence is such a list, never the crediting
+    // rule: refuse it, so neither threshold rivals the definition.
+    var thresholds = (s.lower.match(/completed[^.]{0,60}?years? of (?:eligibility |participation |credited |vesting |benefit )?service/gi) || []).length;
+    if (thresholds >= 2) return null;
     // A schedule sentence ("20 percent vested with 3 years of Vesting
-    // Service") states the vested percentage by years — it is read by
-    // the schedule rule, not as the service-crediting rule.
-    if (/\d+\s*(?:%|percent)\s+vested with/i.test(s.lower)) return null;
+    // Service", "100 percent vested after five Years of Vesting
+    // Service", "zero percent vested with less than 5 years") states
+    // the vested percentage by years — it is read by the schedule
+    // rule, not as the service-crediting rule.
+    if (/(?:%|percent)[^.]{0,20}?vested/i.test(s.lower)) return null;
     var h = hoursValue(s);
     if (h) return { value: h, structured: { serviceKind: 'vesting', basis: 'hours', hoursThreshold: parseInt(h.replace(/,/g, ''), 10) || null } };
-    var m = s.lower.match(/(\d+|five|ten)\s+years? of vesting service/);
-    if (m) return { value: numWord(m[1]) + ' yrs vesting svc', structured: { serviceKind: 'vesting', basis: 'years', years: numWord(m[1]) } };
+    // The years reading must come from a definition/crediting
+    // sentence ("Year of Vesting Service shall mean ...", "Vesting
+    // Service shall be credited ...", "credited with ... Years of
+    // Vesting Service") — never from a threshold a participant must
+    // satisfy or had ("had at least ten (10) Years of Vesting
+    // Service" in a grandfather clause, Blond §7.02(d)). A threshold
+    // is not the crediting rule: hours thresholds agree with the
+    // definition by construction (the same 1,000-hour standard), but
+    // a years threshold (10) rivals the hours definition and reads
+    // ambiguous. The definition language is what separates them.
+    if (!/\bshall mean\b|\bmeans\b|\bshall be credited\b|\bcredited with\b|\bis credited\b|\bcredit\w*\b|\bmeasured\b/i.test(s.lower)) return null;
+    // The years must attach to Vesting Service: "fifteen (15) Years
+    // of Credited Service" in the same sentence is credited-service
+    // years, not vesting years.
+    var vy = yearsOfServiceValue(s.lower, 'vesting');
+    if (vy !== null) return { value: vy + ' yrs vesting svc', structured: { serviceKind: 'vesting', basis: 'years', years: vy } };
     return null;
   } },
   // 16b Vesting service — "Vested Percentage, based on completed years of
@@ -1344,10 +1655,10 @@ var RULES = [
   { field: 'accrualFactor', test: function (s) {
     if (!/accrual factor|accrued benefit/i.test(s.lower)) return null;
     if (/short service factor/i.test(s.lower)) return null;
-    var m = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+per year/i);
-    if (m) return { value: m[1] + '% per yr benefit svc', structured: { percent: parseFloat(m[1]), perYear: true } };
-    m = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:average\s+)?(?:monthly\s+)?compensation/);
-    if (m) return { value: m[1] + '% per yr benefit svc', structured: { percent: parseFloat(m[1]), perYear: true } };
+    var pm = matchPercent(s.lower, 'per year');
+    if (pm) return { value: pm.percent + '% per yr benefit svc', structured: { percent: pm.percent, perYear: true } };
+    pm = matchPercent(s.lower, 'of\\s+(?:average\\s+)?(?:monthly\\s+)?compensation');
+    if (pm) return { value: pm.percent + '% per yr benefit svc', structured: { percent: pm.percent, perYear: true } };
     return null;
   } },
   // 20b Accrual factor — the benefit-formula sentence itself ("1% of Average
@@ -1356,8 +1667,8 @@ var RULES = [
   { field: 'accrualFactor', test: function (s) {
     if (!/normal retirement pension|amount of benefit|retirement benefit/i.test(s.sectionText)) return null;
     if (/short service factor/i.test(s.lower)) return null;
-    var m = s.lower.match(/(?:\(\s*)?(\d+(?:\.\d+)?)\s*(?:%|percent)\)?\s+of\s+(?:his\s+|her\s+|the\s+)?(?:average\s+)?(?:monthly\s+)?compensation\s+multiplied by\s+(?:his\s+|her\s+|the\s+)?(?:years? of\s+)?(?:benefit\s+)?service/i);
-    if (m) return { value: numWord(m[1]) + '% per yr benefit svc', structured: { percent: numWord(m[1]), perYear: true } };
+    var m = s.lower.match(new RegExp('(?:\\(\\s*)?((?:\\d+(?:\\.\\d+)?)|' + WORD_PERCENT_ALT + ')\\s*(?:%|percent)\\)?\\s+of\\s+(?:his\\s+|her\\s+|the\\s+)?(?:average\\s+)?(?:monthly\\s+)?compensation\\s+multiplied by\\s+(?:his\\s+|her\\s+|the\\s+)?(?:years? of\\s+)?(?:benefit\\s+)?service', 'i'));
+    if (m) { var pct = /^\d/.test(m[1]) ? parseFloat(m[1]) : numWord(m[1]); if (pct !== null) return { value: pct + '% per yr benefit svc', structured: { percent: pct, perYear: true } }; }
     return null;
   } },
   // 21 Short service factor — defect 3: the SSF is its own factor, not
@@ -1797,7 +2108,12 @@ var RULES = [
     if (!p) return null;
     if (p.discontinued) return { value: employeeContributionsValue(p), structured: p };
     if (p.neverRequired) return { value: 'No voluntary EEC', structured: p };
-    if (/permitted|allowed|may (be )?made|may (elect to )?make|may elect|are eligible/i.test(s.lower)) {
+    // The permission verbs, in noun or verb form: "Voluntary
+    // Contributions are permitted", "Employees may contribute
+    // voluntarily", "a Participant may elect to make Voluntary
+    // Contributions". An employer-contribution sentence never reaches
+    // here (parseEmployeeContributions refuses it).
+    if (/permitted|allowed|may (be )?made|may (elect to )?(make|contribute)|may elect|are eligible|contribute voluntarily/i.test(s.lower)) {
       return { value: p.rate !== null ? 'Voluntary EEC ' + p.rate + '% of comp' : 'Voluntary EEC per plan', structured: p };
     }
     return null;
@@ -1858,8 +2174,8 @@ var RULES = [
   } },
   { field: 'topHeavyMinimumFormula', na: true, test: function (s) {
     if (/top-heavy minimum benefit/i.test(s.lower)) {
-      var m = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of/);
-      return { value: m ? 'Top-heavy min ' + m[1] + '%' : 'Top-heavy min per plan' };
+      var pm = matchPercent(s.lower, 'of');
+      return { value: pm ? 'Top-heavy min ' + pm.percent + '%' : 'Top-heavy min per plan' };
     }
     return null;
   } },
@@ -2032,10 +2348,20 @@ var BLOCK_RULES = [
       var pctStated = null;
       fb.split(/(?<=[.!?])\s+/).forEach(function (s) {
         if (!/qpsa|qualified pre-retirement survivor annuity/i.test(s)) return;
-        var pm = s.match(/\(\s*(\d+(?:\.\d+)?)\s*%\s*\)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i) ||
-          s.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i) ||
-          s.match(/(?:equal to|amount equal to)\s+(\d+(?:\.\d+)?)\s*(?:%|percent)/i);
-        if (pm) pctStated = parseFloat(pm[1]);
+        // Parenthetical digit percent ("fifty percent (50%) of the
+        // Participant's Accrued Benefit"): the digits sit in parens
+        // after the word percent, so the plain pattern misses it.
+        var pm = s.match(/\(\s*(\d+(?:\.\d+)?)\s*%\s*\)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i);
+        if (pm) { pctStated = parseFloat(pm[1]); return; }
+        // Digits or words ("50 percent of ...", "fifty percent of
+        // ..."): the same general percent reader as parseQpsa — a
+        // percent written only in words, with no parenthetical
+        // digits, is still a stated percent. Never the QJSA's number:
+        // the percent must be followed by "of ... Accrued Benefit".
+        var pm2 = matchPercent(s, 'of\\s+(?:the\\s+)?(?:participant\'?s\\s+)?(?:accrued benefit|vested accrued benefit)');
+        if (pm2) { pctStated = pm2.percent; return; }
+        var eq = s.match(/(?:equal to|amount equal to)\s+/i);
+        if (eq) { var pm3 = matchPercent(s.slice(eq.index + eq[0].length), ''); if (pm3) pctStated = pm3.percent; }
       });
       q.percent = pctStated; q.percentStated = pctStated !== null;
       var sec = (b.match(/^\s*(\d+\.\d+)/) || [])[1] || '7.02';
@@ -2669,14 +2995,38 @@ function scrapePlanText(text, opts) {
     });
   });
   var candidates = {}; // field -> [{value, sentence}]
-  var naHits = {}; // field -> sentence (explicit "no such provision")
+  var naHits = {}; // field -> {sentence, basis, auditText} (explicit "no such provision" sentence, or a document-search N/A)
+  // Explicit-removal pre-pass (E02): a sentence that states the plan
+  // provides no such provision records an explicit N/A for exactly
+  // the provision its longest phrase names — before any rule runs,
+  // so a later explicit N/A rule for the same field cannot overwrite
+  // it with a weaker reading. A present value in the same document
+  // still wins at assembly (candidates beat naHits).
+  sentences.forEach(function (sent) {
+    var removedField = explicitRemovalField(sent);
+    if (!removedField || naHits[removedField]) return;
+    naHits[removedField] = {
+      sentence: sent,
+      basis: { kind: 'explicit', text: sent.text, section: sent.section || null, documentTypeEstablished: true },
+      auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+    };
+  });
   RULES.forEach(function (rule) {
     sentences.forEach(function (sent) {
       var r = null;
       try { r = rule.test(sent, { nlp: nlp, sentences: sentences, text: cleaned }); } catch (e) { r = null; }
       if (!r) return;
       if (r.value === 'N/A' && rule.na) {
-        if (!naHits[rule.field]) naHits[rule.field] = sent;
+        // An explicit "no such provision" sentence IS affirmative
+        // evidence — but only when the sentence is kept. The basis is
+        // the sentence itself (text + section), recorded on naBasis so
+        // the final-publication gate can check it; the old code threw
+        // the sentence away and left a bare audit line.
+        if (!naHits[rule.field]) naHits[rule.field] = {
+          sentence: sent,
+          basis: { kind: 'explicit', text: sent.text, section: sent.section || null, documentTypeEstablished: true },
+          auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+        };
         return;
       }
       if (!candidates[rule.field]) candidates[rule.field] = [];
@@ -2782,7 +3132,10 @@ function scrapePlanText(text, opts) {
   // deferred-vested sentence as its audit trail.
   if (!candidates.deferredVestedNormalAgeService && nraAge !== null) {
     for (var di = 0; di < sentences.length; di++) {
-      if (/deferred vested/i.test(sentences[di].lower)) {
+      // A top-heavy-conditioned sentence is the top-heavy minimum
+      // rule, not the general deferred-vested rule (see the item-11
+      // rule guard above) — never the inference's evidence either.
+      if (/deferred vested/i.test(sentences[di].lower) && !/top-heavy|top heavy/i.test(sentences[di].lower)) {
         candidates.deferredVestedNormalAgeService = [{
           value: 'Age ' + nraAge,
           note: 'Inferred: deferred vested pension commences at Normal Retirement Age; the plan states no separate deferred-vested age.',
@@ -2827,16 +3180,65 @@ function scrapePlanText(text, opts) {
   }
   inferStartDate('normalRetirementStartDate', /normal retirement date/, nraAge, 'Normal Retirement Date');
   inferStartDate('earlyRetirementStartDate', /early retirement date/, eraAge, 'Early Retirement Date');
-  // Document-level N/A: when a whole provision GROUP is absent from the
-  // document, the honest answer is notApplicable, not missing. Only groups
-  // whose trigger terms are entirely absent qualify; a single stray mention
-  // keeps the item missing so a human can judge it.
+  // Document-level N/A: when a whole provision GROUP is absent from
+  // the document, the honest answer is notApplicable, not missing —
+  // but ONLY on two conditions, both enforced here at the root (P0-3):
+  // (1) the document must be a FULL plan document or restatement.
+  // Amendment silence is never N/A (REVIEW_VALIDATION §A): an
+  // amendment states only what it changes, so its silence proves
+  // nothing about the plan. When the document type is not established
+  // the claim is still recorded, but its basis is marked insufficient
+  // (documentTypeEstablished: false) — the reconciliation layer
+  // downgrades it and the final gate blocks it until a reviewer
+  // confirms the document type. (2) No RELATED term may appear
+  // anywhere in the document: a provision named differently ("after-
+  // tax contributions" for voluntary employee contributions, any
+  // "lump sum" for a participant-elected lump sum, any "transfer"
+  // for a transfer provision) means the provision may exist under
+  // another name — the honest answer is missing, for the human to
+  // judge, never N/A. The related term must NAME THE PROVISION
+  // itself — a bare stem anywhere in the document does not count.
+  // A bare word in unrelated boilerplate proves nothing: "majority"
+  // in "reaching the age of majority" is not a majority owner,
+  // "voluntary" in "voluntary or involuntary" (anti-alienation) is
+  // not a voluntary contribution, "integration" in a Form 5300
+  // question is not an integrated formula, "supplemental" in
+  // "supplemental application form" is not a supplemental benefit,
+  // "lump sum" in an actuarial-equivalence definition or an
+  // automatic cash-out is not a participant-elected lump sum, and
+  // "re-employment" in a re-employment definition is not a
+  // suspension provision. Each guard below is therefore a provision
+  // phrase (two or more content words naming the provision), never
+  // a bare stem. The basis records exactly which terms were
+  // searched, so the claim is checkable.
   var docLower = cleaned.toLowerCase();
-  function docNa(field, auditText) {
-    if (!candidates[field] && !blockCandidates[field] && !naHits[field]) {
-      naHits[field] = makeSentence('', null, '', 0);
-      naHits[field]._docAudit = auditText;
-    }
+  var docType = (opts && opts.documentType) ? String(opts.documentType).toLowerCase() : null;
+  var isFullDoc = docType !== null && ['full plan document', 'restatement', 'adoption agreement', 'prototype plan document'].indexOf(docType) >= 0;
+  var isPartialDoc = docType !== null && ['amendment', 'spd', 'avr', 'cba', 'minutes', 'other'].indexOf(docType) >= 0;
+  // Related terms are tested against statements only, never questions:
+  // a question asks whether a provision exists ("does the plan allow
+  // voluntary deductible employee contributions?", Form 5300 Q13) —
+  // it never states the provision. The provision phrase in a question
+  // therefore does not block the N/A; the exact-name trigger above
+  // still runs on the full text, so a question naming the provision
+  // exactly still yields missing for the human to judge.
+  var docStatementsLower = sentences.filter(function (s) {
+    // A question ends with "?" — sometimes followed by a stray "."
+    // in OCR text ("...contributions? ."), so the trailing punctuation
+    // after the "?" is ignored.
+    return !/\?\s*[.!?]?\s*$/.test(String(s.text || '').trim());
+  }).map(function (s) { return s.text; }).join('\n').toLowerCase();
+  function docNa(field, auditText, searchTerms, relatedTerms) {
+    if (candidates[field] || blockCandidates[field] || naHits[field]) return;
+    if (isPartialDoc) return;
+    if (relatedTerms && relatedTerms.test(docStatementsLower)) return;
+    var basisText = 'D1: no provision — ' + auditText.slice(4) + ' (full-document search for ' + searchTerms + ' — none found' +
+      (isFullDoc ? '' : '; document type not established — confirm this is a full plan document before relying on this N/A') + ')';
+    naHits[field] = {
+      sentence: makeSentence('', null, '', 0),
+      basis: { kind: 'documentSearch', text: basisText, section: null, documentTypeEstablished: isFullDoc },
+      auditText: basisText,
+    };
   }
   // "cash balances" in a trustee investment power (Blond §15.07(f): "keep
   // such portion of the Trust Fund in cash or cash balances") is not a
@@ -2844,26 +3246,68 @@ function scrapePlanText(text, opts) {
   if (!/\bcash balance (plan|account|benefit)\b|\bcash-balance\b|hypothetical account/i.test(docLower)) {
     ['cashBalanceInitialBalance', 'cashBalanceBenefitCredit', 'cashBalanceInterestCredit',
      'cashBalanceInterestTiming', 'cashBalanceAnnuityConversionFactor',
-     'cashBalanceAnnuityConversionMethod'].forEach(function (f) { docNa(f, 'D1: no cash-balance provision'); });
+     'cashBalanceAnnuityConversionMethod'].forEach(function (f) { docNa(f, 'D1: no cash-balance provision', "'cash balance plan', 'cash-balance', 'hypothetical account'", /\bcash balance\b|\bhypothetical\b|\bpay credit\b|\binterest credit\b/i); });
   }
   if (!/supplemental benefit|qsupp/i.test(docLower)) {
     // "Social Security supplement" in Blond §11.01 is a 415 restriction,
     // not a supplemental benefit provision — it does not block N/A.
-    ['supplementalEligibility', 'supplementalAmount', 'supplementalDuration'].forEach(function (f) { docNa(f, 'D1: no supplemental-benefit provision'); });
+    // Bare "supplemental" does not block either: St. Rose carries a
+    // "supplemental application form" (Form 5300 title), not a
+    // supplemental benefit. Only the provision phrase counts.
+    ['supplementalEligibility', 'supplementalAmount', 'supplementalDuration'].forEach(function (f) { docNa(f, 'D1: no supplemental-benefit provision', "'supplemental benefit', 'QSUPP'", /\bsupplemental benefit\b|\bqsupp\b/i); });
   }
-  if (!/covered compensation/i.test(docLower)) docNa('coveredCompensationIntegrated', 'D1: no covered compensation');
-  if (!/primary insurance amount|pia offset/i.test(docLower)) docNa('piaOffset', 'D1: no PIA offset');
-  if (!/majority owner/i.test(docLower)) docNa('majorityOwners', 'D1: no majority-owner names');
-  if (!/suspend/i.test(docLower)) docNa('suspensionOfBenefits', 'D1: no suspension provision');
-  if (!/\bunreduced\b/i.test(docLower)) docNa('earlyUnreducedAgeService', 'D1: no unreduced early retirement');
-  if (!/voluntary (employee )?contributions?/i.test(docLower)) docNa('voluntaryEEC', 'D1: no voluntary EEC provision');
-  if (!/short service/i.test(docLower)) docNa('shortServiceFactor', 'D1: no short-service factor');
-  // A plan with lump sums but no participant-elected ("consensual") lump
-  // sum has no item-59 provision (St. Rose: only a Committee-directed
-  // <$3,500 cash-out and lump-sum equivalence in §2(b)).
-  if (!/elect (a )?lump sum|lump sum.*elect/i.test(docLower)) docNa('consensualLumpSum', 'D1: no consensual lump-sum election');
+  // "integration" in St. Rose is a Form 5300 question ("is this plan
+  // integrated with social security?"), and in Blond it is a
+  // controlled-group sentence ("more than one qualified retirement
+  // plan that is integrated with social security", "in each such
+  // integrated plan") — about other plans in the group, not this
+  // plan's benefit formula. Only a statement that THIS plan is
+  // integrated, or that the integrated formula/benefit is this
+  // plan's, blocks the N/A.
+  if (!/covered compensation/i.test(docLower)) docNa('coveredCompensationIntegrated', 'D1: no covered compensation', "'covered compensation'", /\bcovered comp(ensation)?\b|\b(this|the) plan is integrat\w*\b|\bthe integrated (retirement )?(benefit|formula|plan)\b/i);
+  if (!/primary insurance amount|pia offset/i.test(docLower)) docNa('piaOffset', 'D1: no PIA offset', "'primary insurance amount', 'PIA offset'", /\bpia\b|\bsocial security\b[^.]{0,40}\boffset\b|\boffset\b[^.]{0,40}\bsocial security\b/i);
+  // "majority" alone is the age of majority ("reaching majority") or a
+  // majority vote — not a majority owner. Only the owner phrase counts.
+  if (!/majority owner/i.test(docLower)) docNa('majorityOwners', 'D1: no majority-owner names', "'majority owner'", /\bmajority (owner|shareholder|stockholder)\b/i);
+  // "re-employment" alone is a definition (§1.51 "re-employment
+  // commencement date"), not a suspension provision. A suspension
+  // phrase counts — unless it is a cross-reference to the Code
+  // ("suspension of benefits under Code section 411(a)(3)(B)",
+  // Blond vesting protection), which cites the statute, not a
+  // provision of this plan.
+  if (!/suspend/i.test(docLower)) docNa('suspensionOfBenefits', 'D1: no suspension provision', "'suspend'", /\bsuspension of (benefits?|pensions?|payments?)\b(?!\s+under\s+(code|irc)\b)/i);
+  // "no reduction" must be about the RETIREMENT benefit, not about
+  // vested benefits generally: Blond §20.06 says "no reduction in
+  // vested benefits may occur in the event the Plan's status as
+  // Top-Heavy changes" — a top-heavy vesting protection, not an
+  // unreduced early retirement benefit. The reduction-free phrase
+  // therefore counts only with "early" / "retire..." within 50
+  // characters either side (the section heading counts: it is the
+  // sentence before, joined by a line break).
+  if (!/\bunreduced\b/i.test(docLower)) docNa('earlyUnreducedAgeService', 'D1: no unreduced early retirement', "'unreduced'", /\b(early|retire\w*)\b[^.]{0,50}?\b(without reduction|no reduction|subsidized)\b|\b(without reduction|no reduction|subsidized)\b[^.]{0,50}?\b(early|retire\w*)\b/i);
+  // "voluntary" alone is anti-alienation boilerplate ("voluntary or
+  // involuntary" assignment) or withholding ("voluntary withholding")
+  // — not a voluntary contribution. The provision phrase needs
+  // "contribution" near "voluntary", or an after-tax / participant
+  // contribution naming.
+  if (!/voluntary (employee )?contributions?/i.test(docLower)) docNa('voluntaryEEC', 'D1: no voluntary EEC provision', "'voluntary (employee) contributions'", /\bvoluntar\w*\b[^.]{0,60}?contribution|\bcontribution[^.]{0,60}?\bvoluntar\w*\b|\bafter-tax\b|\bafter tax\b|\bparticipant contribution/i);
+  if (!/short service/i.test(docLower)) docNa('shortServiceFactor', 'D1: no short-service factor', "'short service'", /\bssf\b/i);
+  // A lump sum mentioned as a payment form or an automatic cash-out
+  // is not a participant-elected ("consensual") lump sum: St. Rose
+  // §2(b) states lump-sum equivalence, Blond §6.04 states an
+  // automatic cash-out — neither is an election. A beneficiary's
+  // election is not the participant's either: Blond §6.04 lets "a
+  // beneficiary or surviving spouse ... elect to receive his benefits
+  // as a single lump sum payment" — a death-benefit form, not the
+  // participant's consensual lump sum. A CAPPED lump sum ("provides
+  // no lump sum in excess of $5,000") still names lump sums the plan
+  // pays, so it blocks the N/A too — the participant-elected lump
+  // sum may exist under the cap, for the human to judge. Only a
+  // lump-sum option / election, or a PARTICIPANT's election of a
+  // lump sum, blocks the N/A (v0.8.0).
+  if (!/elect (a )?lump sum|lump sum.*elect/i.test(docLower)) docNa('consensualLumpSum', 'D1: no consensual lump-sum election', "'elect a lump sum', 'lump sum election'", /\blump[ -]sum (option|election)\b|\blump[ -]sum\b[^.]{0,30}?\b(in excess of|greater than|exceeding|more than|above)\b|\b(participant|employee)\b[^.]{0,25}?\belect\w*\b[^.]{0,45}?\blump[ -]sum\b|\blump[ -]sum\b[^.]{0,45}?\belect\w*\b[^.]{0,25}?\bby (a |the )?(participant|employee)\b/i);
   if (!/transfer of (service|benefits|employment)|transfer.*participant/i.test(docLower) && !/no transfers?/i.test(docLower)) {
-    docNa('transferProvisions', 'D1: no participant transfer provision');
+    docNa('transferProvisions', 'D1: no participant transfer provision', "'transfer of service/benefits', 'no transfers'", /\btransfer\w*\b/i);
   }
   if (!/other service/i.test(docLower) && !/years? of participation/i.test(docLower)) {
     // No other service type is defined: the R5 row is "None".
@@ -2948,7 +3392,32 @@ function scrapePlanText(text, opts) {
     }
     if (cands.length === 0) {
       if (naHits[field]) {
-        provisions[field] = { status: 'notApplicable', value: 'N/A', citation: null, note: null, audit: [naHits[field]._docAudit || (docCode + ': no provision')], sourceText: null, operativeText: null, normalized: null };
+        // An N/A answer is only as good as its basis. An explicit
+        // sentence ("The Plan is not a Cash Balance Plan") carries
+        // its text, section and citation; a document-search N/A
+        // carries the search statement, and — when the document type
+        // is established — affirmativeEvidence so reconciliation
+        // treats it as evidenced. A document-search N/A whose
+        // document type is NOT established carries NO
+        // affirmativeEvidence and NO operative text: reconciliation
+        // downgrades it (the governing rule carries forward, or the
+        // item falls back to missing) and the final-publication gate
+        // blocks it until a reviewer confirms the document type.
+        var hit = naHits[field];
+        var explicit = hit.basis && hit.basis.kind === 'explicit';
+        var established = hit.basis && hit.basis.documentTypeEstablished === true;
+        var hitPg = hit.sentence.page;
+        if ((hitPg === null || hitPg === undefined) && hit.sentence.section) hitPg = sectionPage(hit.sentence.section);
+        provisions[field] = { status: 'notApplicable', value: 'N/A',
+          citation: explicit ? { document: docName, page: (hitPg === undefined || hitPg === null) ? null : hitPg,
+            section: hit.sentence.section, text: hit.sentence.text,
+            imageViewerDocumentNumber: opts.imageViewerDocumentNumber || null,
+            effectiveDate: opts.effectiveDate || null } : null, note: null,
+          audit: [hit.auditText || (docCode + ': no provision')],
+          sourceText: explicit ? hit.sentence.text : null,
+          operativeText: explicit ? hit.sentence.text : (established ? hit.basis.text : null),
+          normalized: (explicit || established) ? { affirmativeEvidence: explicit ? hit.sentence.text : hit.basis.text } : null,
+          naBasis: hit.basis || null };
       } else {
         provisions[field] = { status: 'missing', value: null, citation: null, note: null, audit: ['stub: no text read'], sourceText: null, operativeText: null, normalized: null };
       }
@@ -3035,6 +3504,9 @@ if (typeof module !== 'undefined' && module.exports) {
     vestingScheduleRows: vestingScheduleRows, conditionPhrases: conditionPhrases,
     wordFraction: wordFraction, firstDayRuleKind: firstDayRuleKind, qjsaPercent: qjsaPercent,
     sectionBlocks: sectionBlocks, vestingProseSchedule: vestingProseSchedule,
+    hasDocumentedNaBasis: hasDocumentedNaBasis,
+    yearsOfServiceValue: yearsOfServiceValue, hoursOfServiceNumber: hoursOfServiceNumber,
+    matchPercent: matchPercent, readPercent: readPercent, hasReductionWord: hasReductionWord,
   };
 }
 if (typeof globalThis !== 'undefined') {
@@ -3053,5 +3525,8 @@ if (typeof globalThis !== 'undefined') {
     vestingScheduleRows: vestingScheduleRows, conditionPhrases: conditionPhrases,
     wordFraction: wordFraction, firstDayRuleKind: firstDayRuleKind, qjsaPercent: qjsaPercent,
     sectionBlocks: sectionBlocks, vestingProseSchedule: vestingProseSchedule,
+    hasDocumentedNaBasis: hasDocumentedNaBasis,
+    yearsOfServiceValue: yearsOfServiceValue, hoursOfServiceNumber: hoursOfServiceNumber,
+    matchPercent: matchPercent, readPercent: readPercent, hasReductionWord: hasReductionWord,
   };
 }

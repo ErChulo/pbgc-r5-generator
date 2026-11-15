@@ -17,8 +17,8 @@
  *     present pair
  *  6. per-item Approve records source 'explicit'; edit save resets the
  *     approval to pending and re-opens a final document to draft
- *  7. citation verification toggle: records the check, never resets the
- *     approval, never clears generated state
+ *  7b. edit-form citation-section repair (v0.9.0): a citation with
+ *      no section blocks final until the Edit form supplies one
  *  8. final gate: blocks the demo (missing citation text), blocks on a
  *     date conflict and on stale rates, passes a clean synthetic case
  *  9. rates invalidation: a header edit clears stale imported rates and
@@ -321,6 +321,49 @@ if (verifyBtn) {
   check('verify: page now counts as verified',
     R5.citationVerificationRequired(ctx.provisions().earlyRetirementAdjustment[0]) === false);
 }
+
+/* 7b. edit-form citation-section repair (v0.9.0). The demo's
+   adoptionDate is a preamble date: its citation carries a section, so
+   simulate the no-section case by clearing it (harness setup, not app
+   data) — a citation with no section blocks final with no repair path
+   until the Edit form supplies one. The citation text is supplied by
+   the same setup, so the test isolates the section repair. */
+state.data.documentStatus = 'final';
+const adoptKey = 'adoptionDate:0';
+const adoptOrig = (state.data.provisions.adoptionDate || [])[0];
+const adoptNoSection = Object.assign({}, adoptOrig, {
+  citation: Object.assign({}, adoptOrig.citation, { section: null, text: 'Preamble date, no section.' }),
+});
+state.edited[adoptKey] = adoptNoSection;
+ctx.render();
+check('section repair: missing section blocks the pair',
+  R5.citationIssues(ctx.provisions().adoptionDate[0], state.data.documentColumns[0]).map((i) => i.code).indexOf('citation-section-missing') >= 0,
+  JSON.stringify(R5.citationIssues(ctx.provisions().adoptionDate[0], state.data.documentColumns[0])));
+check('section repair: pair not ready for final',
+  R5.pairReadyForFinal(ctx.provisions().adoptionDate[0], 'approved', 'explicit', state.data.documentColumns[0]) === false);
+const adoptApprove = qsaCached('[data-decide="adoptionDate:0|approved"]')[0];
+fireClick(adoptApprove);
+check('section repair setup: pair explicitly approved',
+  state.decisions[adoptKey] === 'approved' && state.approvalSource[adoptKey] === 'explicit');
+const adoptEditBtn = qsaCached('[data-edit="adoptionDate:0"]')[0];
+check('section repair: review renders an Edit button', !!adoptEditBtn);
+fireClick(adoptEditBtn);
+const secField = qsaCached('[data-edit-section="adoptionDate:0"]')[0];
+check('section repair: edit form renders the section field', !!secField);
+check('section repair: section field starts empty', secField && secField.value === '');
+secField.value = '1.1';
+const adoptSaveBtn = qsaCached('[data-save-edit="adoptionDate:0"]')[0];
+fireClick(adoptSaveBtn);
+check('section repair: section stored', ((state.edited[adoptKey] || {}).citation || {}).section === '1.1');
+check('section repair: section issue cleared',
+  R5.citationIssues(ctx.provisions().adoptionDate[0], state.data.documentColumns[0]).map((i) => i.code).indexOf('citation-section-missing') < 0);
+check('section repair: approval reset to pending', state.decisions[adoptKey] === 'pending');
+check('section repair: approval source deleted', !state.approvalSource[adoptKey]);
+check('section repair: document re-opened to draft', state.data.documentStatus === 'draft');
+const adoptApprove2 = qsaCached('[data-decide="adoptionDate:0|approved"]')[0];
+fireClick(adoptApprove2);
+check('section repair: pair ready for final after approval',
+  R5.pairReadyForFinal(ctx.provisions().adoptionDate[0], 'approved', 'explicit', state.data.documentColumns[0]) === true);
 
 /* 8. final gate */
 R5.handleAction('demo');

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
   fillTemplate, fillDocumentXml, formatPhaseIn, adoptionDateForDoc,
+  originalPlanEffectiveDateForDoc,
   templateCellMap, TEMPLATE_CELL_MAP, TEMPLATE_SHELL_SHA256,
 } from './templateFill.js';
 import { readZip } from './extract.js';
@@ -366,10 +367,44 @@ describe('template fill on the synthetic shell', () => {
     expect(p[8][2]).toBe('');
   });
   it('fills the Effective Date of Original Plan paragraph, leaves the history placeholder alone', () => {
-    const paras = bodyParas(filledDocXml(demoData()));
+    // v1.5.0 (P0-5): the paragraph reads ONLY planMetadata
+    // .originalPlanEffectiveDate. The demo D1 (2011-01-01) is
+    // established as the original plan here, recorded in the source
+    // note — the value is never taken from D1 by default.
+    const d = demoData();
+    d.planMetadata.originalPlanEffectiveDate = '2011-01-01';
+    d.planMetadata.originalPlanEffectiveDateSource = 'D1 (full plan document, effective 2011-01-01) established as the original plan — no earlier plan document in the Plan Document List';
+    const paras = bodyParas(filledDocXml(d));
     expect(paras).toContain('Effective Date of Original Plan: 2011-01-01');
     expect(paras).toContain('Other relevant history of the plan could be placed here.');
     expect(paras[0]).toBe('Plan Summary');
+  });
+  it('original plan date precedes the oldest summarized document (P0-5 regression)', () => {
+    // Original plan effective 1984-02-01, oldest summarized document
+    // (D1) effective 2011-01-01: the paragraph shows 1984-02-01 and
+    // the D1 column keeps its own 2011-01-01 in its proper location.
+    const d = demoData();
+    d.planMetadata.originalPlanEffectiveDate = '1984-02-01';
+    d.planMetadata.originalPlanEffectiveDateSource = 'Plan Document List — original plan adopted 1984-01-15, effective 1984-02-01; D1 is a 2011 restatement';
+    const paras = bodyParas(filledDocXml(d));
+    expect(paras).toContain('Effective Date of Original Plan: 1984-02-01');
+    const tables = readTables(filledDocXml(d));
+    expect(tables[2][1][1]).toContain('Effective Date: 2011-01-01');
+  });
+  it('an unknown original plan date leaves the paragraph blank even when D1 has a date (P0-5)', () => {
+    // D1 effective 2011-01-01 is set in the demo data, but no
+    // original-plan field is entered: the paragraph stays blank —
+    // never D1's date by default.
+    const paras = bodyParas(filledDocXml(demoData()));
+    expect(paras).toContain('Effective Date of Original Plan: ');
+  });
+  it('originalPlanEffectiveDateForDoc reads only the planMetadata field', () => {
+    const d = demoData();
+    expect(originalPlanEffectiveDateForDoc(d)).toBe(null);
+    d.planMetadata.originalPlanEffectiveDate = '1984-02-01';
+    expect(originalPlanEffectiveDateForDoc(d)).toBe('1984-02-01');
+    d.planMetadata.originalPlanEffectiveDate = '';
+    expect(originalPlanEffectiveDateForDoc(d)).toBe(null);
   });
   it('an unknown effective date leaves the label with no date (never a fake date)', () => {
     const d = demoData();
@@ -488,7 +523,7 @@ describe('template fill on the real shell bytes', () => {
   });
 });
 
-describe('schema v1.4.0', () => {
+describe('schema v1.5.0', () => {
   it('the demo validates', () => {
     expect(validateR5Json(DEMO_R5_JSON).valid).toBe(true);
   });
@@ -515,9 +550,9 @@ describe('schema v1.4.0', () => {
     d.documentColumns[1].phaseInNote = 'after 5 yrs service';
     expect(validateR5Json(d).valid).toBe(true);
   });
-  it('the schema title is v1.4.0', async () => {
+  it('the schema title is v1.5.0', async () => {
     const schema = JSON.parse(readFileSync(path.join(HERE, '..', '..', '..', 'schema', 'r5.schema.json'), 'utf-8'));
-    expect(schema.title).toContain('v1.4.0');
+    expect(schema.title).toContain('v1.5.0');
   });
 });
 

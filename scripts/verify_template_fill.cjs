@@ -117,7 +117,7 @@ function scrapeCounts(pdfPath, docName) {
   const pdfBytes = fs.readFileSync(pdfPath);
   const extracted = ctx.R5Extract.extractPdf(new Uint8Array(pdfBytes));
   const nlp = ctx.window.nlp || null;
-  const scraped = ctx.R5Scrape.scrapePlanText(extracted.text, { documentName: docName, docIndex: 0, nlp });
+  const scraped = ctx.R5Scrape.scrapePlanText(extracted.text, { documentName: docName, docIndex: 0, nlp, documentType: 'full plan document' });
   const counts = { present: 0, notApplicable: 0, missing: 0, ambiguous: 0 };
   R5.ITEM_QUESTIONS.forEach((q) => {
     const a = scraped.provisions[q.field] || { status: 'missing' };

@@ -134,6 +134,7 @@ expectedFiles.forEach((ef) => {
   const t0 = Date.now();
   const scraped = ctx.R5Scrape.scrapePlanText(text, {
     documentName: exp.documentName, docIndex: 0, nlp: ctx.window.nlp || null,
+    documentType: exp.documentType || null,
   });
   const ms = Date.now() - t0;
   if (text.length > largestFixture.chars) largestFixture = { name: base, chars: text.length, ms };

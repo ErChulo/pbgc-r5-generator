@@ -1,6 +1,6 @@
-# Actuarial test fixtures — R5 Generator v0.8.0
+# Actuarial test fixtures — R5 Generator v0.9.0
 
-Fifteen fictional defined-benefit plan documents, each a plain-text
+Twenty fictional defined-benefit plan documents, each a plain-text
 `.txt` file plus a hand-written `.expected.json` next to it.
 
 **Rule that makes this suite independent: expected answers are
@@ -39,6 +39,11 @@ copy error, not a coincidence. Amendments are named "Amendment No. 1
 | f13-average-comp-3 | Average comp, highest 3 yrs / 36 |
 | f14-top-heavy | Top-heavy minimum + 2-yr cliff vesting + lump sum with spousal consent |
 | f15-disability-freeze | Disability benefit + accruals frozen 2006-08-01 |
+| f16-eligibility-wording | Eligibility with parenthetical digits + service qualifier ("one (1) Year of Eligibility Service", age 21, 1,000 hrs); participation "coincident with" only; NRA later-of |
+| f17-employer-voluntary-word-percent | Employer may contribute voluntarily (never an EEC) + employees may contribute voluntarily at five percent (word percent) + formula "two percent" |
+| f18-amendment-silence-na | Amendment changing the formula to 1.25% ("one and one-quarter percent"), silent on cash balance and voluntary EEC — silence is never N/A |
+| f19-word-only-percents | Word-only percents: formula "two percent", QPSA "fifty percent", average comp highest 7 yrs / 84 ("eighty-four") |
+| f20-early-unreduced | Early retirement unreduced at age 60 + 30 yrs service — "unreduced" must not read as "reduced" (E02) |
 
 ## Expected-file format
 
@@ -73,3 +78,15 @@ Each `.expected.json` has:
 
 **ALL GREEN — 59 TP / 0 FP / 0 abstentions; precision 1.000,
 recall 1.000; dates 34/34; citation text on true positives 59/59.**
+
+## Result at v0.9.0
+
+**ALL GREEN — 70 TP / 0 FP / 0 abstentions; precision 1.000,
+recall 1.000; dates 44/44; citation text on true positives 70/70.**
+Measured with `scripts/verify_actuarial.cjs` on a scratch build of the
+v0.9.0 sources (built outside the repo; the in-repo HTML is still
+v0.8.0 until the coordinator rebuilds). N/A counts on the fixtures
+(with documentType passed, as the app will): 356 at v0.8.0 → 301 at
+v0.9.0 — the 55 removed are amendment silence (f08/f09/f18: 18 each,
+now missing, never N/A) and one related-term guard (f15, early
+unreduced). Present counts 123 → 132.

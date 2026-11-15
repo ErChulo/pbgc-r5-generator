@@ -81,6 +81,12 @@ var FLEX_HEADER_TARGETS = {
   planAssets: { section: 'planMetadata', kind: 'number' },
   sparr: { section: 'planMetadata', kind: 'number' },
   fundingStatus: { section: 'planMetadata', kind: 'enum', values: ['Insufficient', 'GB Sufficient', 'Sufficient for all BLs'] },
+  /* Original-plan effective date (v1.5.0, P0-5): a separate,
+     source-supported field — never filled from D1's effective date.
+     Single-entry rule: a flex payload supplies it once, here; the
+     merge never overwrites a value already entered. */
+  originalPlanEffectiveDate: { section: 'planMetadata', kind: 'date' },
+  originalPlanEffectiveDateSource: { section: 'planMetadata', kind: 'string' },
   dopt: { section: 'coverPage', kind: 'date' },
   dotr: { section: 'coverPage', kind: 'date' },
   nodDate: { section: 'coverPage', kind: 'date' },
@@ -114,6 +120,8 @@ var FLEX_SYNONYMS = {
   planassets: 'planAssets', assets: 'planAssets', totalassets: 'planAssets',
   sparr: 'sparr', smallplanaveragerecoveryratio: 'sparr',
   fundingstatus: 'fundingStatus',
+  originalplaneffectivedate: 'originalPlanEffectiveDate', effectivedateoforiginalplan: 'originalPlanEffectiveDate', dateoforiginalplan: 'originalPlanEffectiveDate',
+  originalplaneffectivedatesource: 'originalPlanEffectiveDateSource',
   /* coverPage dates */
   dopt: 'dopt', dateofplantermination: 'dopt', terminationdate: 'dopt',
   dotr: 'dotr', dateoftrusteeship: 'dotr',
@@ -312,6 +320,7 @@ function flexEmptySkeleton(sourceType, sourceLabel) {
       planName: '', planNumber: null, caseNumber: '', caseProcessingSection: null,
       actuary: null, auditor: null, employerStatus: null, successorPlan: null,
       planAssets: null, sparr: null, fundingStatus: null,
+      originalPlanEffectiveDate: null, originalPlanEffectiveDateSource: null,
     },
     coverPage: {
       dopt: '', dotr: null, nodDate: null, noitDate: null, bpd: null, dobf: null,
@@ -613,10 +622,16 @@ function validatePartialAnswer(ans, where) {
   /* Defect A (v1.4.0): notApplicable needs affirmative evidence — a
      note or an audit entry saying what shows the plan has no such
      provision. A bare N/A claim with no evidence is refused: silence
-     is not proof the plan has no such provision. */
+     is not proof the plan has no such provision. A documented naBasis
+     (v1.5.0, P0-3) counts too — an explicit sentence, or a
+     document-search basis whose document type is established; a
+     document-search basis with the type not established does NOT
+     count, and the payload must say so in a note or audit entry. */
   if (ans.status === 'notApplicable') {
     var hasEvidence = (typeof ans.note === 'string' && ans.note.trim() !== '') ||
-      (Array.isArray(ans.audit) && ans.audit.some(function (a) { return typeof a === 'string' && a.trim() !== ''; }));
+      (Array.isArray(ans.audit) && ans.audit.some(function (a) { return typeof a === 'string' && a.trim() !== ''; })) ||
+      (ans.naBasis && typeof ans.naBasis.text === 'string' && ans.naBasis.text.trim() !== '' &&
+        (ans.naBasis.kind === 'explicit' || (ans.naBasis.kind === 'documentSearch' && ans.naBasis.documentTypeEstablished === true)));
     if (!hasEvidence) errs.push(where + ': notApplicable needs affirmative evidence — a note or audit entry saying what shows the plan has no such provision.');
   }
   if (ans.status === 'missing' && ans.value !== null && ans.value !== undefined) errs.push(where + ': missing must have value null.');

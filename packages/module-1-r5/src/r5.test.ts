@@ -166,6 +166,21 @@ describe('.docx generation', () => {
     // A .docx is a zip: starts with PK.
     expect(buf.subarray(0, 2).toString('ascii')).toBe('PK');
   });
+  it('original-plan paragraph uses planMetadata, never D1 date (v0.9.0, P0-5)', async () => {
+    const { unzipSync } = await import('fflate');
+    const withOrig = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    withOrig.planMetadata.originalPlanEffectiveDate = '1984-02-01';
+    const buf = await generateR5DocxBuffer(withOrig);
+    const xml = new TextDecoder().decode(unzipSync(new Uint8Array(buf))['word/document.xml']);
+    expect(xml).toContain('Effective Date of Original Plan: 1984-02-01');
+    // No metadata: the row is blank — D1's date (2011-01-01) must
+    // never stand in for the original plan's date.
+    const noOrig = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    delete noOrig.planMetadata.originalPlanEffectiveDate;
+    const buf2 = await generateR5DocxBuffer(noOrig);
+    const xml2 = new TextDecoder().decode(unzipSync(new Uint8Array(buf2))['word/document.xml']);
+    expect(xml2).not.toContain('Effective Date of Original Plan: 2011-01-01');
+  });
   it('never invents a PBGC rate: no provenance means the marker text', async () => {
     const buf = await generateR5DocxBuffer(DEMO_R5_JSON);
     // The docx XML is inside the zip; the marker is plain text in document.xml.

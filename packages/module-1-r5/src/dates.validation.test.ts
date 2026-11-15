@@ -12,6 +12,7 @@ import {
 } from './uiHelpers';
 import { parseAndValidateR5Json, validateR5Json } from './validate';
 import { finalBlockers } from './generate';
+import { importFlexJson, validatePartialAnswer } from './flexImport.js';
 
 function column(over: Partial<DocumentColumn> = {}): DocumentColumn {
   return {
@@ -252,5 +253,48 @@ describe('defect B — citation verification message (Review row)', () => {
       }),
     ).toBeNull();
     expect(citationVerificationMessage({ status: 'missing', value: null })).toBeNull();
+  });
+});
+
+describe('schema v1.5.0 — original-plan effective date and N/A basis', () => {
+  it('schema v1.5.0 accepts originalPlanEffectiveDate + source; absent means unknown', () => {
+    const data = JSON.parse(JSON.stringify(DEMO_R5_JSON)) as ReturnType<typeof normalizeR5Json>;
+    expect(validateR5Json(data).valid).toBe(true);
+    data.planMetadata.originalPlanEffectiveDate = '1984-02-01';
+    data.planMetadata.originalPlanEffectiveDateSource = 'Plan Document List — original plan adopted 1984-01-15, effective 1984-02-01';
+    expect(validateR5Json(data).valid).toBe(true);
+    expect(parseAndValidateR5Json(JSON.stringify(data)).errors).toEqual([]);
+  });
+  it('schema v1.5.0 accepts naBasis on a provision answer', () => {
+    const data = JSON.parse(JSON.stringify(DEMO_R5_JSON)) as ReturnType<typeof normalizeR5Json>;
+    const first = Object.keys(data.provisions)[0];
+    data.provisions[first][0] = {
+      status: 'notApplicable', value: 'N/A', citation: null, note: null,
+      audit: ['D1: no provision — no cash-balance provision (full-document search — none found)'],
+      sourceText: null, operativeText: null, normalized: null,
+      naBasis: { kind: 'documentSearch', text: 'D1: no provision — no cash-balance provision (full-document search — none found)', section: null, documentTypeEstablished: true },
+    };
+    expect(validateR5Json(data).valid).toBe(true);
+  });
+  it('flex import maps the original plan effective date and its source by synonym', () => {
+    const r = importFlexJson({
+      'Plan Name': 'Riverbend Manufacturing Pension Plan',
+      Case_No: '98765400',
+      DOPT: '2025-06-30',
+      'Original Plan Effective Date': '1984-02-01',
+      'Original Plan Effective Date Source': 'Plan Document List — original plan adopted 1984-01-15, effective 1984-02-01',
+    }, {});
+    expect(r.errors).toEqual([]);
+    expect(r.data.planMetadata.originalPlanEffectiveDate).toBe('1984-02-01');
+    expect(r.data.planMetadata.originalPlanEffectiveDateSource).toContain('Plan Document List');
+    const r2 = importFlexJson({ 'Effective Date of Original Plan': '1984-02-01' }, {});
+    expect(r2.data.planMetadata.originalPlanEffectiveDate).toBe('1984-02-01');
+  });
+  it('validatePartialAnswer accepts a documented naBasis as N/A evidence, refuses an unestablished one alone', () => {
+    const base = { status: 'notApplicable', value: 'N/A', citation: null, note: null, audit: [] };
+    expect(validatePartialAnswer({ ...base, naBasis: { kind: 'explicit', text: 'The Plan is not a Cash Balance Plan.', section: '5.4', documentTypeEstablished: true } }, 'x')).toEqual([]);
+    expect(validatePartialAnswer({ ...base, naBasis: { kind: 'documentSearch', text: 'D1: no provision — none found', section: null, documentTypeEstablished: true } }, 'x')).toEqual([]);
+    expect(validatePartialAnswer({ ...base, naBasis: { kind: 'documentSearch', text: 'D1: no provision — none found', section: null, documentTypeEstablished: false } }, 'x').length).toBeGreaterThan(0);
+    expect(validatePartialAnswer(base, 'x').length).toBeGreaterThan(0);
   });
 });

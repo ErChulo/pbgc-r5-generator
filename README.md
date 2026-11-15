@@ -16,15 +16,53 @@ all data embedded. No build step, no dev server, no `fetch()`, no CDN,
 no external files, no ES modules, no external fonts (Helvetica Neue /
 Arial — no font is downloaded). Double-click it to open it; it works offline.
 
-**Use it like this:**
+**Use it like this — the 15-step office checklist**
+(see `docs/OFFICE_CHECKLIST.md` for the printable record sheet):
 
-1. Double-click `r5-generator.html`.
-2. Press **Try the demo** (invented Riverbend plan, no real data) — or
-   upload your plan documents.
-3. Review the 61 items (approve / edit / reject). Generate stays
-   locked until all are approved or N/A.
-4. Press **Generate the .docx**, then **Download** the filled Plan
-   Summary Word document.
+1. Open the GitHub repository.
+2. Download the raw `r5-generator.html` file.
+3. Confirm the downloaded file has the `.html` extension.
+4. Double-click the file in Windows 11.
+5. Test with the fictional demo — press **Try the demo** (invented
+   Riverbend plan, no real data).
+6. Import fictional plan documents.
+7. Confirm document dates and chronological order (oldest is D1).
+8. Run extraction.
+9. Review every material provision and source citation.
+10. Correct unresolved or unsupported results.
+11. Generate a draft R5.
+12. Open the DOCX in Microsoft Word.
+13. Check its content and layout.
+14. Test the final-publication gate.
+15. Record the results.
+
+**Draft and Final.** A draft is a working document. Generate it any
+time the review and the header are done. The final gate never blocks
+a draft. A final is the document for the case file. The final gate
+must pass first: header complete, every pair reviewed, every citation
+complete, every document date confirmed, imported rates fresh. A
+missing or ambiguous item needs your explicit per-item approval to
+reach final. A citation defect still blocks final, even after
+approval. Any edit re-opens a final document to draft.
+
+**No OCR.** The app cannot read text from a scanned image-only PDF.
+It has no text layer to read. Paste the text instead (Step 1), or
+upload JSON from the office OCR app (Step 2), or use the downloadable
+scraper prompt with Microsoft Copilot under the PBGC license
+(copy-paste by hand, no API). Do not upload real PBGC documents to an
+unrestricted external LLM.
+
+**If something goes wrong.** File opens as text, not as the app: the
+download saved the wrong type — download the raw file again and
+confirm the name ends in `.html`. Extraction returns no text: the PDF
+is image-only — paste its text, or use the scraper prompt. Rates are
+refused: check the lookup month (first day of the month after DOPT)
+and the add-in values in the calculator file. Generate is locked: the
+header is incomplete (plan name, case number, DOPT) or items are still
+pending — the locked message names what is missing. The .docx will not
+open: check where the file was saved; on an iPhone use **Share the
+.docx…** (Save to Files) — a download from inside another app may not
+save anywhere at all.
 
 The Vite + React + TypeScript app in `apps/r5-gui/` is **development
 reference only** — it is NOT the office deliverable and does not meet
@@ -253,6 +291,27 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.9.0 — Final remediation and office acceptance (2026-11-15):
+P0-1 extraction (NRA later-of alternatives kept, participation
+wording classes kept distinct, 3-condition eligibility, voluntary
+employee vs employer contributions, word-only percents),
+P0-2 reconciliation integrated into `runScraper` (carry-forward with
+trace to the governing source, amendments in effective-date order,
+conflicts reported never auto-resolved), P0-3 N/A only with a
+documented `naBasis`, P0-4 PDF page-tree extraction (one page / two
+streams → exactly one page, no duplication; unknown page when not
+verifiable), P0-5 separate source-supported original-plan effective
+date (schema v1.5.0 — never D1's date by default), P1-1 document
+ordering by effective date with confirmation. Office instructions
+(15-step checklist), staged performance report, end-to-end suite
+(E01–E19), placement counts 59/177/354/708 with 0 failures.
+Release classification: OFFICE ACCEPTANCE CANDIDATE — AUTOMATED
+GATES PASSED; OFFICE VERIFICATION REQUIRED. Verified: 506 tests
+pass; actuarial suite 70/70, precision 1.000, recall 1.000; E2E
+376/376; recall St. Rose 39/15/7/0, Blond 41/19/1/0. Still open:
+office test (Edge file:// load, DOCX in Word, final gate on a real
+case), merge registry, SPARR-invalidation scope, minor-amendment
+footnote path. Full detail: `docs/RELEASE_NOTES_v0.9.0.md`.
 v0.8.0 — Review mirror, citation-text fix, independent actuarial suite
 (2026-11-15): Part 2 of the audit (defects A–D,
 `docs/REVIEW_VALIDATION.md`) is now built into the HTML, and Part 1's

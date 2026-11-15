@@ -1,0 +1,1 @@
+{"absent":["earlyReducedAgeService"],"dates":{"adoption":"2010-12-15","effective":"2011-01-01"},"documentName":"Harborview Manufacturing Pension Plan","documentType":"full plan document","expected":{"earlyReducedAgeService":{"status":"missing"},"earlyUnreducedAgeService":{"status":"notApplicable"}}}

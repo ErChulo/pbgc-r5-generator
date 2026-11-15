@@ -122,3 +122,68 @@ are still one answer per provision (OPEN_ITEMS.md item 4).
    the plain-language error and a paste fallback.
 3. Continue to Scrape → Run deterministic scraper. The extracted
    text is scraped like pasted text.
+
+## v0.9.0 notes (P0-4 — PDF page-tree extraction)
+
+Root cause of the reported bug (one-page PDF, two text streams →
+three page entries, duplicated text): the old extractor scanned the
+raw bytes for the word `stream`, which also matched inside
+`endstream`. After each real stream it found a phantom stream
+starting at that `endstream` line, whose bytes ran to the next
+stream's `endstream` — so the next stream's text was parsed twice,
+and with no page map the phantom counted as an extra page. It also
+never used `/Length`, and assigned pages in raw file order instead
+of page-tree order.
+
+Fix (`packages/module-1-r5/src/extract.js`):
+
+- `findPdfStreams(latin, bytes)`: finds streams BY OBJECT (`N 0 obj
+  … endobj` bodies). The stream keyword must follow the dict's
+  closing `>>` (only whitespace between) and be followed by LF,
+  CRLF, or CR — real files write `…/W[1 2 1]>>stream\r\n`, with no
+  line break before `stream`, so requiring one missed every stream
+  in them. Anchoring on `>>` still excludes `endstream` and any
+  `stream` inside binary data. Bytes are sliced by a direct-number
+  `/Length` only (an indirect `/Length N 0 R` is not trusted — N
+  would be the object number); otherwise the endstream search
+  requires a line break before `endstream` and a non-letter after
+  it. Each stream is returned once, with its object number and dict.
+- `pdfPageMap`: walks Catalog → `/Pages` → `/Kids` in order
+  (recursive, nested `/Pages` handled) and maps `/Contents` refs
+  (single or array) to pages. Tree order is authoritative. Falls
+  back to the old file-order scan only when the tree is unwalkable;
+  returns null when no page objects are visible.
+- `extractPdf` skips object streams, xref streams, and image
+  XObjects. Page numbering is `'object'` when the tree covers every
+  text stream, `'stream-order'` as before when the tree is merely
+  absent, and `'unknown'` when the structure is compressed
+  (`/ObjStm` / `/XRef`) and no reliable page identification is
+  possible — then `pages` is null, each `pageTexts[].page` is null,
+  `firstTextPage` is null, and the text is joined with `'\n\n'`
+  (never `'\n\f\n'`), so the scraper cannot count sequential pages
+  and invent citations. A page number is never presented as
+  verified unless the tree produced it: `pageVerified` is true only
+  for `'object'`, and each page entry carries `verified`. The
+  `compressedStructure` flag is reported on both success and
+  no-text returns.
+
+Acceptance (`scripts/verify_pdf_pages.cjs`, 32 checks, all passing
+against the built HTML): one page with two streams (uncompressed
+and FlateDecode) → exactly ONE page, no duplicated text; three
+pages with several streams per page, with "page 2" text mapping to
+page 2; `/Kids` order beating file order; a stream without
+`/Length` extracting once; compressed structure → unknown pages
+with text intact; `findPdfStreams` finding each stream once, by
+object. The two sample PDFs still extract: St. Rose 71 pages
+(`object`, verified, 139,466 chars), Blond pages unknown (tree in
+compressed object streams; was a stream-order estimate of 106),
+text intact (244,264 chars).
+
+Regression note: the recall counts on the two sample plans changed
+in the same window — St. Rose 38/8/14/1 and Blond 40/15/5/1,
+against the v0.8.0 baseline of 39/15/7/0 and 41/19/1/0. Probed and
+traced to the raw scraper output (`scrapePlanText` on the `.txt`
+versions, before any reconciliation): the reconciliation is
+identity on single-document runs, and the PDF extractor is not in
+that path at all. The change is in `scrape.js` (Worker 1's file,
+concurrent edits) — not in extraction or reconciliation.

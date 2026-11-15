@@ -260,7 +260,7 @@ async function republishLog(pkg) {
   // log (open issues) behind the package and to check the snapshot pin.
   const log = C.publishR5Findings({
     data: ctx.state.data, decisions: ctx.state.decisions, sameMarks: ctx.state.sameMarks,
-    productVersion: '0.8.0', publishedBy: 'system', producedAt: pkg.producedAt,
+    productVersion: '0.9.0', publishedBy: 'system', producedAt: pkg.producedAt,
   });
   const snapshotId = await C.computeSourceSnapshotId(
     C.canonicalContributionInput(ctx.state.data, ctx.state.decisions, ctx.state.sameMarks));
@@ -281,7 +281,7 @@ async function republishLog(pkg) {
     check('Step 5 shows the contribution button', (els.main._html || '').includes('data-action="download-contribution"'));
     const pkg = await downloadContribution();
     check('demo contribution parses as JSON with protocolVersion 0.1.0', pkg.protocolVersion === '0.1.0');
-    check('demo contribution: productId R5, productVersion 0.8.0', pkg.productId === 'R5' && pkg.productVersion === '0.8.0');
+    check('demo contribution: productId R5, productVersion 0.9.0', pkg.productId === 'R5' && pkg.productVersion === '0.9.0');
     check('demo contribution: caseId 98765400', pkg.caseId === '98765400');
     check('demo contribution: calculationRunId null', pkg.calculationRunId === null);
     check('demo contribution: fragments []', Array.isArray(pkg.fragments) && pkg.fragments.length === 0);
@@ -380,7 +380,25 @@ async function republishLog(pkg) {
     }];
     ctx.state.pastedText = '';
     R5.handleAction('run-scraper');
+    // Order-confirmation gate (spec, P0-2): the single undated
+    // document has no effective date, so the run blocks until the
+    // reviewer confirms the order. Assert the block — state.data is
+    // still the stale demo data, NOT the St. Rose run — drive the
+    // confirmation, then RE-READ state.data fresh (never read the
+    // stale state after setting effectiveDate null).
+    check('St. Rose scraper: blocked on order confirmation (undated document)',
+      !!ctx.state.orderConfirmation && Array.isArray(ctx.state.orderConfirmation.reasons) && ctx.state.orderConfirmation.reasons.length > 0,
+      JSON.stringify(ctx.state.orderConfirmation));
+    check('St. Rose scraper: no St. Rose data yet (stale demo data, not the run)',
+      !ctx.state.data || (ctx.state.data.documentColumns[0] || {}).documentName !== '1985_Plan_Document.pdf',
+      JSON.stringify(ctx.state.data && ctx.state.data.documentColumns.map((c) => c.documentName)));
+    check('St. Rose scraper: confirmDocumentOrder returns true', ctx.confirmDocumentOrder() === true);
+    check('St. Rose scraper: confirmation recorded',
+      Array.isArray(ctx.state.docOrderConfirmations) && ctx.state.docOrderConfirmations.length > 0);
     check('St. Rose scraper loads one document column', ctx.state.data && ctx.state.data.documentColumns.length === 1);
+    check('St. Rose scraper: fresh data is the St. Rose run',
+      ctx.state.data && (ctx.state.data.documentColumns[0] || {}).documentName === '1985_Plan_Document.pdf',
+      JSON.stringify(ctx.state.data && ctx.state.data.documentColumns.map((c) => c.documentName)));
     // The reviewer fills the header (synthetic case number for the harness).
     ctx.state.data.planMetadata.planName = 'College of St. Rose Non-Contract Employees Pension Plan';
     ctx.state.data.planMetadata.caseNumber = '11111111';

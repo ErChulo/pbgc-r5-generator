@@ -36,6 +36,7 @@ import type {
   R5Json,
 } from './types';
 import { citationIssues } from './validate';
+import { hasDocumentedNaBasis } from './types';
 
 export type ReviewDecision = 'pending' | 'approved' | 'rejected';
 
@@ -380,6 +381,21 @@ export function reconcileProvision(
     }
 
     if (ext.status === 'missing') {
+      // A document that was not read at all (no text extracted, so
+      // the scraper produced no record for this field) is silent
+      // about nothing: its provisions stay missing and nothing is
+      // carried forward into it. Carry-forward is only for a document
+      // that was read and says nothing about the provision. (v0.9.0,
+      // E13; mirrors pipeline.js.)
+      if (ext.notRead) {
+        out.push({
+          ...base,
+          value: null,
+          lifecycle: 'missing',
+          note: 'This document was not read (no text extracted) — the provision is unknown for this document; nothing carried forward.',
+        });
+        continue;
+      }
       if (governing) {
         const cf: CarriedForward = {
           fromDocumentIndex: governing.documentIndex,
@@ -614,7 +630,10 @@ export function applyAnswerEdit(
  * or effective date) blocks final even after explicit approval: it
  * must be fixed by an edit. A page-unknown citation blocks final
  * until the reviewer verifies it (citationVerified) or an edit
- * supplies the page. */
+ * supplies the page. An N/A pair is ready only with a documented
+ * basis — an unsupported N/A never reaches the final document, even
+ * when it was never rejected (mirror of the HTML pairReadyForFinal,
+ * v0.9.0 P0-2). */
 export function pairReadyForFinal(
   answer: ProvisionAnswer | undefined,
   decision: ReviewDecision | undefined,
@@ -622,7 +641,7 @@ export function pairReadyForFinal(
   documentColumn?: DocumentColumn,
 ): boolean {
   if (!answer) return false;
-  if (answer.status === 'notApplicable' && decision !== 'rejected') return true;
+  if (answer.status === 'notApplicable' && decision !== 'rejected') return hasDocumentedNaBasis(answer);
   if (decision !== 'approved') return false;
   if (
     (answer.status === 'present' || answer.status === 'ambiguous') &&

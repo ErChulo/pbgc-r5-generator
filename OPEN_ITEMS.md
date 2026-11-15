@@ -854,3 +854,62 @@ missing-items 60 + 15, rates 37, contribution 60).
 tool with synthetic documents. The audit's "not for production"
 verdict matches that status. Phases 1–3 are built; Phase 4 has not
 started — the order above needs the user's call before building it.
+
+**Phase 4 — v0.9.0 status note (2026-11-15, Worker 3):** office
+instructions, performance report, and the end-to-end baseline are
+done; the Phase 4 gates are NOT closed. Office instructions —
+README 15-step checklist, app Help, `docs/OFFICE_CHECKLIST.md`.
+Performance — `docs/PERFORMANCE_v0.9.0.md` (stage medians/min/max;
+generation 1 doc 0.191 s, 3 docs 0.215 s, 6 docs 0.516 s re-measured
+0.327 s, 12 docs 0.560 s; St. Rose 4.442 s, Blond 7.638 s; office
+browser OFFICE VERIFICATION REQUIRED). End-to-end baseline against
+the v0.8.0 HTML — `scripts/verify_e2e.cjs` **222 passed, 25 failed**
+of 247 checks; `scripts/verify_e2e_docx.py` **142 passed, 1 failed**
+of 143 checks. All 25 failures fall into three causes: (1) no
+carry-forward in the v0.8.0 HTML `runScraper` (E01 ×4, E15 ×1);
+(2) the early-unreduced rule can never fire — it rejects any
+sentence matching `/reduced|reduction/i` before checking
+`/unreduced/i` (E02 ×2); (3) generate-final is blocked in every
+standard case by `adoptionDate` + `otherService` "Citation has no
+plan section" — the per-pair Edit form has no field to repair a
+citation section, and the HTML's `citationIssues` does not exempt
+explicit-absence readings the way `pipeline.js` `verifyCitations`
+does. E19 proves the gate logic itself works with complete
+citations. Note: the repo HTML changed under Worker 3 at 18:32
+(Worker 2's `runScraper` rewrite requires
+`R5Pipeline.reconcileAllProvisions`, which the embedded pipeline
+does not provide), so the current HTML refuses every scrape —
+**22 passed, 32 failed, 0 .docx files**. The v0.8.0 baseline was
+re-verified against a reconstruction from the 18:20 script snapshot
+(`/tmp/r5-v080.html`, not in the repo). The coordinator must rebuild
+and re-run the harness before any release decision. `npm test`:
+**486 passed, 0 failed**. Audit: `docs/AUDIT_v0.9.0.md` — no
+release classification given; Word compatibility and office browser
+execution stay OFFICE VERIFICATION REQUIRED. Also noted: the
+embedded `scrape.js` region (3,057 lines) is older than the source
+file (3,290 lines) — Worker 1 is actively editing it; the coordinator
+rebuilds.
+
+**Final remediation — BUILT 2026-11-15 (v0.9.0, schema v1.5.0):**
+P0-1 extraction (NRA alternatives, participation wording classes,
+3-condition eligibility, voluntary EEC vs employer, word percents);
+P0-2 reconciliation integrated into `runScraper` (`reconcileAllProvisions`,
+order confirmation, `state.performance`); P0-3 N/A only with documented
+`naBasis` (`hasDocumentedNaBasis` authoritative); P0-4 PDF page-tree
+extraction (one page/two streams → one page, no duplication; unknown
+page when not verifiable); P0-5 separate `originalPlanEffectiveDate`
+(never D1 by default; regression 1984-02-01 vs D1 2011-01-01);
+P1-1 `ordering.js` (effective-date order, confirmation when unknown/
+conflicting). Office instructions (15-step checklist, Draft vs Final,
+no-OCR note, diagnostics), staged performance report, E2E suite
+(E01–E19), placement counts 59/177/354/708 with 0 failures.
+Verified by the coordinator on the built HTML: 506 tests pass;
+actuarial 70/70, precision/recall 1.000; E2E 376/376; recall St. Rose
+39/15/7/0, Blond 41/19/1/0; build byte-identical (SHA-256
+`9aa428feaf715935d36d5d3f1ba19aee0a12d7628ba3c10151644aeeb4ba5051`).
+Release classification: OFFICE ACCEPTANCE CANDIDATE — AUTOMATED GATES
+PASSED; OFFICE VERIFICATION REQUIRED. Still open: office test (Edge
+file://, DOCX in Word, final gate on a real case, office timings);
+merge registry; SPARR-invalidation scope; minor-amendment footnote
+unreachable from the app; early-service rendering differs by section.
+No production readiness declared.

@@ -96,7 +96,7 @@ var TEMPLATE_CELL_MAP = [
   { table: 2, row: 6, cell: '1-3', label: 'Image Viewer Document Number(s):', value: 'documentColumns[k].imageViewerDocumentNumbers joined ", "' },
   { table: 2, row: 7, cell: '1-3', label: '(blank row)', value: '— untouched —' },
   /* Body paragraph after the rates table (not a table cell). */
-  { table: -1, row: -1, cell: -1, label: 'Effective Date of Original Plan: (body paragraph)', value: 'documentColumns[0].effectiveDate, appended after the shell label' },
+  { table: -1, row: -1, cell: -1, label: 'Effective Date of Original Plan: (body paragraph)', value: 'originalPlanEffectiveDateForDoc(data) — planMetadata.originalPlanEffectiveDate only; blank when unknown, never documentColumns[0].effectiveDate' },
 ];
 
 /** Map entries for provisions-table rows 8-77, from PROVISION_ROWS. */
@@ -147,6 +147,24 @@ function adoptionDateForDoc(data, docIndex) {
   var a = list[docIndex];
   if (a && a.status === 'present' && a.value !== null && a.value !== undefined && a.value !== '') return a.value;
   return null;
+}
+
+/* ---------------- original-plan effective date ---------------- */
+
+/** The effective date of the ORIGINAL plan (v1.5.0, P0-5): read ONLY
+ * from planMetadata.originalPlanEffectiveDate. The original plan's
+ * effective date can precede the oldest summarized document, so it
+ * is NEVER filled from documentColumns[0].effectiveDate — not even
+ * as a fallback. Null means unknown, and the shell's "Effective Date
+ * of Original Plan" row is left blank. A value that equals D1's
+ * effective date is valid only because D1 was independently
+ * established as the original plan, recorded in
+ * planMetadata.originalPlanEffectiveDateSource. */
+function originalPlanEffectiveDateForDoc(data) {
+  var pm = (data && data.planMetadata) || null;
+  var v = pm ? pm.originalPlanEffectiveDate : null;
+  if (v === null || v === undefined || v === '') return null;
+  return v;
 }
 
 /* ---------------- small XML helpers (string surgery) ----------------
@@ -556,7 +574,7 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
   edits.push({ start: tables[0].start, end: tables[0].end, text: fillHeaderTable(tables[0].xml, data, h), order: 0 });
   edits.push({ start: tables[1].start, end: tables[1].end, text: fillRatesTable(tables[1].xml, data, h), order: 0 });
   edits.push({ start: tables[2].start, end: tables[2].end, text: fillProvisionsTable(tables[2].xml, data, h, 0, sameMarks), order: 0 });
-  edits.push({ start: origPara.start, end: origPara.end, text: tfFillOriginalPlanPara(origPara.xml, cols[0].effectiveDate), order: 0 });
+  edits.push({ start: origPara.start, end: origPara.end, text: tfFillOriginalPlanPara(origPara.xml, originalPlanEffectiveDateForDoc(data)), order: 0 });
   for (var b = 1; b < blocks.length; b++) {
     var blockStart = b * 3;
     var cloneXml = tfStripParaIds(fillProvisionsTable(tables[2].xml, data, h, blockStart, sameMarks));
@@ -594,6 +612,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
+    originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
     templateCellMap: templateCellMap, provisionRowCellMap: provisionRowCellMap,
     TEMPLATE_CELL_MAP: TEMPLATE_CELL_MAP, TEMPLATE_SHELL_SHA256: TEMPLATE_SHELL_SHA256,
   };
@@ -602,6 +621,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.R5TemplateFill = {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
+    originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
     templateCellMap: templateCellMap, provisionRowCellMap: provisionRowCellMap,
     TEMPLATE_CELL_MAP: TEMPLATE_CELL_MAP, TEMPLATE_SHELL_SHA256: TEMPLATE_SHELL_SHA256,
   };

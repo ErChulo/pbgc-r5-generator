@@ -51,6 +51,56 @@ export interface PerDocumentExtractionCitation {
   effectiveDate?: string | null;
 }
 
+/** Basis for a notApplicable answer (v1.5.0, P0-3). An N/A value must
+ * have a documented basis; no provision found does not imply not
+ * applicable. `kind: 'explicit'` is a quoted sentence from the
+ * document ("The Plan is not a Cash Balance Plan") — the sentence
+ * stands on its own. `kind: 'documentSearch'` is a full-document
+ * search for the provision's trigger terms with none found — it only
+ * counts when `documentTypeEstablished` is true, i.e. the document
+ * was established as a full plan document or restatement; amendment
+ * silence is never N/A, and a document-search basis whose document
+ * type is not established is recorded but NOT sufficient — the
+ * final-publication gate must block it until a reviewer confirms the
+ * document type. */
+export interface NaBasis {
+  kind: 'explicit' | 'documentSearch';
+  /** Quoted sentence (explicit) or search statement naming the terms
+   * searched and that none were found (documentSearch). */
+  text: string;
+  /** Section of the explicit sentence, when the sentence has one;
+   * null for a document search. */
+  section?: string | null;
+  /** True only when the document was established as a full plan
+   * document or restatement. */
+  documentTypeEstablished: boolean;
+}
+
+/** Does a notApplicable answer carry a documented basis? (v1.5.0,
+ * P0-3; plain-JS twin in scrape.js and ordering.js.) When `naBasis`
+ * is present it is authoritative: an explicit basis counts when its
+ * text is non-empty; a document-search basis counts only when the
+ * document type is established. Legacy / imported answers without
+ * `naBasis` count on quoted supporting text, a builder
+ * affirmative-evidence statement, or the reconciled evidence
+ * statement in the note (the v1.4.0 contract in review.ts). A bare
+ * audit line alone never counts. */
+export function hasDocumentedNaBasis(answer: { status?: string; naBasis?: NaBasis | null; normalized?: { affirmativeEvidence?: string | null } | null; sourceText?: string | null; operativeText?: string | null; citation?: { text?: string | null } | null; note?: string | null } | null | undefined): boolean {
+  if (!answer || answer.status !== 'notApplicable') return false;
+  const b = answer.naBasis;
+  if (b && typeof b.text === 'string' && b.text.trim() !== '') {
+    if (b.kind === 'explicit') return true;
+    if (b.kind === 'documentSearch' && b.documentTypeEstablished) return true;
+    return false;
+  }
+  if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return true;
+  if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return true;
+  if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return true;
+  if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return true;
+  if (typeof answer.note === 'string' && answer.note.trim() !== '') return true;
+  return false;
+}
+
 export interface PerDocumentExtraction {
   field: string;
   documentIndex: number;
@@ -72,8 +122,19 @@ export interface PerDocumentExtraction {
   dates?: unknown;
   exceptions?: string[] | null;
   alternatives?: string[] | null;
+  /**
+   * True when the document was not read at all (no text extracted),
+   * so the scraper produced no record for this field. A missing
+   * extraction with `notRead` is never carried forward: silence
+   * cannot be established for an unread document (v0.9.0, E13).
+   */
+  notRead?: boolean;
   citation?: PerDocumentExtractionCitation | null;
   sourceText?: string | null;
+  /** Basis for a notApplicable answer (v1.5.0, P0-3). Absent on
+   * pre-v1.5.0 answers: they are read by the legacy fallback in
+   * hasDocumentedNaBasis. */
+  naBasis?: NaBasis | null;
 }
 
 export interface ProvisionAnswer {
@@ -107,6 +168,10 @@ export interface ProvisionAnswer {
    * section, supporting text, or effective date must be fixed by an
    * edit, not waved through. */
   citationVerified?: boolean;
+  /** Basis for a notApplicable answer (v1.5.0, P0-3). Absent on
+   * pre-v1.5.0 answers: they are read by the legacy fallback in
+   * hasDocumentedNaBasis. */
+  naBasis?: NaBasis | null;
 }
 
 /** Per-document answers for one provision (v1.1.0): one answer per
@@ -289,6 +354,20 @@ export interface R5Json {
     planAssets?: number | null;
     sparr?: number | null;
     fundingStatus?: string | null;
+    /** Effective date of the ORIGINAL plan (v1.5.0, P0-5). A separate,
+     * source-supported field: the original plan's effective date can
+     * precede the oldest summarized document, so it is NEVER filled
+     * automatically from documentColumns[0].effectiveDate. Null means
+     * unknown — the shell's "Effective Date of Original Plan" row is
+     * left blank. When the value equals D1's effective date because
+     * D1 IS the original plan, `originalPlanEffectiveDateSource`
+     * must record that establishment explicitly. */
+    originalPlanEffectiveDate?: string | null;
+    /** How the original plan effective date was established (v1.5.0,
+     * P0-5). E.g. "D1 (full plan document, effective 2011-01-01)
+     * established as the original plan — no earlier plan document in
+     * the Plan Document List". */
+    originalPlanEffectiveDateSource?: string | null;
   };
   coverPage: {
     dopt: string;

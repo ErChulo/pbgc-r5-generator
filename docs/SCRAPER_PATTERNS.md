@@ -828,3 +828,248 @@ year(s) of service"). A sentence rule and a §4.02 block rule render
 the service kind differently for identical wording ("Age 55; 10 yrs
 service" vs "Age 55; 10 yrs vesting svc") — both actuarially
 correct, kind precision differs by code path.
+
+## v0.9.0 notes (P0-1, P0-3, P0-5, P1-1, E02)
+
+### General number and percent readers (P0-1)
+
+The v0.8.0 residual gaps listed above are closed, generally — no
+narrowly tailored patterns:
+
+- `yearsOfServiceValue(text)`: any number (digits, a number-word with
+  parenthetical digits, or a number-word alone) + optional "or more" +
+  "years of" + any service qualifier (eligibility / participation /
+  credited / vesting / benefit). "one (1) Year of Eligibility
+  Service" is one year. Word/digit disagreement ("five (6) years")
+  returns null — a conflict for the human, never a pick.
+- `hoursOfServiceNumber(text)`: digits or words before plural "Hours
+  of Service". Singular "one (1) Hour" is excluded — it is a de
+  minimis threshold, not the crediting rule.
+- `matchPercent(text, context)` / `readPercent(text)`: digits or
+  words ("five percent", "one and one-half percent", "one and
+  one-quarter percent", "two and three-quarters percent",
+  "seventy-five percent"). Digit form wins when present ("fifty
+  percent (50%)" reads 50). A phrase `numWord` cannot parse returns
+  null — missing/ambiguous, never rounded. `numWord` now parses
+  quarters ("one and one-quarter" 1.25, "three-quarters" 0.75) as well
+  as halves.
+- `parseAverageCompensation`: averaging/selection years and the
+  divisor use a shared number-word fragment — "seven consecutive
+  Plan Years" and "by eighty-four." read generally. The terminator
+  guard still applies: "by five (5) consecutive Plan Years" is an
+  averaging period, never a divisor.
+- Wording classes are preserved, never collapsed: participation date
+  keeps `wordingClass` coincident / nextFollowing /
+  coincidentOrNextFollowing ("1st day of month coincident with
+  eligibility" vs "next following" vs "coincident with or next
+  following"); NRA keeps the later-of alternatives structure. The
+  `minimise()` minimiser is untouched — the classes live in the rules.
+- Employee contributions: noun form ("Voluntary Contributions by
+  Participants") and verb form ("Employees may contribute
+  voluntarily") both read; an employer-contribution sentence never
+  reads as an employee contribution ("The Employer may contribute
+  voluntarily" → missing, not present). Note: "voluntarily" is
+  "voluntar" + "ily", not "voluntary" + a suffix — match the stem.
+- QPSA block rule: uses the same general percent reader as
+  `parseQpsa` (it previously re-derived the percent with digit-only
+  patterns and overwrote the sentence rule's word-only percent).
+- Vesting service: a benefit-eligibility sentence ("completed ten
+  Years of Vesting Service shall be eligible for an Early Retirement
+  Pension") states a threshold for that pension, not what counts as
+  a year of service — refused, so it cannot rival the §1.61
+  definition and make the field ambiguous (f11).
+
+### Early unreduced (E02)
+
+"unreduced" contains "reduced", so the old `/reduced/` guard in the
+item-8 rule rejected every unreduced sentence before the rule could
+fire. `hasReductionWord(text)` strips the unreduced-meaning phrases
+("unreduced", "without reduction", "no reduction", "not reduced",
+"subsidized") before testing for "reduced" / "reduction". Item 8
+fires on any unreduced phrasing; item 9 (early reduced) refuses
+unreduced sentences as well as reduction-amount sentences; the item-6
+NRA guard uses the same helper. The `earlyRetirementAdjustment`
+block rule still fires on "unreduced" sentences by design — it reads
+them as no-reduction segments.
+
+### N/A basis (P0-3)
+
+No provision found does not imply not applicable. `naBasis` on the
+answer: `{ kind: 'explicit' | 'documentSearch', text, section,
+documentTypeEstablished }`. Explicit = the quoted sentence (kept
+with section and citation). DocumentSearch = a full-document search
+naming the terms searched, none found. Document-level N/A
+(`docNa`) fires only when (a) the document type is a full plan
+document / restatement / adoption agreement / prototype plan
+document — amendment silence is never N/A, and a search whose
+document type is not established is recorded but NOT sufficient
+(`normalized: null`, `operativeText: null`, so reconciliation
+downgrades it); and (b) no related term appears anywhere
+("after-tax" blocks a voluntary-EEC N/A; any "lump sum" blocks a
+consensual-lump-sum N/A; "transfer*" blocks a transfer N/A; and so
+on per field). `hasDocumentedNaBasis(answer)` (in `scrape.js`,
+`types.ts`, `ordering.js`): `naBasis` present is authoritative
+(explicit + text, or documentSearch + established); legacy answers
+without `naBasis` count on quoted text / affirmativeEvidence / note.
+A bare audit line alone never counts. The pipeline's
+`buildRecord` must carry `naBasis` for the gate to see an
+unestablished search — see the v0.9.0 report. The final-publication
+gate uses Worker 2's `resolveNaBasis`, which prefers
+`R5Ordering.hasDocumentedNaBasis` when present; note Worker 2's
+fallback counts a demo-style audit absence statement as a basis and
+this helper does not — the coordinator decides which governs the
+gate. Fixture N/A counts (documentType passed): 356 at v0.8.0 →
+301 at v0.9.0; the removed 55 are amendment silence (f08/f09/f18)
+and one related-term guard (f15).
+
+### Original-plan effective date (P0-5, schema v1.5.0)
+
+`planMetadata.originalPlanEffectiveDate` (+
+`originalPlanEffectiveDateSource`) is the only source for the
+shell's "Effective Date of Original Plan" row. It is NEVER filled
+from `documentColumns[0].effectiveDate`; null means unknown and the
+row is left blank. When the value equals D1's date because D1 IS
+the original plan, the source note must record that establishment
+explicitly. `flexImport.js` maps the field (synonyms
+"originalplaneffectivedate", "effectivedateoforiginalplan",
+"dateoforiginalplan"). `generate.ts:347` still uses D1's date for
+the same paragraph — not this worker's file; the coordinator must
+fix it or the DOCX will show D1's date through that path.
+
+### Document ordering (P1-1, `ordering.js`)
+
+`orderDocuments(columns, opts)` — pure, returns `{ ordered,
+needsConfirmation, reasons, excluded, footnoteDocuments }`.
+Governing documents sort by effective date, oldest first; the first
+column must be the oldest applicable full plan document. Never
+silently sorts: an unknown or conflicting effective date keeps
+input order with `needsConfirmation`. Nothing is silently dropped:
+non-governing documents and historical documents that affect no
+separated vested employee or majority owner are listed in
+`excluded` with reasons; minor amendments in `footnoteDocuments`.
+Historical = provisions superseded before the five-year window
+(earlier of BPD/DOPT, from `opts.bpd`/`opts.dopt`); unknown
+relevance keeps the document provisionally with confirmation.
+Duplicate effective dates break by adoption date when both are
+known and distinct, else confirmation. `R5Ordering` also exposes
+`hasDocumentedNaBasis` for Worker 2's `resolveNaBasis`. Worker 2's
+`resolveOrdering` (`pipeline.js`) prefers `R5Ordering.orderDocuments`
+and passes `excluded` / `footnoteDocuments` through; the fallback
+returns them as `[]`. The HTML `runScraper` passes the column's
+`documentType` to the scraper, and the actuarial harness passes the
+fixture's `documentType` — every document-search N/A is therefore
+measured with its type established, as the app does.
+
+### Residual gaps (v0.9.0)
+
+- A percent phrase `numWord` cannot parse still returns missing /
+  ambiguous (by design, never a rounded guess).
+- "After-tax contributions by Participants" reads as missing for
+  human review, not as voluntary EEC — the sentence does not say
+  "voluntary", and the parser does not infer it.
+- `otherService` returning present `'None'` from absence is the
+  same absence-as-evidence pattern as the old `docNa`, but returns
+  present rather than notApplicable — out of scope for P0-3, noted
+  open.
+
+### Sample-plan recall, v0.9.0 integration (39/15/7/0, 41/19/1/0 — baseline restored)
+
+Worker 2 measured St. Rose 38/8/14/1 and Blond 40/15/5/1 against
+the v0.8.0 baseline 39/15/7/0 and 41/19/1/0. The hypothesis that
+the N/A→missing shift came from P0-3 (`documentType` not passed)
+was WRONG: counts are identical with and without `documentType`
+— the app passes it via `runScraper`, and the recall harnesses
+now pass it the same way (`verify_template_fill.cjs`,
+`verify_missing_items.cjs`, `verify_actuarial.cjs` from the
+fixture's `documentType`). The real cause was Worker 1's P0-3
+related-term guards in `docNa`, which matched bare word stems
+anywhere in the document, including unrelated contexts. v0.8.0
+had NO related-term guards. Per-item flips, and what each stray
+match was:
+
+- St. Rose `coveredCompensationIntegrated`: "integration" in Form
+  5300 Q14 ("is this plan integrated with social security…?") — a
+  question on an appended IRS form.
+- St. Rose `supplementalEligibility/Amount/Duration`: "supplemental
+  application form for approval (Form 5300)" — an IRS form title.
+- St. Rose `voluntaryEEC`: "voluntary or involuntary" in the
+  anti-alienation clause; also Form 5300 Q13 ("does the plan allow
+  voluntary deductible employee contributions?") — a question.
+- St. Rose `consensualLumpSum`: "lump sum payable under the plan"
+  in the actuarial-equivalence definition §2(b) — v0.8.0
+  documented that lump-sum mentions do NOT block this N/A.
+- St. Rose `majorityOwners`: "reaching majority" — the age of
+  majority.
+- Blond `coveredCompensationIntegrated`: "non-integrated employer
+  contribution rate" (leased-employee definition, about another
+  plan) and controlled-group sentences ("more than one qualified
+  retirement plan that is integrated with social security", "in
+  each such integrated plan") — about other plans in the group,
+  not this plan's formula.
+- Blond `suspensionOfBenefits`: "re-employment commencement date"
+  (§1.51 definition) matched `\bre-employ\w*\b`; no "suspend"
+  occurs in Blond at all. Also "suspension of benefits under Code
+  section 411(a)(3)(B)" — a Code cross-reference, not a plan
+  provision.
+- Blond `consensualLumpSum`: "single lump sum payment under the
+  automatic cash-out provisions of §6.04" (automatic cash-out,
+  not participant-elected) and a BENEFICIARY's election ("a
+  beneficiary or surviving spouse may elect to receive his
+  benefits as a single lump sum payment" — a death-benefit form).
+- Blond `majorityOwners`: "age of majority" again.
+- Blond `earlyUnreducedAgeService`: "no reduction in vested
+  benefits" (§20.06 top-heavy) — a vesting protection, not an
+  unreduced early retirement benefit; surfaced only after the
+  related terms moved to statements-only text, where a line join
+  turns "no\nreduction" into "no reduction".
+
+The general fixes (all in `scrape.js`, all pinned by regression
+tests in `scrape.test.ts`, "recall regressions on the sample
+plans"):
+
+- A related term blocks N/A only when it NAMES THE PROVISION
+  itself — a provision phrase (two or more content words), never
+  a bare stem. Each guard is a provision phrase: "covered
+  compensation" / "this/the plan is integrated" / "the integrated
+  benefit/formula/plan"; "supplemental benefit" / "QSUPP";
+  "voluntary … contribution" / "after-tax" / "participant
+  contribution"; "lump sum option/election" or a PARTICIPANT's
+  election of a lump sum (a capped lump sum — "no lump sum in
+  excess of $5,000" — also blocks: lump sums the plan pays);
+  "majority owner/shareholder/stockholder"; "suspension of
+  benefits/pension/payments" except a Code cross-reference
+  ("under Code/IRC"); "no/without reduction" or "subsidized"
+  only with "early" / "retire…" within 50 characters.
+- Related terms are tested against STATEMENTS only, never
+  questions: a question asks whether a provision exists, it
+  never states one. A sentence ending in "?" (allowing a stray
+  "." after it, "? .", in OCR text) is a question. The exact-name
+  trigger still runs on the full text, so a question naming the
+  provision exactly still yields missing for the human.
+- `yearsOfServiceValue(text, qualifier)`: with a qualifier the
+  number must attach to THAT kind of service — the vesting rule
+  passes `'vesting'`, so "fifteen (15) Years of Credited Service"
+  in Blond §4.02 is never read as vesting years.
+- The vesting-service years reading must come from a
+  definition/crediting sentence ("shall mean", "credited with",
+  "measured") — never from a threshold a participant must
+  satisfy or had: the §4.02 eligibility list (two or more
+  "completed … years of … service" thresholds in one sentence is
+  a list, refused outright) and the §7.02(d) grandfather clause
+  ("had at least ten (10) Years of Vesting Service") are
+  thresholds, not the crediting rule. Hours thresholds agree with
+  the definition by construction (the same 1,000-hour standard),
+  so only the years branch needs this guard.
+- Deferred-vested rules refuse sentences conditioned on top-heavy
+  status — a conditional variant is not the general provision
+  (St. Rose §6.2(c) top-heavy 2-year rule vs the general 5-year
+  rule); the inference post-pass refuses them too.
+- Explicit removal (E02): `explicitRemovalField` + `EXPLICIT_REMOVAL`
+  table — "provides no / does not provide / shall not provide /
+  no … is provided" for a provision phrase records an explicit
+  N/A with the sentence as basis; the LONGEST matching phrase
+  wins across the table, so "provides no unreduced Early
+  Retirement Pension" removes only the unreduced benefit; a cap
+  ("in excess of / greater than / more than") and an exception
+  ("except / other than / unless") are not removals. Fixture
+  `f21-explicit-removal` + unit tests.

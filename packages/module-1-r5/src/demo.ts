@@ -25,13 +25,51 @@ function a(
   };
 }
 
-function na(document: string): ProvisionAnswer {
+/** Search statement for each demo N/A field: what was searched in
+ * the Riverbend plan, and that none of it was found. The demo N/A
+ * answers carry their basis HERE (a documentSearch naBasis), not
+ * only in the audit entry — a bare audit line is never a basis
+ * under the authoritative rule, so without this the demo cannot
+ * reach final (review-mirror 72/77, E2E E19). The search is of the
+ * full plan document (D1); D2/D3 carry the same answer forward by
+ * retarget, so the basis stays established for all three columns.
+ * Mirror of the scraper's document-search statements in scrape.js
+ * (same terms, same plan). */
+const NA_SEARCH_TEXT: Record<string, string> = {
+  coveredCompensationIntegrated: "No covered-compensation provision in the Riverbend plan (full-document search for 'covered compensation' — none found).",
+  piaOffset: "No PIA offset provision in the Riverbend plan (full-document search for 'primary insurance amount', 'PIA offset' — none found).",
+  cashBalanceInitialBalance: "No cash-balance provision in the Riverbend plan (full-document search for 'cash balance plan', 'cash-balance', 'hypothetical account' — none found).",
+  cashBalanceBenefitCredit: "No cash-balance provision in the Riverbend plan (full-document search for 'cash balance plan', 'cash-balance', 'hypothetical account' — none found).",
+  cashBalanceInterestCredit: "No cash-balance provision in the Riverbend plan (full-document search for 'cash balance plan', 'cash-balance', 'hypothetical account' — none found).",
+  cashBalanceInterestTiming: "No cash-balance provision in the Riverbend plan (full-document search for 'cash balance plan', 'cash-balance', 'hypothetical account' — none found).",
+  cashBalanceAnnuityConversionFactor: "No cash-balance provision in the Riverbend plan (full-document search for 'cash balance plan', 'cash-balance', 'hypothetical account' — none found).",
+  cashBalanceAnnuityConversionMethod: "No cash-balance provision in the Riverbend plan (full-document search for 'cash balance plan', 'cash-balance', 'hypothetical account' — none found).",
+  supplementalEligibility: "No supplemental-benefit provision in the Riverbend plan (full-document search for 'supplemental benefit', 'QSUPP' — none found).",
+  supplementalAmount: "No supplemental-benefit provision in the Riverbend plan (full-document search for 'supplemental benefit', 'QSUPP' — none found).",
+  supplementalDuration: "No supplemental-benefit provision in the Riverbend plan (full-document search for 'supplemental benefit', 'QSUPP' — none found).",
+  mandatoryEECContributions: "No mandatory employee-contribution provision in the Riverbend plan (full-document search for 'mandatory contributions', 'required contributions' — none found).",
+  mandatoryEECInterest: "No mandatory employee-contribution provision in the Riverbend plan (full-document search for 'mandatory contributions', 'required contributions' — none found).",
+  mandatoryEECWithdrawn: "No mandatory employee-contribution provision in the Riverbend plan (full-document search for 'mandatory contributions', 'required contributions' — none found).",
+  topHeavyMinimumAppliesToKey: "No top-heavy minimum provision in the Riverbend plan (full-document search for 'top-heavy minimum' — none found); the plan is not top-heavy.",
+  topHeavyService: "No top-heavy minimum provision in the Riverbend plan (full-document search for 'top-heavy minimum' — none found); the plan is not top-heavy.",
+  topHeavyAverageCompensation: "No top-heavy minimum provision in the Riverbend plan (full-document search for 'top-heavy minimum' — none found); the plan is not top-heavy.",
+  topHeavyMinimumFormula: "No top-heavy minimum provision in the Riverbend plan (full-document search for 'top-heavy minimum' — none found); the plan is not top-heavy.",
+  topHeavyVesting: "No top-heavy minimum provision in the Riverbend plan (full-document search for 'top-heavy minimum' — none found); the plan is not top-heavy.",
+};
+
+function na(document: string, field: string): ProvisionAnswer {
   return {
     status: 'notApplicable',
     value: 'N/A',
     citation: { document, page: null, section: null, imageViewerDocumentNumber: null },
     note: null,
     audit: ['D1: no provision'],
+    naBasis: {
+      kind: 'documentSearch',
+      text: NA_SEARCH_TEXT[field] ?? 'No such provision in the Riverbend plan (full-document search — none found).',
+      section: null,
+      documentTypeEstablished: true,
+    },
   };
 }
 
@@ -165,17 +203,17 @@ function buildDemoProvisions(): Record<string, ProvisionAnswer[]> {
     shortServiceFactor: a('present', 'Pro-rata <10 yrs: benefit × svc/10', DOC1, 9, '5.2'),
     compensationUsed: a('present', 'Base pay; excl. overtime, bonuses, commissions', DOC1, 10, '5.3'),
     averageCompensation: a('present', 'Avg, highest 5 consecutive yrs in last 10 yrs', DOC1, 10, '5.3'),
-    coveredCompensationIntegrated: na(DOC1),
-    piaOffset: na(DOC1),
-    cashBalanceInitialBalance: na(DOC1),
-    cashBalanceBenefitCredit: na(DOC1),
-    cashBalanceInterestCredit: na(DOC1),
-    cashBalanceInterestTiming: na(DOC1),
-    cashBalanceAnnuityConversionFactor: na(DOC1),
-    cashBalanceAnnuityConversionMethod: na(DOC1),
-    supplementalEligibility: na(DOC1),
-    supplementalAmount: na(DOC1),
-    supplementalDuration: na(DOC1),
+    coveredCompensationIntegrated: na(DOC1, 'coveredCompensationIntegrated'),
+    piaOffset: na(DOC1, 'piaOffset'),
+    cashBalanceInitialBalance: na(DOC1, 'cashBalanceInitialBalance'),
+    cashBalanceBenefitCredit: na(DOC1, 'cashBalanceBenefitCredit'),
+    cashBalanceInterestCredit: na(DOC1, 'cashBalanceInterestCredit'),
+    cashBalanceInterestTiming: na(DOC1, 'cashBalanceInterestTiming'),
+    cashBalanceAnnuityConversionFactor: na(DOC1, 'cashBalanceAnnuityConversionFactor'),
+    cashBalanceAnnuityConversionMethod: na(DOC1, 'cashBalanceAnnuityConversionMethod'),
+    supplementalEligibility: na(DOC1, 'supplementalEligibility'),
+    supplementalAmount: na(DOC1, 'supplementalAmount'),
+    supplementalDuration: na(DOC1, 'supplementalDuration'),
     normalSingleForm: a('present', 'Single life annuity; monthly for life', DOC1, 11, '6.1'),
     normalMarriedForm: a('present', 'Qualified joint + 50% survivor annuity', DOC1, 11, '6.2'),
     formConversionBasis: a('present', 'Actuarial equiv.; plan rate + mortality, §7.1', DOC1, 12, '7.1'),
@@ -195,16 +233,16 @@ function buildDemoProvisions(): Record<string, ProvisionAnswer[]> {
     cashOutDeferred: a('present', 'Lump sum ≤$5,000', DOC1, 16, '11.2'),
     oneYearBreakInService: a('present', 'Break after plan yr <500 hrs', DOC1, 16, '11.3'),
     transferProvisions: a('present', 'No transfers in/out', DOC1, 17, '12.1'),
-    mandatoryEECContributions: na(DOC1),
-    mandatoryEECInterest: na(DOC1),
-    mandatoryEECWithdrawn: na(DOC1),
+    mandatoryEECContributions: na(DOC1, 'mandatoryEECContributions'),
+    mandatoryEECInterest: na(DOC1, 'mandatoryEECInterest'),
+    mandatoryEECWithdrawn: na(DOC1, 'mandatoryEECWithdrawn'),
     voluntaryEEC: a('present', 'No voluntary EEC', DOC1, 17, '12.2'),
     topHeavy: a('present', 'Not top-heavy, last 5 yrs before DOPT', DOC1, 18, '13.1'),
-    topHeavyMinimumAppliesToKey: na(DOC1),
-    topHeavyService: na(DOC1),
-    topHeavyAverageCompensation: na(DOC1),
-    topHeavyMinimumFormula: na(DOC1),
-    topHeavyVesting: na(DOC1),
+    topHeavyMinimumAppliesToKey: na(DOC1, 'topHeavyMinimumAppliesToKey'),
+    topHeavyService: na(DOC1, 'topHeavyService'),
+    topHeavyAverageCompensation: na(DOC1, 'topHeavyAverageCompensation'),
+    topHeavyMinimumFormula: na(DOC1, 'topHeavyMinimumFormula'),
+    topHeavyVesting: na(DOC1, 'topHeavyVesting'),
     defaultActuarialEquivalence: a('present', 'Plan rate + mortality, §7.1; no other basis', DOC1, 12, '7.1'),
     consensualLumpSum: a('present', 'Lump sum ≤$5,000, or with spousal consent', DOC1, 18, '14.1'),
     additionalProvisions: a('present', 'No COLA', DOC1, 18, '14.1'),

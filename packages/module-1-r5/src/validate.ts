@@ -75,14 +75,25 @@ export function citationIssues(
   if (!c.document) {
     issues.push({ code: 'citation-document-missing', message: 'Citation has no source document.' });
   }
-  if (!c.section) {
-    issues.push({ code: 'citation-section-missing', message: 'Citation has no plan section.' });
-  }
-  if ((c.page === null || c.page === undefined || c.page === '') && !answer.citationVerified) {
-    issues.push({ code: 'citation-page-unknown', message: PAGE_UNKNOWN_MESSAGE });
-  }
-  if (!c.text || String(c.text).trim() === '') {
-    issues.push({ code: 'citation-text-missing', message: 'Citation has no supporting text.' });
+  // Explicit-absence exemption (v0.9.0, P0-2; mirror of pipeline.js
+  // verifyCitations and the HTML citationIssues): a present answer
+  // whose value is an explicit absence ('None' or 'N/A') with no
+  // section is document-level negative evidence — there is no
+  // section, quote, or page to cite, and inventing one would be
+  // fabrication. Section, text, and page checks are skipped for it.
+  // The document check above and the effective-date check below
+  // still apply. A real value with no section is still blocked.
+  const absence = (answer.value === 'None' || answer.value === 'N/A') && !c.section;
+  if (!absence) {
+    if (!c.section) {
+      issues.push({ code: 'citation-section-missing', message: 'Citation has no plan section.' });
+    }
+    if ((c.page === null || c.page === undefined || c.page === '') && !answer.citationVerified) {
+      issues.push({ code: 'citation-page-unknown', message: PAGE_UNKNOWN_MESSAGE });
+    }
+    if (!c.text || String(c.text).trim() === '') {
+      issues.push({ code: 'citation-text-missing', message: 'Citation has no supporting text.' });
+    }
   }
   const effDate = c.effectiveDate ?? documentColumn?.effectiveDate ?? null;
   if (!effDate) {

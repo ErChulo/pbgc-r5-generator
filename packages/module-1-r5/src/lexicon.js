@@ -70,7 +70,10 @@ var PBGC_WORDS = {
   'mandatory employee contribution': 'Noun',
   'mandatory participant contribution': 'Noun', // v0.8.0: same provision, plan name
   'voluntary employee contribution': 'Noun',
+  'voluntary participant contribution': 'Noun', // v0.9.0: same provision, plan name
   'voluntary contribution': 'Noun', // v0.8.0
+  'after-tax contribution': 'Noun', // v0.9.0: a participant contribution by another name — related term, never read as N/A
+  'after-tax contributions': 'Noun', // v0.9.0
   'employer contribution': 'Noun', // v0.8.0: never an employee contribution
   'employee contribution': 'Noun',
   // dates & status

@@ -133,7 +133,7 @@ check('St. Rose PDF page count', extracted.pages === 71, 'pages ' + String(extra
 
 /* 2. run the HTML's own scraper on the app-extracted text */
 const nlp = ctx.window.nlp || null;
-const scraped = ctx.R5Scrape.scrapePlanText(extracted.text, { documentName: 'College of St. Rose Non-Contract Employees Pension Plan', docIndex: 0, nlp });
+const scraped = ctx.R5Scrape.scrapePlanText(extracted.text, { documentName: 'College of St. Rose Non-Contract Employees Pension Plan', docIndex: 0, nlp, documentType: 'full plan document' });
 const counts = { present: 0, notApplicable: 0, missing: 0, ambiguous: 0 };
 const missingFields = [];
 R5.ITEM_QUESTIONS.forEach((q) => {

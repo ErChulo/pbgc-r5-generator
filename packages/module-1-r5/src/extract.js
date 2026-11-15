@@ -15,12 +15,16 @@
 //     content stream — stream order is column order, not reading order,
 //     so a two-column table otherwise comes out as two separate columns;
 //     see orderFragsByLine). It maps each content stream to its REAL
-//     PDF page number from the page tree (/Type /Page objects and their
-//     /Contents refs; see pdfPageMap) and joins pages with a form-feed
-//     line, so the scraper can carry the page onto each citation. When
-//     the page tree is hidden in compressed object streams, pages are
-//     numbered in content-stream order and the result says so
-//     (pageNumbering: 'stream-order'). .docx has no pages: page is null,
+//     PDF page number from the page tree (/Pages /Kids order, then each
+//     /Type /Page object's /Contents refs; see pdfPageMap) and joins
+//     pages with a form-feed line, so the scraper can carry the page
+//     onto each citation. Streams are found BY OBJECT (findPdfStreams),
+//     never by scanning for the word "stream" — the old scan matched
+//     "stream" inside "endstream" and duplicated text. When the page
+//     tree is hidden in compressed object streams, pages are reported
+//     unknown (pageNumbering: 'unknown', page null) and the text is
+//     joined without form feeds, so no page number is ever inferred
+//     as verified. .docx has no pages: page is null,
 //     never fabricated.
 //     literal strings (with PDF escapes and octal codes), hex strings
 //     (UTF-16BE when the bytes look like it, else WinAnsi/latin-1),
@@ -388,14 +392,84 @@ function enclosingObj(starts, pos) {
   for (var i = 0; i < starts.length; i++) { if (starts[i].index < pos) found = starts[i]; else break; }
   return found ? found.num : null;
 }
-function pdfPageMap(latin) {
+/* ---------------- PDF page mapping (real page numbers) ---------------- */
+// A citation needs a REAL page number, never a fabricated one. The page
+// tree gives it: the /Pages node lists its /Kids in order, each /Type
+// /Page leaf lists its /Contents stream(s), so a content stream's
+// enclosing object number maps to a page number (1-based, in
+// /Kids order — the tree order is authoritative, NOT the order the
+// page objects happen to appear in the file). When the tree cannot be
+// walked (e.g. it is hidden in compressed object streams), the old
+// file-order scan is kept as a labelled fallback. When even that finds
+// no page objects AND the file uses compressed object streams
+// (/ObjStm) or xref streams (/XRef), no page number is reliable at
+// all: extractPdf then reports pageNumbering 'unknown' with page null
+// (see below), never an inferred number presented as verified.
+function pdfObjectBodies(latin) {
   var starts = pdfObjectStarts(latin);
-  var pageOfObj = {}, pageCount = 0;
+  var bodies = {};
+  for (var i = 0; i < starts.length; i++) {
+    var end = latin.indexOf('endobj', starts[i].index);
+    var next = i + 1 < starts.length ? starts[i + 1].index : latin.length;
+    var stop = end >= 0 && end < next ? end : next;
+    if (bodies[starts[i].num] === undefined) bodies[starts[i].num] = latin.slice(starts[i].index, stop);
+  }
+  return bodies;
+}
+function pdfPageMap(latin) {
+  var bodies = pdfObjectBodies(latin);
+  function refsIn(s) {
+    var out = [], m, re = /(\d+)\s+0\s+R/g;
+    while ((m = re.exec(s)) !== null) out.push(parseInt(m[1], 10));
+    return out;
+  }
+  function contentsRefs(body) {
+    var cm = /\/Contents\s*(\[[^\]]*\]|\d+\s+0\s+R)/.exec(body);
+    if (!cm) return [];
+    return refsIn(cm[1]);
+  }
+  // The /Pages node: the one the Catalog points at, else any /Type /Pages.
+  var pagesRef = null, num;
+  for (num in bodies) {
+    if (/\/Type\s*\/Catalog/.test(bodies[num])) {
+      var r = /\/Pages\s+(\d+)\s+0\s+R/.exec(bodies[num]);
+      if (r) pagesRef = parseInt(r[1], 10);
+    }
+  }
+  if (pagesRef === null) {
+    for (num in bodies) {
+      if (/\/Type\s*\/Pages(?![A-Za-z])/.test(bodies[num])) { pagesRef = parseInt(num, 10); break; }
+    }
+  }
+  if (pagesRef !== null) {
+    var pageOfObj = {}, pageCount = 0, seen = {};
+    (function walk(ref) {
+      if (seen[ref]) return; seen[ref] = true;
+      var body = bodies[ref];
+      if (!body) return;
+      if (/\/Type\s*\/Page(?![A-Za-z])/.test(body)) {
+        pageCount++;
+        contentsRefs(body).forEach(function (c) { pageOfObj[c] = pageCount; });
+        return;
+      }
+      if (/\/Type\s*\/Pages(?![A-Za-z])/.test(body)) {
+        var km = /\/Kids\s*\[([^\]]*)\]/.exec(body);
+        if (km) refsIn(km[1]).forEach(walk);
+      }
+    })(pagesRef);
+    if (pageCount) return { pageOfObj: pageOfObj, pageCount: pageCount, via: 'tree' };
+  }
+  // Fallback: /Type /Page objects in file order (the v0.8.0 behavior).
+  // Kept only so a file whose tree is unreachable still maps when its
+  // page objects ARE visible; the result is labelled 'scan', never
+  // presented as tree-verified.
+  var starts = pdfObjectStarts(latin);
+  var pageOfObj2 = {}, pageCount2 = 0;
   var re = /\/Type\s*\/Page(?![A-Za-z])/g, m;
   while ((m = re.exec(latin)) !== null) {
     var objNum = enclosingObj(starts, m.index);
     if (objNum === null) return null;
-    pageCount++;
+    pageCount2++;
     // /Contents can sit before /Type in the dict (St. Rose writes
     // "/Contents 6 0 R ... /Type/Page"), so search the whole enclosing
     // object body, from its "N 0 obj" to its "endobj".
@@ -409,10 +483,76 @@ function pdfPageMap(latin) {
     if (!cm) return null;
     var refs = cm[1].match(/(\d+)\s+0\s+R/g) || [];
     if (!refs.length) return null;
-    refs.forEach(function (r) { pageOfObj[parseInt(r, 10)] = pageCount; });
+    refs.forEach(function (r) { pageOfObj2[parseInt(r, 10)] = pageCount2; });
   }
-  if (!pageCount) return null;
-  return { pageOfObj: pageOfObj, pageCount: pageCount };
+  if (!pageCount2) return null;
+  return { pageOfObj: pageOfObj2, pageCount: pageCount2, via: 'scan' };
+}
+
+/* Find every stream in the file, BY OBJECT — never by scanning the
+   whole file for the word "stream" (v0.9.0, P0-4 root fix).
+ *
+ * The old scan (`/stream\r?\n/g` over the raw bytes) matched the
+ * "stream" inside "endstream": after each real stream it found a
+ * phantom stream starting at that "endstream" line, whose bytes ran
+ * to the NEXT stream's "endstream" — so the next stream's text was
+ * parsed twice (duplicated text), and, when the page map was missing,
+ * the phantom counted as an extra page (a valid one-page PDF with
+ * two text streams came back as three pages). It could also match
+ * "stream" inside binary data.
+ *
+ * Here each `N 0 obj ... endobj` body is searched on its own, and
+ * the stream keyword follows the dict's closing ">>" (only whitespace
+ * between them) and is followed by LF, CRLF or CR. The bytes are sliced
+ * by the dict's /Length when it is a direct number — an indirect
+ * `/Length N 0 R` is NOT trusted as a length (N would be the object
+ * number) and falls back to the endstream search. The endstream
+ * search likewise requires a line break before "endstream" and a
+ * non-letter after it. Each stream is returned once, with its
+ * enclosing object number and its dict, in file order. Object
+ * streams, xref streams and image XObjects are never content
+ * streams and are flagged so the caller can skip them. */
+function findPdfStreams(latin, bytes) {
+  var starts = pdfObjectStarts(latin);
+  var out = [], seen = {};
+  for (var i = 0; i < starts.length; i++) {
+    var objStart = starts[i].index;
+    var endObj = latin.indexOf('endobj', objStart);
+    var nextStart = i + 1 < starts.length ? starts[i + 1].index : latin.length;
+    var objEnd = endObj >= 0 && endObj < nextStart ? endObj : nextStart;
+    var body = latin.slice(objStart, objEnd);
+    // The stream keyword follows the dict's closing ">>", with only
+    // whitespace between them, and is followed by LF, CRLF or CR.
+    // Real files put it right after ">>" (".../W[1 2 1]>>stream\r\n")
+    // with no line break before it, so requiring a line break before
+    // "stream" misses every stream in them. Anchoring on ">>" still
+    // excludes "endstream" (no ">>" before it) and any "stream"
+    // inside binary data (the dict close comes first).
+    var sm = />>\s*stream(\r\n|\n|\r)/.exec(body);
+    if (!sm) continue;
+    var dataStart = objStart + sm.index + sm[0].length;
+    var dictPart = body.slice(0, sm.index);
+    // /Length as a direct number only: "/Length 12 0 R" is an indirect
+    // reference, and 12 would be the object number, not a byte count.
+    var lm = /\/Length\s+(\d+)(?!\s+0\s+R)/.exec(dictPart);
+    var raw;
+    if (lm) {
+      var len = parseInt(lm[1], 10);
+      raw = bytes.subarray(dataStart, Math.min(dataStart + len, bytes.length));
+    } else {
+      var tail = latin.slice(dataStart, objEnd);
+      var em = /(?:^|[\r\n])endstream(?![A-Za-z])/.exec(tail);
+      var dataEnd = em ? dataStart + em.index : objEnd;
+      raw = bytes.subarray(dataStart, dataEnd);
+    }
+    // Trim trailing CR/LF that belongs to the stream delimiter.
+    while (raw.length && (raw[raw.length - 1] === 0x0a || raw[raw.length - 1] === 0x0d)) raw = raw.subarray(0, raw.length - 1);
+    var key = starts[i].num + ':' + dataStart;
+    if (seen[key]) continue;
+    seen[key] = true;
+    out.push({ obj: starts[i].num, raw: raw, dict: dictPart });
+  }
+  return out;
 }
 
 function extractPdf(bytes) {
@@ -424,22 +564,27 @@ function extractPdf(bytes) {
       out.push(String.fromCharCode.apply(null, Array.prototype.slice.call(bytes, o, o + chunk)));
     }
     latin = out.join("");
-    var pages = (latin.match(/\/Type\s*\/Page(?![A-Za-z])/g) || []).length;
     var pageMap = pdfPageMap(latin);
-    var objStarts = pdfObjectStarts(latin);
+    var pages = pageMap ? pageMap.pageCount : (latin.match(/\/Type\s*\/Page(?![A-Za-z])/g) || []).length;
+    // A file that hides objects in compressed object streams (/ObjStm)
+    // or xref streams (/XRef) can hide its page tree entirely: no
+    // /Type /Page is visible, so no page number can be verified. Such
+    // a file reports pageNumbering 'unknown' below — never an inferred
+    // sequential number presented as a real page.
+    var compressedStructure = /\/Type\s*\/(ObjStm|XRef)/.test(latin);
     // Per-stream decoded lines, kept with their enclosing object number
     // so pages can be assigned AFTER all streams are read: object
     // numbering only when every text stream maps to a page, else
-    // stream-order numbering for all of them (never a mix).
+    // stream-order numbering for all of them (never a mix). Streams
+    // are found by object (findPdfStreams), never by scanning for the
+    // word "stream" — see P0-4.
     var streamTexts = [], streamsWithText = 0;
-    var re = /stream\r?\n/g, m;
-    while ((m = re.exec(latin)) !== null) {
-      var start = m.index + m[0].length;
-      var end = latin.indexOf("endstream", start);
-      if (end < 0) break;
-      var raw = bytes.subarray(start, end);
-      // Trim trailing \r\n that belongs to the stream delimiter.
-      while (raw.length && (raw[raw.length - 1] === 0x0a || raw[raw.length - 1] === 0x0d)) raw = raw.subarray(0, raw.length - 1);
+    var foundStreams = findPdfStreams(latin, bytes);
+    foundStreams.forEach(function (fs) {
+      // Object streams, xref streams and image XObjects never hold
+      // page text; skip them instead of parsing binary as text.
+      if (/\/Type\s*\/(ObjStm|XRef)/.test(fs.dict) || /\/Subtype\s*\/Image/.test(fs.dict)) return;
+      var raw = fs.raw;
       var decoded = null;
       try { decoded = inflateZlib(raw); }
       catch (e) { decoded = raw; } // uncompressed stream (or image data — parseContentStream finds no text in it)
@@ -448,9 +593,9 @@ function extractPdf(bytes) {
       var c2 = 8192, parts2 = [];
       for (var o2 = 0; o2 < decoded.length; o2 += c2) parts2.push(String.fromCharCode.apply(null, Array.prototype.slice.call(decoded, o2, o2 + c2)));
       s = parts2.join("");
-      if (s.indexOf("BT") < 0 && s.indexOf("Tj") < 0 && s.indexOf("TJ") < 0) continue;
+      if (s.indexOf("BT") < 0 && s.indexOf("Tj") < 0 && s.indexOf("TJ") < 0) return;
       var frags = parseContentStream(s);
-      if (!frags.length) continue;
+      if (!frags.length) return;
       // Drop fragments that are mostly control bytes: they come from
       // binary (font/image) streams that happen to contain "(...)" or
       // "BT", not from real text. A real text fragment is mostly
@@ -460,7 +605,7 @@ function extractPdf(bytes) {
         for (var c = 0; c < f.text.length; c++) { var ch = f.text.charCodeAt(c); if (ch >= 0x20 || ch === 0x09 || ch === 0x0a) printable++; }
         return f.text.length > 0 && printable * 2 >= f.text.length;
       });
-      if (!frags.length) continue;
+      if (!frags.length) return;
       streamsWithText++;
       // Reading order, not stream order (see orderFragsByLine): each
       // visual line becomes one text line, so table rows come out as
@@ -475,37 +620,55 @@ function extractPdf(bytes) {
         });
         streamLines.push(parts.join(""));
       });
-      streamTexts.push({ obj: enclosingObj(objStarts, m.index), lines: streamLines });
-    }
+      streamTexts.push({ obj: fs.obj, lines: streamLines });
+    });
     // Assign pages. Object numbering when the page map covers every text
     // stream; otherwise stream-order numbering (1, 2, 3, … in file order).
+    // When the page map is missing AND the file uses compressed object
+    // streams, no page number is reliable: every page is 'unknown'
+    // (page null) and the result says so, so a reviewer must verify
+    // the page by hand instead of trusting an inferred number.
     var allMapped = !!pageMap && streamTexts.every(function (st) { return st.obj !== null && pageMap.pageOfObj[st.obj] !== undefined; });
-    var pageNumbering = allMapped ? 'object' : 'stream-order';
+    var pageNumbering = allMapped ? 'object' : (!pageMap && compressedStructure ? 'unknown' : 'stream-order');
     var pageLines = {}, pageOrder = [];
     streamTexts.forEach(function (st, i) {
-      var pg = allMapped ? pageMap.pageOfObj[st.obj] : (i + 1);
-      if (!pageLines[pg]) { pageLines[pg] = []; pageOrder.push(pg); }
-      if (pageLines[pg].length) pageLines[pg].push('');
-      pageLines[pg] = pageLines[pg].concat(st.lines);
+      var pg = pageNumbering === 'object' ? pageMap.pageOfObj[st.obj] : (pageNumbering === 'unknown' ? null : (i + 1));
+      var key = pg === null ? 'unknown' : pg;
+      if (!pageLines[key]) { pageLines[key] = []; pageOrder.push(key); }
+      if (pageLines[key].length) pageLines[key].push('');
+      pageLines[key] = pageLines[key].concat(st.lines);
     });
-    pageOrder.sort(function (a, b) { return a - b; });
+    pageOrder.sort(function (a, b) {
+      if (a === 'unknown') return 1;
+      if (b === 'unknown') return -1;
+      return a - b;
+    });
     var pageTexts = pageOrder.map(function (pg) {
-      return { page: pg, text: pageLines[pg].join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '') };
+      var key = pg === 'unknown' ? 'unknown' : pg;
+      return { page: pg === 'unknown' ? null : pg, verified: pageNumbering === 'object', text: pageLines[key].join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '') };
     }).filter(function (pt) { return pt.text.length > 0; });
-    // Page count fallback: some PDFs (Blonder Tongue) keep the page tree
-    // in compressed object streams, so /Type /Page is not visible in the
-    // raw bytes. One content stream per page is the norm in OCR-layer
-    // PDFs, so streamsWithText is a usable estimate then — and only then.
-    if (!pages && streamsWithText) pages = streamsWithText;
+    // Page count fallback: when the page tree is visible the map's
+    // count is authoritative. When it is hidden in compressed object
+    // streams (Blonder Tongue), the count is unknown — never estimated
+    // from the stream count, because that estimate used to be presented
+    // as a page count. Only when the tree is merely absent (no
+    // compression) does the stream count stay as the estimate.
+    if (pageNumbering === 'unknown') pages = null;
+    else if (!pages && streamsWithText) pages = streamsWithText;
     // Pages are joined with a form-feed line between them: the scraper
     // treats \f as a page break and carries the page number onto each
-    // sentence's citation. No \f is ever inserted inside a page.
-    var text = pageTexts.map(function (pt) { return pt.text; }).join('\n\f\n').replace(/^\n+|\s+$/g, '');
+    // sentence's citation. No \f is ever inserted inside a page — and
+    // never between pages whose numbers are unknown, or the scraper
+    // would count them as sequential real pages (1, 2, 3, …) and invent
+    // citations. Unknown pages are joined with blank lines, so the
+    // scraper leaves the page null and the citation needs verification.
+    var joiner = pageTexts.every(function (pt) { return pt.page !== null && pt.page !== undefined; }) ? '\n\f\n' : '\n\n';
+    var text = pageTexts.map(function (pt) { return pt.text; }).join(joiner).replace(/^\n+|\s+$/g, '');
     if (!text) {
-      return { kind: "pdf", text: "", pages: pages || null, chars: 0, streamsWithText: streamsWithText, pageNumbering: pageNumbering, pageTexts: [], firstTextPage: null,
+      return { kind: "pdf", text: "", pages: pages || null, chars: 0, streamsWithText: streamsWithText, pageNumbering: pageNumbering, pageVerified: pageNumbering === 'object', compressedStructure: compressedStructure, pageTexts: [], firstTextPage: null,
         error: "No text layer found in this PDF. It is probably a scanned image-only PDF — OCR is not built into this app. Paste the text instead, or use the scraper prompt." };
     }
-    return { kind: "pdf", text: text, pages: pages || null, chars: text.length, streamsWithText: streamsWithText, pageNumbering: pageNumbering, pageTexts: pageTexts, firstTextPage: pageTexts[0].page, error: null };
+    return { kind: "pdf", text: text, pages: pages || null, chars: text.length, streamsWithText: streamsWithText, pageNumbering: pageNumbering, pageVerified: pageNumbering === 'object', compressedStructure: compressedStructure, pageTexts: pageTexts, firstTextPage: pageTexts[0].page, error: null };
   } catch (e) {
     return { kind: "pdf", text: "", pages: null, chars: 0, error: "Could not read this PDF: " + (e && e.message ? e.message : String(e)) };
   }
@@ -526,9 +689,9 @@ if (typeof globalThis !== "undefined") {
     inflate: inflate, inflateZlib: inflateZlib, readZip: readZip,
     extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile,
     decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine,
-    pdfPageMap: pdfPageMap
+    pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams
   };
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine, pdfPageMap: pdfPageMap };
+  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine, pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams };
 }

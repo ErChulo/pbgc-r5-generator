@@ -14,6 +14,14 @@
 // layer's job, and this pipeline hands it the comparison input — see
 // reconciliationKey / buildReconciliationInput.
 //
+// v0.9.0 (P0-2): the reconciliation itself is now here too, as a
+// plain-JS port of review.ts reconcileProvision (Stage 4b), plus
+// reconcileAllProvisions (the whole run), orderDocuments (fallback
+// ordering by effective date) and hasDocumentedNaBasis (fallback
+// N/A-basis check). Worker 1's orderDocuments / hasDocumentedNaBasis
+// take precedence when the app carries them (resolveOrdering /
+// resolveNaBasis). See docs/RECONCILIATION.md.
+//
 // No fetch, no dependencies, no modules: plain JS, `module.exports` in
 // Node and `globalThis.R5Pipeline` in the single-file app, like scrape.js.
 (function () {
@@ -206,6 +214,16 @@
   // the validation builder consumes — keep this shape exactly).
   function buildRecord(field, provision, opts) {
     var normalized = normalizeField(field, provision);
+    // v0.9.0 (P0-2, Worker 1 integration): the N/A basis travels on
+    // `naBasis` (Worker 1's contract in scrape.js: {kind: 'explicit' |
+    // 'documentSearch', text, section, documentTypeEstablished}).
+    // buildRecord carries it through untouched. It does NOT synthesize
+    // affirmative evidence from the audit trail: a bare audit line
+    // ("D1: no provision") is never a basis, and an unestablished
+    // document search must stay visible as unestablished, so the
+    // reconciliation layer downgrades it and the final gate blocks it.
+    // The scraper itself sets normalized.affirmativeEvidence only when
+    // the search is established (or the sentence is explicit).
     var conditions = extractConditions(provision);
     return {
       field: field,
@@ -213,6 +231,7 @@
       status: provision.status,
       value: provision.value || null,
       normalized: normalized,
+      naBasis: provision.naBasis || null,
       conditions: conditions,
       operativeText: provision.operativeText || null,
       groups: recordGroups(field, provision, normalized),
@@ -251,6 +270,433 @@
     return (records || []).map(function (r) {
       return { field: r.field, key: reconciliationKey(r), value: r.value, status: r.status, operativeText: r.operativeText };
     });
+  }
+
+  // Stage 4b — cross-document reconciliation (v0.9.0, P0-2).
+  //
+  // The reconciliation itself lives in review.ts (reconcileProvision,
+  // the TypeScript source of truth, docs/REVIEW_VALIDATION.md §A).
+  // review.ts is NOT inlined into the single-file app, so this plain-JS
+  // port runs the same rules inside the HTML. The port is kept in lock
+  // step with review.ts and pipeline.test.ts cross-checks the two on
+  // identical inputs. Two deliberate differences: an evidenced N/A
+  // answer keeps its affirmative-evidence statement in `note`, so the
+  // final-publication gate (hasDocumentedNaBasis, below) can check the
+  // basis from the answer alone — review.ts leaves note null there;
+  // and every answer carries `naBasis` through (review.ts has no
+  // naBasis — Worker 1's N/A-basis contract in scrape.js), so the
+  // final gate can see whether the search behind an N/A was
+  // established.
+  // The rules, per plan-summary-rules.txt (2023-08-03):
+  //  (1) the governing provision is the one in the oldest applicable
+  //      full plan; (2) later amendments apply in effective-date order;
+  //  (3) an unchanged provision carries forward; (4) an applicable
+  //      amendment that expressly changes a provision replaces it
+  //      (earlier answers become superseded, still shown);
+  //  (5) prior versions stay visible where they remain relevant to
+  //      participant groups or historical periods (superseded answers
+  //      are kept, with their own citations); (6) every change records
+  //      its source evidence and effective date (the answer's citation
+  //      + the document column's effective date); (7) an unresolved
+  //      conflict (ambiguous in one document) is reported, never
+  //      resolved by choosing a rule automatically.
+  // An amendment that says nothing about a provision NEVER creates a
+  // false missing or N/A in the effective summary: the governing rule
+  // carries forward with a trace to its source document.
+  function extractionComparisonKey(ext) {
+    var rule = (ext.normalized && ext.normalized.operativeRule !== undefined && ext.normalized.operativeRule !== null)
+      ? ext.normalized.operativeRule : (ext.operativeText || null);
+    var ruleText = (rule !== null && rule !== undefined && String(rule).trim() !== '') ? String(rule).trim() : null;
+    var conditions = (ext.normalized && ext.normalized.conditions) || ext.conditions || [];
+    var condText = (conditions || []).map(function (c) { return String(c).trim(); }).filter(function (c) { return c !== ''; }).sort().join(' | ');
+    var valueText = (ext.value !== null && ext.value !== undefined) ? String(ext.value).trim() : '';
+    if (!ruleText && !condText && !valueText) return null;
+    return JSON.stringify([ruleText !== null ? ruleText : valueText, condText]);
+  }
+
+  function hasAffirmativeAbsenceEvidence(ext) {
+    var ev = ext.normalized && ext.normalized.affirmativeEvidence;
+    if (ev !== null && ev !== undefined && String(ev).trim() !== '') return true;
+    var texts = [ext.operativeText, ext.sourceText, ext.citation && ext.citation.text];
+    for (var i = 0; i < texts.length; i++) {
+      if (texts[i] !== null && texts[i] !== undefined && String(texts[i]).trim() !== '') return true;
+    }
+    return false;
+  }
+
+  function citationFromExtraction(ext) {
+    var c = ext.citation;
+    if (!c) return null;
+    return {
+      document: c.document !== undefined ? c.document : null,
+      page: c.page !== undefined ? c.page : null,
+      section: c.section !== undefined ? c.section : null,
+      imageViewerDocumentNumber: c.imageViewerDocumentNumber !== undefined ? c.imageViewerDocumentNumber : null,
+      text: (c.text !== undefined && c.text !== null) ? c.text : (ext.sourceText || null),
+      effectiveDate: c.effectiveDate !== undefined ? c.effectiveDate : null,
+    };
+  }
+
+  function auditFromExtraction(ext) {
+    var c = ext.citation;
+    var code = 'D' + (ext.documentIndex + 1);
+    if (c && c.section) return [code + ' §' + c.section + ((c.page !== null && c.page !== undefined) ? ' p' + c.page : '')];
+    if (c && c.document) return [code + ': ' + c.document];
+    return [code + ': reconciled'];
+  }
+
+  function reconcileProvision(field, extractions) {
+    var docs = (extractions || []).slice().sort(function (a, b) { return a.documentIndex - b.documentIndex; });
+    var out = [];
+    var governing = null;
+    var governingNA = null;
+    function markEarlierUnchangedSuperseded() {
+      for (var i = 0; i < out.length; i++) {
+        if (out[i].lifecycle === 'unchanged' || out[i].lifecycle === 'notApplicable') out[i].lifecycle = 'superseded';
+      }
+    }
+    docs.forEach(function (ext) {
+      var docName = (ext.citation && ext.citation.document) || ('D' + (ext.documentIndex + 1));
+      var base = {
+        status: ext.status,
+        value: ext.value,
+        citation: citationFromExtraction(ext),
+        note: null,
+        audit: auditFromExtraction(ext),
+        naBasis: ext.naBasis || null,
+      };
+      if (ext.status === 'present') {
+        var key = extractionComparisonKey(ext);
+        if (key === null) {
+          out.push(Object.assign({}, base, {
+            status: 'missing', value: null, lifecycle: 'missing',
+            note: 'Extraction gave no usable rule or value — treated as missing, never guessed.',
+          }));
+          return;
+        }
+        if (governingNA) {
+          markEarlierUnchangedSuperseded();
+          governingNA = null;
+          governing = { key: key, documentIndex: ext.documentIndex, document: docName, value: ext.value, citation: base.citation };
+          out.push(Object.assign({}, base, {
+            lifecycle: 'amended',
+            note: 'Provision added by this document; earlier documents record no such provision.',
+          }));
+          return;
+        }
+        if (!governing) {
+          governing = { key: key, documentIndex: ext.documentIndex, document: docName, value: ext.value, citation: base.citation };
+          out.push(Object.assign({}, base, { lifecycle: 'unchanged' }));
+          return;
+        }
+        if (key === governing.key) {
+          out.push(Object.assign({}, base, { lifecycle: 'unchanged' }));
+          return;
+        }
+        markEarlierUnchangedSuperseded();
+        governing = { key: key, documentIndex: ext.documentIndex, document: docName, value: ext.value, citation: base.citation };
+        out.push(Object.assign({}, base, { lifecycle: 'amended' }));
+        return;
+      }
+      if (ext.status === 'notApplicable') {
+        if (!hasAffirmativeAbsenceEvidence(ext)) {
+          if (governing) {
+            out.push({
+              status: 'present', value: governing.value, citation: governing.citation,
+              note: 'N/A claimed without affirmative evidence — ignored; the rule from D' + (governing.documentIndex + 1) + ' still governs.',
+              audit: auditFromExtraction(ext), lifecycle: 'unchanged',
+              carriedForward: { fromDocumentIndex: governing.documentIndex, fromDocument: governing.document, value: governing.value },
+            });
+          } else if (governingNA) {
+            out.push({
+              status: 'notApplicable', value: 'N/A', citation: governingNA.citation || base.citation,
+              note: 'N/A claimed without affirmative evidence — carried forward from the governing document instead.',
+              audit: auditFromExtraction(ext), lifecycle: 'notApplicable',
+              naBasis: governingNA.naBasis || null,
+              carriedForward: { fromDocumentIndex: governingNA.documentIndex, fromDocument: governingNA.document, value: 'N/A' },
+            });
+          } else {
+            out.push(Object.assign({}, base, {
+              status: 'missing', value: null, lifecycle: 'missing',
+              note: 'N/A claimed without affirmative evidence — treated as missing. Silence does not prove the plan has no such provision.',
+            }));
+          }
+          return;
+        }
+        // Evidenced N/A: the plan has no such provision. The evidence
+        // statement is kept in `note` (the one deliberate difference
+        // from review.ts) so the final gate can check the basis from
+        // the answer alone.
+        var evidence = (ext.normalized && ext.normalized.affirmativeEvidence) || null;
+        if (governing) markEarlierUnchangedSuperseded();
+        governing = null;
+        if (!governingNA) governingNA = { documentIndex: ext.documentIndex, document: docName, citation: base.citation, naBasis: ext.naBasis || null };
+        out.push(Object.assign({}, base, {
+          value: 'N/A', lifecycle: 'notApplicable',
+          note: evidence ? String(evidence) : null,
+        }));
+        return;
+      }
+      if (ext.status === 'missing') {
+        // A document that was not read at all (no text extracted, so
+        // the scraper produced no record for this field) is silent
+        // about nothing: its provisions stay missing and nothing is
+        // carried forward into it. Carry-forward is only for a document
+        // that was read and says nothing about the provision — an
+        // unread document (an image-only PDF with no text layer) may
+        // change the provision, and claiming otherwise would be a
+        // guess. (v0.9.0, E13.)
+        if (ext.notRead) {
+          out.push(Object.assign({}, base, {
+            value: null, lifecycle: 'missing',
+            note: 'This document was not read (no text extracted) — the provision is unknown for this document; nothing carried forward.',
+          }));
+          return;
+        }
+        if (governing) {
+          out.push({
+            status: 'present', value: governing.value, citation: governing.citation,
+            note: 'Carried forward: this document is silent about the provision; the rule from D' + (governing.documentIndex + 1) + ' still governs.',
+            audit: auditFromExtraction(ext), lifecycle: 'unchanged',
+            carriedForward: { fromDocumentIndex: governing.documentIndex, fromDocument: governing.document, value: governing.value },
+          });
+          return;
+        }
+        if (governingNA) {
+          out.push({
+            status: 'notApplicable', value: 'N/A', citation: governingNA.citation || base.citation,
+            note: 'Carried forward: no such provision in the governing document; this document is silent.',
+            audit: auditFromExtraction(ext), lifecycle: 'notApplicable',
+            naBasis: governingNA.naBasis || null,
+            carriedForward: { fromDocumentIndex: governingNA.documentIndex, fromDocument: governingNA.document, value: 'N/A' },
+          });
+          return;
+        }
+        out.push(Object.assign({}, base, { value: null, lifecycle: 'missing' }));
+        return;
+      }
+      // 'ambiguous': keep the ambiguity, contribute no rule, change nothing.
+      var altNote = (ext.alternatives && ext.alternatives.length > 0)
+        ? 'Ambiguous in this document only — alternatives: ' + ext.alternatives.join('; ') + '. Needs explicit review.'
+        : 'Ambiguous in this document only — needs explicit review.';
+      out.push(Object.assign({}, base, { lifecycle: 'missing', note: altNote }));
+    });
+    return out;
+  }
+
+  // One pipeline record as a PerDocumentExtraction (the shape
+  // reconcileProvision consumes). The comparison input is the
+  // record's own reconciliation key — the canonical normalized
+  // operative rule plus its conditions — so a rewording that does
+  // not change the rule never reads as an amendment.
+  function extractionFromRecord(record) {
+    var norm = record.normalized || null;
+    // The comparison input is the record's own reconciliation key —
+    // the canonical normalized operative rule plus its conditions —
+    // so a rewording that does not change the rule never reads as an
+    // amendment. When the provision has no structured reading (a
+    // sentence rule with no normalized form), the key would be empty
+    // and every value would read as the same rule: fall back to the
+    // operative text, then the value — the same fallback review.ts
+    // uses. A false difference from a rewording is safer than a
+    // missed amendment.
+    var operativeRule = norm ? reconciliationKey(record) : (record.operativeText || record.value || null);
+    return {
+      field: record.field,
+      documentIndex: record.documentIndex || 0,
+      status: record.status,
+      value: record.value,
+      normalized: {
+        operativeRule: operativeRule,
+        conditions: (record.conditions || []).slice(),
+        affirmativeEvidence: (norm && norm.affirmativeEvidence) || null,
+      },
+      conditions: (record.conditions || []).slice(),
+      operativeText: record.operativeText || null,
+      naBasis: record.naBasis || null,
+      groups: record.groups || [],
+      dates: record.dates || null,
+      exceptions: record.exceptions || [],
+      alternatives: record.alternatives || [],
+      citation: record.citation || null,
+      sourceText: record.sourceText || null,
+    };
+  }
+
+  // Document ordering for reconciliation (fallback — Worker 1's
+  // ordering.js defines orderDocuments; resolveOrdering below prefers
+  // it when present). Columns are ordered by effective date, oldest
+  // first (plan-summary-rules.txt: the first column is the oldest
+  // full plan document). Returns { ordered, needsConfirmation,
+  // reasons, excluded, footnoteDocuments }: `ordered` is the list of
+  // input indexes in reconciliation order. Confirmation is required —
+  // never a silent sort — when any effective date is missing, when two
+  // documents share an effective date (their order is then
+  // undetermined), or when the input order is not already
+  // effective-date order. Undated documents keep INPUT order (the
+  // coordinator's v0.9.0 integration decision, matching Worker 1):
+  // sorting them last would be a silent sort of documents whose place
+  // is not established. This fallback excludes nothing and footnotes
+  // nothing — excluded/footnoteDocuments are always [] here; Worker
+  // 1's helper supplies them when present.
+  function orderDocuments(columns) {
+    var cols = columns || [];
+    var indexed = cols.map(function (c, i) { return { index: i, date: (c && c.effectiveDate) || null, name: (c && c.documentName) || ('D' + (i + 1)) }; });
+    var reasons = [];
+    indexed.forEach(function (it) {
+      if (!it.date) reasons.push(it.name + ' has no effective date — its place in the order is not established.');
+    });
+    var seenDates = {};
+    indexed.forEach(function (it) {
+      if (!it.date) return;
+      if (seenDates[it.date]) reasons.push('Two documents share effective date ' + it.date + ' (' + seenDates[it.date] + ' and ' + it.name + ') — their order is not established.');
+      else seenDates[it.date] = it.name;
+    });
+    var inputOrder = indexed.map(function (it) { return it.index; });
+    var anyMissing = indexed.some(function (it) { return !it.date; });
+    var ordered;
+    if (anyMissing) {
+      ordered = inputOrder.slice();
+    } else {
+      var sorted = indexed.slice().sort(function (a, b) {
+        if (a.date < b.date) return -1;
+        if (a.date > b.date) return 1;
+        return a.index - b.index;
+      });
+      ordered = sorted.map(function (it) { return it.index; });
+      if (ordered.join(',') !== inputOrder.join(',')) {
+        reasons.push('The documents are not in effective-date order — reordering puts ' + sorted.map(function (it) { return it.name; }).join(', ') + ' first.');
+      }
+    }
+    return { ordered: ordered, needsConfirmation: reasons.length > 0, reasons: reasons, excluded: [], footnoteDocuments: [] };
+  }
+
+  // Prefer Worker 1's orderDocuments when the app carries it
+  // (globalThis.R5Ordering.orderDocuments or a bare global), else
+  // the fallback above. Never throws: a failing helper falls back
+  // to the local order with the failure recorded as a reason.
+  function resolveOrdering(columns) {
+    var fn = null;
+    if (typeof globalThis !== 'undefined') {
+      if (globalThis.R5Ordering && typeof globalThis.R5Ordering.orderDocuments === 'function') fn = globalThis.R5Ordering.orderDocuments;
+      else if (typeof globalThis.orderDocuments === 'function') fn = globalThis.orderDocuments;
+    }
+    if (fn) {
+      try {
+        var r = fn(columns);
+        if (r && Array.isArray(r.ordered)) {
+          return { ordered: r.ordered, needsConfirmation: !!r.needsConfirmation, reasons: r.reasons || [], excluded: r.excluded || [], footnoteDocuments: r.footnoteDocuments || [] };
+        }
+      } catch (e) {
+        var fb = orderDocuments(columns);
+        fb.reasons.unshift('Document ordering helper failed (' + (e && e.message ? e.message : String(e)) + ') — fell back to effective-date order.');
+        fb.needsConfirmation = true;
+        return fb;
+      }
+    }
+    return orderDocuments(columns);
+  }
+
+  // Does a notApplicable answer carry a documented basis? (Fallback
+  // for Worker 1's hasDocumentedNaBasis — resolveNaBasis below prefers
+  // it when present, and this fallback mirrors its rules exactly.)
+  // Worker 1's contract (scrape.js): naBasis is authoritative — an
+  // 'explicit' basis, or a 'documentSearch' whose document type was
+  // established, is sufficient; a search whose document type was
+  // never established is recorded but NOT sufficient, and a bare audit
+  // line ("D1: no provision") is never a basis. Legacy / imported
+  // answers without naBasis count a builder affirmative-evidence
+  // statement, quoted supporting text, or the reconciled evidence
+  // statement in the note (the v1.4.0 contract in review.ts).
+  function hasDocumentedNaBasis(answer, extraction) {
+    if (!answer || answer.status !== 'notApplicable') return false;
+    var b = answer.naBasis;
+    if (b && typeof b.text === 'string' && b.text.trim() !== '') {
+      if (b.kind === 'explicit') return true;
+      if (b.kind === 'documentSearch' && b.documentTypeEstablished) return true;
+      return false;
+    }
+    if (extraction && extraction.normalized && extraction.normalized.affirmativeEvidence) return true;
+    if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return true;
+    if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return true;
+    if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return true;
+    if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return true;
+    if (typeof answer.note === 'string' && answer.note.trim() !== '') return true;
+    return false;
+  }
+
+  function resolveNaBasis(answer) {
+    try {
+      if (typeof globalThis !== 'undefined') {
+        if (globalThis.R5Ordering && typeof globalThis.R5Ordering.hasDocumentedNaBasis === 'function') return !!globalThis.R5Ordering.hasDocumentedNaBasis(answer);
+        if (globalThis.R5Review && typeof globalThis.R5Review.hasDocumentedNaBasis === 'function') return !!globalThis.R5Review.hasDocumentedNaBasis(answer);
+        if (typeof globalThis.hasDocumentedNaBasis === 'function') return !!globalThis.hasDocumentedNaBasis(answer);
+      }
+    } catch (e) { /* fall through to the fallback */ }
+    return hasDocumentedNaBasis(answer);
+  }
+
+  // Reconcile every provision across the run's documents.
+  // fields: the provision field names, in order. perDocRecords:
+  // perDocRecords[docIndex] is the runPipeline records array for
+  // that document (index = position in `columns`). columns: the
+  // document columns (documentName, effectiveDate, …). opts:
+  // { confirmedOrder } — when the ordering needs confirmation, the
+  // caller passes the confirmed ordered index list instead of
+  // re-sorting silently.
+  // Returns { provisions, order, conflicts, summary }: provisions is
+  // { field: answers[] } in reconciliation (ordered) document order;
+  // order is the resolveOrdering result; conflicts lists every
+  // unresolved conflict (ambiguous in one document) with its field,
+  // document and note — reported, never auto-resolved; summary counts
+  // carried-forward, amended, superseded and missing answers. A
+  // document with no record for a field was not read (no text
+  // extracted): its answer is a synthetic missing marked `notRead`,
+  // and reconcileProvision never carries a governing rule forward
+  // into it.
+  function reconcileAllProvisions(fields, perDocRecords, columns, opts) {
+    opts = opts || {};
+    var order = opts.confirmedOrder
+      ? { ordered: opts.confirmedOrder.slice(), needsConfirmation: false, reasons: [], excluded: opts.excluded || [], footnoteDocuments: opts.footnoteDocuments || [] }
+      : resolveOrdering(columns);
+    var provisions = {};
+    var conflicts = [];
+    var summary = { carriedForward: 0, amended: 0, superseded: 0, missing: 0, ambiguous: 0, notApplicable: 0 };
+    (fields || []).forEach(function (field) {
+      var extractions = order.ordered.map(function (docIndex, pos) {
+        var records = perDocRecords[docIndex] || [];
+        var rec = null;
+        for (var i = 0; i < records.length; i++) { if (records[i].field === field) { rec = records[i]; break; } }
+        if (!rec) {
+          // No record: this document was not read (no text extracted),
+          // so the scraper produced nothing for the field. `notRead`
+          // marks it for reconcileProvision: silence cannot be
+          // established for an unread document, so nothing is ever
+          // carried forward into it — its answer stays missing.
+          return { field: field, documentIndex: pos, status: 'missing', value: null, normalized: null, conditions: [], operativeText: null, groups: [], dates: null, exceptions: [], alternatives: [], citation: null, sourceText: null, notRead: true };
+        }
+        var ext = extractionFromRecord(rec);
+        ext.documentIndex = pos;
+        return ext;
+      });
+      var answers = reconcileProvision(field, extractions);
+      // Answers come back in reconciliation order; re-index them to
+      // the ordered document positions they belong to.
+      provisions[field] = answers;
+      answers.forEach(function (a, pos) {
+        var docIndex = order.ordered[pos];
+        if (a.carriedForward) summary.carriedForward++;
+        if (a.lifecycle === 'amended') summary.amended++;
+        if (a.lifecycle === 'superseded') summary.superseded++;
+        if (a.status === 'missing') summary.missing++;
+        if (a.status === 'ambiguous') {
+          summary.ambiguous++;
+          conflicts.push({ field: field, docIndex: docIndex, kind: 'ambiguous', detail: a.note || 'Ambiguous in this document only — needs explicit review.' });
+        }
+        if (a.status === 'notApplicable') summary.notApplicable++;
+      });
+    });
+    return { provisions: provisions, order: order, conflicts: conflicts, summary: summary };
   }
 
   // Stage 5 — citation verification. Every present provision must have
@@ -327,6 +773,14 @@
     verifyCitations: verifyCitations,
     buildReviewQueue: buildReviewQueue,
     stableStringify: stableStringify,
+    reconcileProvision: reconcileProvision,
+    extractionFromRecord: extractionFromRecord,
+    reconcileAllProvisions: reconcileAllProvisions,
+    orderDocuments: orderDocuments,
+    resolveOrdering: resolveOrdering,
+    hasAffirmativeAbsenceEvidence: hasAffirmativeAbsenceEvidence,
+    hasDocumentedNaBasis: hasDocumentedNaBasis,
+    resolveNaBasis: resolveNaBasis,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.R5Pipeline = api;

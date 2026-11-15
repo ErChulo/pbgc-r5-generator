@@ -363,6 +363,38 @@ describe('defect B — citation enforcement', () => {
     );
   });
 
+  it('explicit absence needs no section, text, or page — but still needs document and date (v0.9.0, P0-2)', () => {
+    // A present 'None' with no section is document-level negative
+    // evidence: there is no section, quote, or page to cite.
+    const absence = present('None', DOC1, {
+      citation: { document: DOC1, page: null, section: null, imageViewerDocumentNumber: null, text: null, effectiveDate: '2011-01-01' },
+    });
+    expect(citationIssues(absence, DEMO_R5_JSON.documentColumns[0])).toEqual([]);
+    // The document check still applies.
+    const noDoc = present('None', DOC1, {
+      citation: { document: null, page: null, section: null, imageViewerDocumentNumber: null, text: null, effectiveDate: '2011-01-01' },
+    });
+    expect(citationIssues(noDoc, DEMO_R5_JSON.documentColumns[0]).map((i) => i.code)).toContain('citation-document-missing');
+    // The effective-date check still applies.
+    const absenceNoDate = present('None', DOC1, {
+      citation: { document: DOC1, page: null, section: null, imageViewerDocumentNumber: null, text: null, effectiveDate: null },
+    });
+    expect(citationIssues(absenceNoDate, { ...DEMO_R5_JSON.documentColumns[0], effectiveDate: null }).map((i) => i.code)).toContain(
+      'citation-effective-date-unknown',
+    );
+    // A REAL value with no section is still blocked.
+    const real = present('Age 65', DOC1, {
+      citation: { document: DOC1, page: 3, section: null, imageViewerDocumentNumber: null, text: 'Text.', effectiveDate: '2011-01-01' },
+    });
+    expect(citationIssues(real, DEMO_R5_JSON.documentColumns[0]).map((i) => i.code)).toContain('citation-section-missing');
+    // 'None' WITH a section is not an absence: section present, text
+    // missing is still flagged.
+    const withSection = present('None', DOC1, {
+      citation: { document: DOC1, page: 3, section: '2.1', imageViewerDocumentNumber: null, text: null, effectiveDate: '2011-01-01' },
+    });
+    expect(citationIssues(withSection, DEMO_R5_JSON.documentColumns[0]).map((i) => i.code)).toContain('citation-text-missing');
+  });
+
   it('validateCitations lists the bad pairs in the demo', () => {
     // The raw demo has no supporting text on any present citation.
     const found = validateCitations(DEMO_R5_JSON);
@@ -518,6 +550,35 @@ describe('defect C — safe approval controls', () => {
     const blocked = finalBlockers(data, legacy, {});
     expect(blocked.find((b) => b.key === 'groupsCovered:1')).toBeDefined();
     expect(canPublishFinal(data, legacy, {})).toBe(false);
+  });
+
+  it('final gate blocks an unsupported N/A; a documented basis clears it (v0.9.0, P0-2)', () => {
+    const data = completeDemo();
+    const { decisions, approvalSource } = approveDemo(data);
+    // The demo's N/A answers carry a document-search basis, so the
+    // fully reviewed demo publishes final.
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(true);
+    // Strip the basis from one N/A pair: bare audit line only.
+    const field = 'cashBalanceInitialBalance';
+    data.provisions[field][0] = { status: 'notApplicable', value: 'N/A', citation: null, note: null, audit: ['D1: no provision'] };
+    expect(pairReadyForFinal(data.provisions[field][0], 'approved', 'explicit', DEMO_R5_JSON.documentColumns[0])).toBe(false);
+    const blocked = finalBlockers(data, decisions, { approvalSource });
+    expect(blocked.find((b) => b.key === `${field}:0`)?.reason).toContain('no documented basis');
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(false);
+    // An explicit basis clears it; an unestablished document search
+    // does not.
+    data.provisions[field][0] = {
+      ...data.provisions[field][0],
+      naBasis: { kind: 'explicit', text: 'The Plan is not a Cash Balance Plan.', section: '5.1', documentTypeEstablished: true },
+    };
+    expect(pairReadyForFinal(data.provisions[field][0], 'approved', 'explicit', DEMO_R5_JSON.documentColumns[0])).toBe(true);
+    data.provisions[field][0] = {
+      ...data.provisions[field][0],
+      naBasis: { kind: 'documentSearch', text: 'D1: no provision — none found', section: null, documentTypeEstablished: false },
+    };
+    expect(pairReadyForFinal(data.provisions[field][0], 'approved', 'explicit', DEMO_R5_JSON.documentColumns[0])).toBe(false);
+    // A rejected N/A is never ready, basis or not.
+    expect(pairReadyForFinal(data.provisions[field][0], 'rejected', 'explicit', DEMO_R5_JSON.documentColumns[0])).toBe(false);
   });
 });
 

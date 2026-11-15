@@ -100,6 +100,42 @@
      ],
      "type": "string"
     },
+    "naBasis": {
+     "description": "Basis for a notApplicable answer (v1.5.0, P0-3). An N/A value must have a documented basis; no provision found does not imply not applicable. kind 'explicit' is a quoted sentence from the document ('The Plan is not a Cash Balance Plan') — the sentence stands on its own. kind 'documentSearch' is a full-document search for the provision's trigger terms with none found — it only counts when documentTypeEstablished is true, i.e. the document was established as a full plan document or restatement; amendment silence is never N/A, and a document-search basis whose document type is not established is recorded but NOT sufficient — the final-publication gate must block it until a reviewer confirms the document type.",
+     "properties": {
+      "documentTypeEstablished": {
+       "description": "True only when the document was established as a full plan document or restatement.",
+       "type": "boolean"
+      },
+      "kind": {
+       "enum": [
+        "explicit",
+        "documentSearch"
+       ],
+       "type": "string"
+      },
+      "section": {
+       "description": "Section of the explicit sentence, when the sentence has one; null for a document search.",
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "text": {
+       "description": "Quoted sentence (explicit) or search statement naming the terms searched and that none were found (documentSearch).",
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind",
+      "text",
+      "documentTypeEstablished"
+     ],
+     "type": [
+      "object",
+      "null"
+     ]
+    },
     "note": {
      "description": "Ambiguity to be clarified in the R1 Interpretations of Note section, per the rules.",
      "type": [
@@ -210,7 +246,7 @@
    "type": "object"
   }
  },
- "description": "Derived from three sources in PBGC the book of job: Plan Summary Shell.docx (02_R5_Plan_Summary, 2026-07-27), plan-summary-rules.txt (08/03/2023), and r5-items.txt (61 questions). Each r5-items question maps to one shell field. v1.1.0: provisions carry one answer PER DOCUMENT COLUMN (array, documentColumns order); the legacy single-answer form still imports as the D1 answer. v1.2.0: documentColumns effectiveDate/adoptionDate may be null (unknown — never a made-up date); phaseInAmount (dollar amount) and phaseInNote (qualifying conditions as text) added next to phaseInPercent, which is kept. v1.3.0: optional headerSources records one source label per header fact (import source, 'Actuary entry' for hand-typed facts, 'Book of Job', or a prior work product); a fact with no entry has an unrecorded source, never a guessed one. v1.4.0: provisionAnswer gains lifecycle (notApplicable / missing / unchanged / amended / superseded) and carriedForward (trace to the governing document), citation gains text (extracted supporting text) and effectiveDate plus citationVerified (reviewer check of a page-unknown citation); documentColumns gains dates (adoption / effective / execution / freeze / termination kept apart, each with value, meaning, source, confirmation); top-level documentStatus ('draft' / 'final', absent means draft). All v1.4.0 fields are optional: v1.3.0 files still validate and read as before. Rules applied: a provision absent from a document is 'N/A' (not omitted); every answer carries a citation (document, page, section) and an effective date; provisions in effect during the last 5 years before the earlier of BPD and DOPT must be documented; earlier provisions only if they affect a separated vested or majority owner at DOPT. No real case data; synthetic only. Values follow ASD STE 100 minimal style (docs/STE100_STYLE.md); citations render as minimal codes 'D1 §2.1 p3'.",
+ "description": "Derived from three sources in PBGC the book of job: Plan Summary Shell.docx (02_R5_Plan_Summary, 2026-07-27), plan-summary-rules.txt (08/03/2023), and r5-items.txt (61 questions). Each r5-items question maps to one shell field. v1.1.0: provisions carry one answer PER DOCUMENT COLUMN (array, documentColumns order); the legacy single-answer form still imports as the D1 answer. v1.2.0: documentColumns effectiveDate/adoptionDate may be null (unknown — never a made-up date); phaseInAmount (dollar amount) and phaseInNote (qualifying conditions as text) added next to phaseInPercent, which is kept. v1.3.0: optional headerSources records one source label per header fact (import source, 'Actuary entry' for hand-typed facts, 'Book of Job', or a prior work product); a fact with no entry has an unrecorded source, never a guessed one. v1.4.0: provisionAnswer gains lifecycle (notApplicable / missing / unchanged / amended / superseded) and carriedForward (trace to the governing document), citation gains text (extracted supporting text) and effectiveDate plus citationVerified (reviewer check of a page-unknown citation); documentColumns gains dates (adoption / effective / execution / freeze / termination kept apart, each with value, meaning, source, confirmation); top-level documentStatus ('draft' / 'final', absent means draft). All v1.4.0 fields are optional: v1.3.0 files still validate and read as before. v1.5.0: provisionAnswer gains naBasis (basis for a notApplicable answer — an explicit quoted sentence, or a full-document search whose document type is established as a full plan document or restatement; amendment silence is never N/A); planMetadata gains originalPlanEffectiveDate and originalPlanEffectiveDateSource (the original plan's effective date is never filled from documentColumns[0].effectiveDate — null means unknown and the shell row is left blank). All v1.5.0 fields are optional: v1.4.0 files still validate and read as before. Rules applied: a provision absent from a document is 'N/A' (not omitted); every answer carries a citation (document, page, section) and an effective date; provisions in effect during the last 5 years before the earlier of BPD and DOPT must be documented; earlier provisions only if they affect a separated vested or majority owner at DOPT. No real case data; synthetic only. Values follow ASD STE 100 minimal style (docs/STE100_STYLE.md); citations render as minimal codes 'D1 §2.1 p3'.",
  "properties": {
   "coverPage": {
    "description": "Dates from TWG memo / plan document. DOBF from the amendment adopting the freeze under 204(h), if available.",
@@ -487,6 +523,21 @@
       "Sufficient for all BLs",
       null
      ],
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "originalPlanEffectiveDate": {
+     "description": "Effective date of the ORIGINAL plan (v1.5.0, P0-5). A separate, source-supported field: the original plan's effective date can precede the oldest summarized document, so it is NEVER filled automatically from documentColumns[0].effectiveDate. Null means unknown — the shell's 'Effective Date of Original Plan' row is left blank. When the value equals D1's effective date because D1 IS the original plan, originalPlanEffectiveDateSource must record that establishment explicitly.",
+     "format": "date",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "originalPlanEffectiveDateSource": {
+     "description": "How the original plan effective date was established (v1.5.0, P0-5). E.g. 'D1 (full plan document, effective 2011-01-01) established as the original plan — no earlier plan document in the Plan Document List'.",
      "type": [
       "string",
       "null"
@@ -1152,6 +1203,6 @@
   "documentColumns",
   "provisions"
  ],
- "title": "R5 Plan Summary — JSON Schema (DRAFT v1.4.0, synthetic only)",
+ "title": "R5 Plan Summary — JSON Schema (DRAFT v1.5.0, synthetic only)",
  "type": "object"
 }

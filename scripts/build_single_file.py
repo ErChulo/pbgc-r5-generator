@@ -17,16 +17,18 @@ The HTML is one <script> with embedded regions, in order:
   10. contribution.js (packages/module-1-r5/src/contribution.js)
   11. pipeline.js (packages/module-1-r5/src/pipeline.js — the
       structured extraction pipeline, v0.8.0)
-  12. Plan Summary shell, base64 (vendor/Plan_Summary_Shell.docx,
+  12. ordering.js (packages/module-1-r5/src/ordering.js — document
+      ordering, v0.9.0 P1-1)
+  13. Plan Summary shell, base64 (vendor/Plan_Summary_Shell.docx,
       copy B, regenerated from the vendored file on every build;
       SHA-256 checked)
-  13. rates calculator workbook, base64 (vendor/pbgc-rates-r5-header-v1.1.2.xlsx,
+  14. rates calculator workbook, base64 (vendor/pbgc-rates-r5-header-v1.1.2.xlsx,
       regenerated from the vendored file on every build; SHA-256 checked)
-  14. app code    (the rest of the HTML — never touched by this script)
+  15. app code    (the rest of the HTML — never touched by this script)
 
 Each region starts at a unique marker line (the first line of its source
 file) and ends just before the next region's marker. This script replaces
-regions 2–12 with the current sources and leaves everything else
+regions 2–13 with the current sources and leaves everything else
 byte-for-byte identical. WARNING: the head — everything before the FIRST
 region marker — is preserved as-is, and everything between two regions
 that is not a region is DROPPED. compromise.js (minified, vendored) lives
@@ -58,6 +60,7 @@ RATESCALC = ROOT / "packages/module-1-r5/src/ratesCalc.js"
 TEMPLATEFILL = ROOT / "packages/module-1-r5/src/templateFill.js"
 CONTRIBUTION = ROOT / "packages/module-1-r5/src/contribution.js"
 PIPELINE = ROOT / "packages/module-1-r5/src/pipeline.js"
+ORDERING = ROOT / "packages/module-1-r5/src/ordering.js"
 SHELL_DOCX = ROOT / "vendor/Plan_Summary_Shell.docx"
 SHELL_DOCX_SHA256 = "415a895bba675ef0b8052d82c24c7bdf7e5450aa34b7ffe85d71c6e736c47fee"
 RATES_XLSX = ROOT / "vendor/pbgc-rates-r5-header-v1.1.2.xlsx"
@@ -74,6 +77,7 @@ MARKERS = [
     ("templateFill", "// Template fill — fill the official Plan Summary shell (copy B). Plain JavaScript, no modules, no fetch.", TEMPLATEFILL),
     ("contribution", "// R5 WorkProductContribution export — plain JavaScript, no modules, no fetch.", CONTRIBUTION),
     ("pipeline", "// R5 structured extraction pipeline (v0.8.0).", PIPELINE),
+    ("ordering", "/* Document ordering for the R5 Plan Summary (v0.9.0, P1-1).", ORDERING),
     ("shellDocx", "// Plan Summary shell — embedded (base64, copy B).", None),
     ("ratesXlsx", "// PBGC rates calculator — embedded workbook (base64, v1.1.2).", None),
 ]
@@ -235,7 +239,12 @@ def main() -> int:
         # ("v0.6.0.0"). Fixed 2026-11-08 (v0.4.8 build); generalized
         # to any version 2026-11-14 (v0.6.0 build).
         out, n1 = re.subn(r"R5 Generator v\d+\.\d+(?:\.\d+)?(?= —)", lambda _: f"R5 Generator {version}", out)
-        out, n2 = re.subn(r"What\\u2019s new \\u2014 v\d+\.\d+(?:\.\d+)?", lambda _: f"What\\u2019s new \\u2014 {version}", out)
+        # The changelog is newest-first: only the FIRST "What's new"
+        # entry is the current version's — the older entries are
+        # history and must keep their version (v0.9.0 added the
+        # v0.9.0 entry above the v0.8.0 one, which broke the old
+        # count==1 expectation when --version replaced all of them).
+        out, n2 = re.subn(r"What\\u2019s new \\u2014 v\d+\.\d+(?:\.\d+)?", lambda _: f"What\\u2019s new \\u2014 {version}", out, count=1)
         if n1 != 2 or n2 != 1:
             print(f"ERROR: version labels replaced: footer/header={n1} (want 2), whats-new={n2} (want 1)", file=sys.stderr)
             return 1

@@ -5,7 +5,7 @@
 // No real plan identity is in this file.
 import { describe, it, expect } from 'vitest';
 import nlp from 'compromise';
-import { scrapePlanText, minimise, parseDate, vestingTableValue, vestingTablesIn } from './scrape.js';
+import { scrapePlanText, minimise, parseDate, vestingTableValue, vestingTablesIn, hasDocumentedNaBasis, yearsOfServiceValue, hoursOfServiceNumber, matchPercent, readPercent, hasReductionWord } from './scrape.js';
 
 const DOC_NAME = 'Riverbend Manufacturing Pension Plan (full plan document)';
 
@@ -88,7 +88,7 @@ describe('scraper on synthetic plan text (with compromise.js)', () => {
   it('finds eligibility and participation', () => {
     expect(p.eligibilityRequirements.value).toContain('Age 21');
     expect(p.eligibilityRequirements.value).toContain('1,000 hrs');
-    expect(p.participationDate.value).toBe('1st day of month after eligibility');
+    expect(p.participationDate.value).toBe('1st day of month coincident with or next following eligibility');
     expect(p.groupsCovered.value).toContain('Hourly employees');
     expect(p.planAnniversary.value).toBe('Jan 1');
     expect(p.adoptionDate.value).toBe('2010-12-15');
@@ -723,5 +723,269 @@ describe('parenthetical percents and possessives (v0.8.0 actuarial suite)', () =
     expect(r.provisions.accruedBenefitFormula.value).toBe('1.5% × avg comp × benefit svc; max 30 yrs');
     expect(r.provisions.accrualFactor.status).toBe('present');
     expect(r.provisions.accrualFactor.value).toBe('1.5% per yr benefit svc');
+  });
+});
+
+describe('wording classes are distinct provisions, never collapsed (v0.9.0, P0-1)', () => {
+  function scrape(text: string, opts: Record<string, unknown> = {}) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp, ...opts });
+  }
+  it('participation date: coincident with / next following / coincident with or next following are three values', () => {
+    const coinc = scrape('3.1 Participation Date. An employee shall become a Participant on the first day of the month coincident with the date he satisfies the eligibility requirements.');
+    const next = scrape('3.1 Participation Date. An employee shall become a Participant on the first day of the month next following the date he satisfies the eligibility requirements.');
+    const both = scrape('3.1 Participation Date. An employee shall become a Participant on the first day of the month coincident with or next following the date he satisfies the eligibility requirements.');
+    expect(coinc.provisions.participationDate.value).toBe('1st day of month coincident with eligibility');
+    expect(next.provisions.participationDate.value).toBe('1st day of month next following eligibility');
+    expect(both.provisions.participationDate.value).toBe('1st day of month coincident with or next following eligibility');
+    expect(coinc.provisions.participationDate.value).not.toBe(next.provisions.participationDate.value);
+    expect(next.provisions.participationDate.value).not.toBe(both.provisions.participationDate.value);
+    expect(coinc.provisions.participationDate.value).not.toBe(both.provisions.participationDate.value);
+    expect(coinc.provisions.participationDate.normalized).toEqual({ wordingClass: 'coincident', wording: 'first day of the month coincident with' });
+    expect(both.provisions.participationDate.normalized).toEqual({ wordingClass: 'coincidentOrNextFollowing', wording: 'first day of the month coincident with or next following' });
+  });
+  it('NRA: later-of two alternatives is kept; bare age 65 is a different value', () => {
+    const later = scrape('2.1 Normal Retirement Age means the later of age 65 or the fifth anniversary of participation in the Plan.');
+    const bare = scrape('2.1 Normal Retirement Age means age 65.');
+    expect(later.provisions.normalRetirementAgeService.value).toBe('Age 65 or 5th anniv. participation, if later');
+    expect(bare.provisions.normalRetirementAgeService.value).toBe('Age 65');
+    expect(later.provisions.normalRetirementAgeService.normalized.basis).toBe('laterOf');
+    expect(later.provisions.normalRetirementAgeService.normalized.alternatives).toHaveLength(2);
+    expect(bare.provisions.normalRetirementAgeService.normalized.basis).toBe('age');
+  });
+  it('eligibility keeps all three conditions, with parenthetical digits and a service qualifier', () => {
+    const r = scrape('3.1 Eligibility. Each Employee shall become a Participant after attaining age 21 and completing one (1) Year of Eligibility Service with at least 1,000 Hours of Service.');
+    expect(r.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    const words = scrape('3.1 Eligibility. An Employee who has attained age twenty-one (21) and completed one (1) Year of Eligibility Service is eligible to participate.');
+    expect(words.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service');
+    const plain = scrape('3.1 Eligibility. All employees who have attained age 21 and who have completed one year of service with at least 1,000 Hours of Service are eligible to participate.');
+    expect(plain.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+  });
+  it('voluntary EMPLOYER contributions are not voluntary EMPLOYEE contributions', () => {
+    // "The Employer may contribute voluntarily" names the EMPLOYER's
+    // contribution — a different provision, not evidence about
+    // voluntary EMPLOYEE contributions. The honest answer is N/A
+    // (no voluntary employee-contribution provision), not missing:
+    // a related term blocks N/A only when it names the provision
+    // itself. Same for a bare "voluntary" in unrelated boilerplate
+    // ("voluntary or involuntary" assignment, St. Rose
+    // anti-alienation) and for a Form 5300 question ("Does the plan
+    // allow voluntary deductible employee contributions?"), which
+    // asks whether the provision exists and never states it.
+    const er = scrape('8.01 Employer Contributions. The Employer may contribute voluntarily to the Plan.');
+    expect(er.provisions.voluntaryEEC.status).toBe('notApplicable');
+    expect(er.provisions.mandatoryEECContributions.status).toBe('missing');
+    const q = scrape('13 Employee contributions: (a) (i) Does the plan allow voluntary deductible employee contributions? .', { documentType: 'full plan document' });
+    expect(q.provisions.voluntaryEEC.status).toBe('notApplicable');
+    const ee = scrape('9.01 Voluntary Contributions. Employees may contribute voluntarily to the Plan up to 5 percent of Compensation.');
+    expect(ee.provisions.voluntaryEEC.status).toBe('present');
+    expect(ee.provisions.voluntaryEEC.value).toBe('Voluntary EEC 5% of comp');
+    const eeWords = scrape('9.01 Voluntary Contributions. Employees may contribute voluntarily to the Plan up to five percent of Compensation.');
+    expect(eeWords.provisions.voluntaryEEC.value).toBe('Voluntary EEC 5% of comp');
+    const noun = scrape('9.01 Voluntary Contributions. Voluntary participant contributions are permitted.');
+    expect(noun.provisions.voluntaryEEC.status).toBe('present');
+  });
+  it('after-tax participant contributions are not read as N/A — they are missing for human review', () => {
+    const r = scrape('9.01 Participant Contributions. After-tax contributions by Participants are permitted up to 5 percent of Compensation.');
+    expect(r.provisions.voluntaryEEC.status).toBe('missing');
+  });
+  it('percents written only in words, with no parenthetical digits, are read generally', () => {
+    const f = scrape('5.1 Normal Retirement Pension. The Pension shall be equal to one and one-half percent of Average Monthly Compensation multiplied by Years of Service.');
+    expect(f.provisions.accruedBenefitFormula.value).toBe('1.5% × avg comp × benefit svc');
+    expect(f.provisions.accrualFactor.value).toBe('1.5% per yr benefit svc');
+    const f2 = scrape('5.1 Normal Retirement Pension. The Pension shall be equal to two percent of Average Monthly Compensation multiplied by Years of Service.');
+    expect(f2.provisions.accruedBenefitFormula.value).toBe('2% × avg comp × benefit svc');
+    const f3 = scrape('5.1 Normal Retirement Pension. The Pension shall be equal to one and one-quarter percent of Average Monthly Compensation multiplied by Years of Service.');
+    expect(f3.provisions.accruedBenefitFormula.value).toBe('1.25% × avg comp × benefit svc');
+    const q = scrape('7.02 Qualified Pre-retirement Survivor Annuity. If a Participant dies before his Benefit Commencement Date and is survived by a spouse, the spouse shall be entitled to a Qualified Pre-retirement Survivor Annuity equal to fifty percent of the Participant\u2019s Accrued Benefit.');
+    expect(q.provisions.preRetirementDeathBenefit.value).toBe('QPSA for spouse; 50% accrued benefit');
+    const avg = scrape('1.10 Average Monthly Compensation shall mean the result obtained by dividing the total Compensation during any seven consecutive Plan Years in which Compensation was highest by eighty-four.');
+    expect(avg.provisions.averageCompensation.value).toBe('Avg monthly: highest 7 consecutive yrs / 84');
+  });
+  it('general number readers: word/digit disagreement is a conflict, never a pick', () => {
+    expect(yearsOfServiceValue('five (6) years of service')).toBe(null);
+    expect(yearsOfServiceValue('one (1) year of eligibility service')).toBe(1);
+    expect(yearsOfServiceValue('ten or more years of credited service')).toBe(10);
+    expect(hoursOfServiceNumber('at least one thousand (1,000) hours of service')).toBe(1000);
+    expect(hoursOfServiceNumber('one (1) hour of service')).toBe(null);
+    expect(readPercent('two and three-quarters percent')).toBe(2.75);
+    expect(readPercent('seventy-five percent')).toBe(75);
+    expect(matchPercent('fifty percent (50%) of the amount', 'of\\s+(?:the\\s+)?(?:amount|annuity)')).toBe(null);
+  });
+});
+
+describe('N/A classification needs a documented basis (v0.9.0, P0-3)', () => {
+  function scrape(text: string, opts: Record<string, unknown> = {}) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp, ...opts });
+  }
+  it('an explicit "no such provision" sentence carries its text, section and basis', () => {
+    const r = scrape('5.4 Cash Balance. The Plan is not a Cash Balance Plan.');
+    const a = r.provisions.cashBalanceInitialBalance;
+    expect(a.status).toBe('notApplicable');
+    expect(a.sourceText).toBe('The Plan is not a Cash Balance Plan.');
+    expect(a.naBasis).toEqual({ kind: 'explicit', text: 'The Plan is not a Cash Balance Plan.', section: '5.4', documentTypeEstablished: true });
+    expect(hasDocumentedNaBasis(a)).toBe(true);
+  });
+  it('a full plan document with no cash-balance terms is N/A with an established document-search basis', () => {
+    const r = scrape('5.1 Normal Retirement Pension. The Pension shall be equal to 1.5 percent of Average Monthly Compensation multiplied by Years of Service.', { documentType: 'full plan document' });
+    const a = r.provisions.cashBalanceInitialBalance;
+    expect(a.status).toBe('notApplicable');
+    expect(a.naBasis.kind).toBe('documentSearch');
+    expect(a.naBasis.documentTypeEstablished).toBe(true);
+    expect(a.naBasis.text).toContain('full-document search');
+    expect(a.normalized.affirmativeEvidence).toContain('no cash-balance provision');
+    expect(hasDocumentedNaBasis(a)).toBe(true);
+  });
+  it('amendment silence is never N/A', () => {
+    const r = scrape('5.1 Normal Retirement Pension. Effective January 1, 2015, the Pension shall be equal to 1.25 percent of Average Monthly Compensation multiplied by Years of Service.', { documentType: 'amendment' });
+    expect(r.provisions.accruedBenefitFormula.status).toBe('present');
+    expect(r.provisions.cashBalanceInitialBalance.status).toBe('missing');
+    expect(r.provisions.voluntaryEEC.status).toBe('missing');
+  });
+  it('a document search with the document type not established is recorded but NOT sufficient', () => {
+    const r = scrape('5.1 Normal Retirement Pension. The Pension shall be equal to 1.5 percent of Average Monthly Compensation multiplied by Years of Service.');
+    const a = r.provisions.cashBalanceInitialBalance;
+    expect(a.status).toBe('notApplicable');
+    expect(a.naBasis.documentTypeEstablished).toBe(false);
+    expect(a.normalized).toBe(null);
+    expect(a.operativeText).toBe(null);
+    expect(hasDocumentedNaBasis(a)).toBe(false);
+  });
+  it('a related term blocks the N/A only when it names the provision itself', () => {
+    // A Committee-directed cash-out is not a participant-elected
+    // lump sum (St. Rose §2(b) / cash-out; v0.8.0 baseline: N/A) —
+    // the related guard needs an election/option phrase, not any
+    // lump-sum mention. A lump-sum OPTION named as such still blocks
+    // the N/A: the provision may exist under that name, for the
+    // human to judge. A beneficiary's election is not the
+    // participant's (Blond §6.04: "a beneficiary or surviving spouse
+    // may elect to receive his benefits as a single lump sum
+    // payment" — a death-benefit form, not the participant's
+    // consensual lump sum).
+    const r = scrape('5.2 Cash-Out. The Committee may direct that a Participant\u2019s vested benefit be paid in a lump sum if its value is less than $3,500.', { documentType: 'full plan document' });
+    expect(r.provisions.consensualLumpSum.status).toBe('notApplicable');
+    const rOpt = scrape('6.04 Lump Sum Option. The lump sum option is described in Section 6.05.', { documentType: 'full plan document' });
+    expect(rOpt.provisions.consensualLumpSum.status).toBe('missing');
+    const rBen = scrape('6.04 Payment of Small Amounts. A beneficiary or surviving spouse may elect to receive his benefits as a single lump sum payment that is the actuarial equivalent of the benefit otherwise payable.', { documentType: 'full plan document' });
+    expect(rBen.provisions.consensualLumpSum.status).toBe('notApplicable');
+    const r2 = scrape('9.01 Transfers. Transfer of employment between divisions does not affect participation.', { documentType: 'full plan document' });
+    expect(r2.provisions.transferProvisions.status).toBe('missing');
+    const r3 = scrape('1.20 Compensation. Compensation does not include amounts transferred from another plan.', { documentType: 'full plan document' });
+    expect(r3.provisions.transferProvisions.status).toBe('missing');
+    const r4 = scrape('9.01 Transfers. A Participant may transfer his benefit to another qualified plan.', { documentType: 'full plan document' });
+    expect(r4.provisions.transferProvisions.status).toBe('present');
+    expect(r4.provisions.transferProvisions.value).toBe('Transfers per plan');
+  });
+  it('hasDocumentedNaBasis: bare audit line never counts; legacy quoted text counts', () => {
+    expect(hasDocumentedNaBasis({ status: 'notApplicable', value: 'N/A', audit: ['D1: no provision'] })).toBe(false);
+    expect(hasDocumentedNaBasis({ status: 'notApplicable', value: 'N/A', normalized: { affirmativeEvidence: 'No cash-balance formula in §5.' } })).toBe(true);
+    expect(hasDocumentedNaBasis({ status: 'notApplicable', value: 'N/A', sourceText: 'The Plan is not a Cash Balance Plan.' })).toBe(true);
+    expect(hasDocumentedNaBasis({ status: 'notApplicable', value: 'N/A', naBasis: { kind: 'documentSearch', text: 'D1: no provision — none found', section: null, documentTypeEstablished: false } })).toBe(false);
+    expect(hasDocumentedNaBasis({ status: 'present', value: 'Age 65' })).toBe(false);
+    expect(hasDocumentedNaBasis(null)).toBe(false);
+  });
+});
+
+describe('early unreduced is not read as reduced (v0.9.0, E02)', () => {
+  function scrape(text: string, opts: Record<string, unknown> = {}) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp, ...opts });
+  }
+  it('"unreduced" contains "reduced" — the early-unreduced rule still fires', () => {
+    const r = scrape('3.2 Early Retirement. A Participant who has attained age 60 and completed thirty (30) Years of Service shall be eligible for an Early Retirement Pension unreduced.');
+    expect(r.provisions.earlyUnreducedAgeService.status).toBe('present');
+    expect(r.provisions.earlyUnreducedAgeService.value).toBe('Age 60; 30 yrs service');
+    expect(r.provisions.earlyReducedAgeService.status).toBe('missing');
+  });
+  it('"without reduction" is unreduced, never reduced', () => {
+    const r = scrape('3.2 Early Retirement. A Participant who has attained age 62 and completed twenty-five (25) Years of Service shall be eligible for an Early Retirement Pension without reduction.');
+    expect(r.provisions.earlyUnreducedAgeService.status).toBe('present');
+    expect(r.provisions.earlyUnreducedAgeService.value).toBe('Age 62; 25 yrs service');
+    expect(r.provisions.earlyReducedAgeService.status).toBe('missing');
+  });
+  it('a genuinely reduced sentence is not unreduced', () => {
+    const r = scrape('3.2 Early Retirement. A Participant who has attained age 55 and completed ten (10) Years of Vesting Service shall be eligible for an Early Retirement Pension reduced by one-fifteenth for each year before age 65.');
+    expect(r.provisions.earlyUnreducedAgeService.status).not.toBe('present');
+    expect(r.provisions.earlyReducedAgeService.status).toBe('missing');
+  });
+  it('a normal-retirement sentence mentioning "unreduced" is still read as NRA', () => {
+    const r = scrape('2.1 Normal Retirement Age. A Participant\u2019s Normal Retirement Age is age 65, and his benefit shall be payable unreduced.');
+    expect(r.provisions.normalRetirementAgeService.status).toBe('present');
+    expect(r.provisions.normalRetirementAgeService.value).toBe('Age 65');
+  });
+  it('hasReductionWord: unreduced phrasings are not reductions', () => {
+    expect(hasReductionWord('unreduced')).toBe(false);
+    expect(hasReductionWord('without reduction')).toBe(false);
+    expect(hasReductionWord('no reduction')).toBe(false);
+    expect(hasReductionWord('subsidized early retirement')).toBe(false);
+    expect(hasReductionWord('reduced by 1/15 per month')).toBe(true);
+    expect(hasReductionWord('actuarial reduction')).toBe(true);
+    expect(hasReductionWord('age 65')).toBe(false);
+  });
+  it('a benefit-eligibility threshold is not a vesting-service crediting rule (f11)', () => {
+    const only = scrape('3.2 Early Retirement. A Participant who has attained age fifty-five (55) and completed ten (10) Years of Vesting Service shall be eligible for an Early Retirement Pension if he retires before his Normal Retirement Date.');
+    expect(only.provisions.vestingService.status).toBe('missing');
+    expect(only.provisions.earlyReducedAgeService.status).toBe('present');
+    expect(only.provisions.earlyReducedAgeService.value).toBe('Age 55; 10 yrs service');
+    const both = scrape(
+      '1.61 "Year of Vesting Service" shall mean a Vesting Computation Period during which an Employee has completed at least one thousand (1,000) Hours of Service.\n' +
+      '3.2 Early Retirement. A Participant who has attained age fifty-five (55) and completed ten (10) Years of Vesting Service shall be eligible for an Early Retirement Pension if he retires before his Normal Retirement Date.');
+    expect(both.provisions.vestingService.status).toBe('present');
+    expect(both.provisions.vestingService.value).toBe('1,000 hrs in 12-mo period');
+  });
+});
+
+describe('recall regressions on the sample plans (v0.9.0, integration)', () => {
+  function scrape(text: string, opts: Record<string, unknown> = {}) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp, ...opts });
+  }
+  it('explicit removal is N/A with an explicit basis; longest phrase wins (E02)', () => {
+    const r = scrape('3.2 Early Retirement. The Plan provides no unreduced Early Retirement Pension.', { documentType: 'full plan document' });
+    expect(r.provisions.earlyUnreducedAgeService.status).toBe('notApplicable');
+    expect(r.provisions.earlyUnreducedAgeService.naBasis.kind).toBe('explicit');
+    expect(r.provisions.earlyUnreducedAgeService.naBasis.text).toContain('provides no unreduced Early Retirement Pension');
+    // Longest phrase wins: the reduced benefit is NOT removed by this
+    // sentence (its phrase is a substring of the unreduced one).
+    expect(r.provisions.earlyReducedAgeService.status).toBe('missing');
+    const d = scrape('4.04 Disability. The Plan does not provide a disability pension.', { documentType: 'full plan document' });
+    expect(d.provisions.disabilityEligibility.status).toBe('notApplicable');
+    expect(d.provisions.disabilityEligibility.naBasis.kind).toBe('explicit');
+    const l = scrape('6.04 Lump Sum. No lump sum option is provided under the Plan.', { documentType: 'full plan document' });
+    expect(l.provisions.consensualLumpSum.status).toBe('notApplicable');
+  });
+  it('explicit removal: a cap is not a removal; an exception is not a removal', () => {
+    const cap = scrape('6.04 Lump Sum. The Plan provides no lump sum in excess of $5,000.', { documentType: 'full plan document' });
+    expect(cap.provisions.consensualLumpSum.status).toBe('missing');
+    const exc = scrape('3.2 Early Retirement. The Plan provides no benefit except an unreduced Early Retirement Pension.', { documentType: 'full plan document' });
+    expect(exc.provisions.earlyUnreducedAgeService.status).not.toBe('notApplicable');
+  });
+  it('a grandfather threshold is not the vesting-service crediting rule (Blond §7.02(d))', () => {
+    const both = scrape(
+      '1.61 "Year of Vesting Service" shall mean a Vesting Computation Period during which an Employee has completed at least one thousand (1,000) Hours of Service.\n' +
+      '7.02(d) This Section shall not apply to a Former Participant who terminated employment prior to August 23, 1984 unless: (1) Such Former Participant had at least one (1) Hour of Service in the first Plan Year beginning on or after January 1, 1976; (2) Such Former Participant had at least ten (10) Years of Vesting Service under the Plan.');
+    expect(both.provisions.vestingService.status).toBe('present');
+    expect(both.provisions.vestingService.value).toBe('1,000 hrs in 12-mo period');
+  });
+  it('an eligibility-conditions list is not the vesting-service crediting rule (Blond §4.02)', () => {
+    const both = scrape(
+      '1.61 "Year of Vesting Service" shall mean a Vesting Computation Period during which an Employee has completed at least one thousand (1,000) Hours of Service.\n' +
+      '4.02 Early Retirement: A Participant shall be eligible for an Early Retirement Benefit on the first day of the calendar month coincident with or next following the date he satisfies all of the following requirements: (a) Attained the Age of forty-five (45), and (b) Completed fifteen (15) Years of Credited Service; or (c) Completed ten (10) Years of Vesting Service, and (d) Is within ten (10) years of his Normal Retirement Date.');
+    expect(both.provisions.vestingService.status).toBe('present');
+    expect(both.provisions.vestingService.value).toBe('1,000 hrs in 12-mo period');
+  });
+  it('a top-heavy-conditioned deferred-vested sentence is not the general rule (St. Rose §6.2(c))', () => {
+    const r = scrape(
+      '4.4 Deferred Vested Pension. A Participant who terminates employment after completing five (5) years of Service shall be eligible for a Deferred Vested Pension payable at Age 65.\n' +
+      '6.2(c) Top-Heavy Minimum Vesting. A Participant shall be eligible for a Deferred Vested Pension if his employment is terminated in a Plan Year in which the Plan is a Top-Heavy Plan and he has completed two (2) years of Service.');
+    expect(r.provisions.deferredVestedNormalAgeService.status).toBe('present');
+    expect(r.provisions.deferredVestedNormalAgeService.value).toBe('Age 65; 5 yrs service');
+  });
+  it('related terms in other plans or Code cross-references do not block N/A (Blond)', () => {
+    const c = scrape('20.01 Top-Heavy. If such group maintains more than one qualified retirement plan that is integrated with social security, only a single integration level shall be applicable to each participant. The integration level for each participant shall be prorated in each such integrated plan.', { documentType: 'full plan document' });
+    expect(c.provisions.coveredCompensationIntegrated.status).toBe('notApplicable');
+    const s = scrape('8.03 Vesting. A Participant\u2019s vested benefit shall not be forfeited in the case of a suspension of benefits under Code Section 411(a)(3)(B).', { documentType: 'full plan document' });
+    expect(s.provisions.suspensionOfBenefits.status).toBe('notApplicable');
+    // "no reduction in vested benefits" (top-heavy) is not an
+    // unreduced early retirement benefit.
+    const u = scrape('20.06 Top-Heavy. Further, no reduction in vested benefits may occur in the event the Plan\u2019s status as Top-Heavy changes for any Plan Year.', { documentType: 'full plan document' });
+    expect(u.provisions.earlyUnreducedAgeService.status).toBe('notApplicable');
   });
 });
