@@ -231,8 +231,9 @@ function compNumbers(nlp, sentenceText) {
 // picked: the conflict is for the human.
 
 // One number token: digits, a number-word, a tens+units compound
-// ("twenty-one"), or a hundreds/thousands phrase ("one thousand").
-var NUMBER_TOKEN = '(?:\\d[\\d,]*(?:\\.\\d+)?|(?:one|two|three|four|five|six|seven|eight|nine)\\s+(?:hundred|thousand)|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)';
+// ("twenty-one"), or a hundreds/thousands phrase ("one thousand",
+// "fifteen hundred").
+var NUMBER_TOKEN = '(?:\\d[\\d,]*(?:\\.\\d+)?|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\\s+(?:hundred|thousand)|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)';
 
 // Years of service, in any of the three number forms, with any service
 // qualifier ("eligibility", "participation", "credited", "vesting",
@@ -253,10 +254,18 @@ function yearsOfServiceMatch(text, qualifier) {
   var re = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*(\\d+)\\s*\\)\\s*)?(?:or more\\s+)?years?\\s+of\\s+' + kind, 'i');
   var m = String(text || '').match(re);
   if (!m) return null;
+  // A match that is only the tail of a longer written number ("five
+  // hundred" in "one thousand five hundred years of service") is a
+  // fragment, never a reading: the number cannot be reconstructed, so
+  // the match reports a conflict instead of a wrong value.
+  var before = String(text || '').slice(0, m.index).replace(/\s+$/, '');
+  if (new RegExp('(' + NUMBER_TOKEN + ')\\s*$', 'i').test(before)) {
+    return { value: null, conflict: true, index: m.index, end: m.index + m[0].length };
+  }
   var word = numWord(m[1]);
   var digits = m[2] !== undefined ? parseInt(m[2], 10) : null;
   if (word === null) return digits === null ? null : { value: digits, index: m.index, end: m.index + m[0].length };
-  if (digits !== null && digits !== word) return null;
+  if (digits !== null && digits !== word) return { value: null, conflict: true, index: m.index, end: m.index + m[0].length };
   return { value: word, index: m.index, end: m.index + m[0].length };
 }
 function yearsOfServiceValue(text, qualifier) {
@@ -268,13 +277,101 @@ function yearsOfServiceValue(text, qualifier) {
 // Hours", "five hundred Hours". The PLURAL "Hours" is required: a
 // singular "one (1) Hour of Service" is a de minimis threshold, not
 // the crediting rule.
+//
+// The "of service" qualifier is required only when it is there to be
+// read: eligibility sentences routinely leave it off ("completing one
+// (1) Year of Eligibility Service with 1,000 hours"), where the
+// service context is the sentence itself — a bare "N hours" is still
+// Hours of Service, in digits ("1,000", "1000", "1,000 or more") or
+// in words ("one thousand", "fifteen hundred", with or without
+// parenthetical digits). Two guards keep the bare form honest:
+//   - a qualified ("of service") reading anywhere in the text wins
+//     over a bare one, so a schedule ("40 hours per week") never
+//     beats the threshold ("1,000 Hours of Service");
+//   - a bare "N hours per week/day/month" (or "N hours a week/day")
+//     is a work schedule, not a threshold, and is never read.
+// A word/digit disagreement ("five (6) Hours") is a conflict, never
+// a pick: the match reports {value: null, conflict: true},
+// mirroring yearsOfServiceMatch. A word-form match that is only the
+// tail of a longer written number ("five hundred" in "one thousand
+// five hundred hours") is a fragment, never a reading.
 function hoursOfServiceMatch(text) {
   var low = String(text || '').toLowerCase();
-  var m = low.match(/\(?\s*([\d,]+)\s*\)?\s+hours of service/);
-  if (m) return { value: parseFloat(m[1].replace(/,/g, '')), index: m.index, end: m.index + m[0].length };
-  var w = low.match(new RegExp('(' + NUMBER_TOKEN + ')\\s+hours of service'));
-  if (w) { var n = numWord(w[1]); if (n !== null) return { value: n, index: w.index, end: w.index + w[0].length }; }
-  return null;
+  var cands = [];
+  // Digits first: "1,000 Hours of Service", "(1,000) Hours",
+  // "1,000 hours", "1,000 or more hours".
+  var re = /\(?\s*([\d,]+)\s*\)?\s+(?:or more\s+)?hours(?:\s+of\s+service)?\b/gi;
+  var m;
+  while ((m = re.exec(low)) !== null) {
+    var after = low.slice(re.lastIndex);
+    if (isScheduleTail(after)) continue;
+    var val = parseFloat(m[1].replace(/,/g, ''));
+    if (m[0].charAt(0) === '(') {
+      // A number-word before the parenthetical digits must agree
+      // with them ("five (6) Hours" states two thresholds). Only a
+      // word counts here: digits before the parens ("Section 5
+      // (1,000) Hours") are not a word/digit disagreement.
+      var before = low.slice(0, m.index).replace(/\s+$/, '');
+      var wm = before.match(new RegExp('(' + NUMBER_TOKEN + ')\\s*$', 'i'));
+      if (wm && /[a-z]/i.test(wm[1])) {
+        var wv = numWord(wm[1]);
+        if (wv !== null && wv !== val) return { value: null, conflict: true, index: m.index, end: m.index + m[0].length };
+      }
+    }
+    cands.push({ value: val, index: m.index, end: m.index + m[0].length, qualified: /of\s+service/i.test(m[0]) });
+  }
+  // Words: "one thousand Hours", "one thousand (1,000) hours",
+  // "fifteen hundred hours", "one thousand or more hours".
+  var wre = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*([\\d,]+)\\s*\\)\\s*)?(?:or more\\s+)?hours(?:\\s+of\\s+service)?\\b', 'gi');
+  var w;
+  while ((w = wre.exec(low)) !== null) {
+    var afterW = low.slice(wre.lastIndex);
+    if (isScheduleTail(afterW)) continue;
+    var beforeW = low.slice(0, w.index).replace(/\s+$/, '');
+    if (new RegExp('(' + NUMBER_TOKEN + ')\\s*$', 'i').test(beforeW)) continue;
+    var wv2 = numWord(w[1]);
+    if (wv2 === null) continue;
+    if (w[2] !== undefined) {
+      var dv = parseFloat(w[2].replace(/,/g, ''));
+      if (dv !== wv2) return { value: null, conflict: true, index: w.index, end: w.index + w[0].length };
+    }
+    cands.push({ value: wv2, index: w.index, end: w.index + w[0].length, qualified: /of\s+service/i.test(w[0]) });
+  }
+  if (!cands.length) return null;
+  // A qualified reading wins over a bare one; otherwise the first
+  // reading in the text.
+  var q = null;
+  for (var i = 0; i < cands.length; i++) { if (cands[i].qualified) { q = cands[i]; break; } }
+  return q || cands[0];
+}
+
+// The tail of a work schedule ("40 hours per week", "30 hours a
+// day"), never an hours threshold.
+function isScheduleTail(after) {
+  return /^\s+per\s+(?:week|day|month)\b/.test(after) || /^\s+a\s+(?:week|day)\b/.test(after);
+}
+
+// A years/hours threshold phrase the readers could not resolve
+// ("one thousand five hundred hours" — a longer written number no
+// reader parses whole). Used by the eligibility rule: a condition the
+// sentence states but no reader can reconstruct is declined, never
+// silently dropped. A schedule ("40 hours per week") is not such a
+// phrase.
+function hasUnresolvedYearsPhrase(text) {
+  var low = String(text || '').toLowerCase();
+  var re = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*[\\d,]+\\s*\\)\\s*)?(?:or more\\s+)?years?\\s+of\\s+(?:eligibility\\s+|participation\\s+|credited\\s+|vesting\\s+|benefit\\s+)?service\\b', 'i');
+  return re.test(low);
+}
+function hasUnresolvedHoursPhrase(text) {
+  var low = String(text || '').toLowerCase();
+  var re = new RegExp('(?:' + NUMBER_TOKEN + '|[\\d,]+)\\s*(?:\\(\\s*[\\d,]+\\s*\\)\\s*)?(?:or more\\s+)?hours\\b', 'gi');
+  var m;
+  while ((m = re.exec(low)) !== null) {
+    var after = low.slice(re.lastIndex);
+    if (isScheduleTail(after)) continue;
+    return true;
+  }
+  return false;
 }
 function hoursOfServiceNumber(text) {
   var m = hoursOfServiceMatch(text);
@@ -1416,6 +1513,18 @@ var RULES = [
     // shared readers, with spans. All three conditions (age, years,
     // hours) are kept: dropping any one of them changes who is
     // eligible.
+    //
+    // A condition the sentence states but no reader can resolve is
+    // never silently dropped: a word/digit disagreement ("five (6)
+    // Hours", "twenty-one (22)") or a number form no reader parses
+    // ("one thousand five hundred hours") declines the sentence, so
+    // the item reads AMBIGUOUS for the human (the merge records the
+    // decline — v0.11.0, requirement 4) instead of a partial value
+    // that omits a condition or a missing that pretends the sentence
+    // was never found. Within one sentence there is no second
+    // candidate for the merge to mark ambiguous, so the decline
+    // marker IS the second reading: the sentence itself, with its
+    // conflicting numbers, is what the reviewer resolves.
     var age = null, ageSpan = null;
     var ageAt = s.lower.match(/age\s+(?:of\s+)?/);
     if (ageAt) {
@@ -1424,19 +1533,42 @@ var RULES = [
       if (ageNum) {
         var ageVal = numWord(ageNum[1]);
         if (ageVal !== null) {
+          // A parenthetical number that disagrees with the form just
+          // read ("twenty-one (22)") states two ages: no age is
+          // picked, and the sentence is declined below.
+          var ageParen = ageRest.slice(ageNum[0].length).match(/^\s*\(\s*([^)]+?)\s*\)/);
+          if (ageParen) {
+            var pv = numWord(ageParen[1]);
+            if (pv !== null && pv !== ageVal) return { declined: true, reason: 'age word/digit disagreement ("' + ageNum[1] + ' (' + ageParen[1] + ')")' };
+          }
           age = ageVal;
           ageSpan = { start: ageAt.index + ageAt[0].length, end: ageAt.index + ageAt[0].length + ageNum[0].length };
         }
       }
     }
     var yrsM = yearsOfServiceMatch(s.lower);
-    var yrs = yrsM ? yrsM.value : null;
+    var yrs = (yrsM && yrsM.value !== null && yrsM.value !== undefined) ? yrsM.value : null;
+    if (yrsM && yrsM.conflict) return { declined: true, reason: 'years-of-service word/digit disagreement' };
     var hrsM = hoursOfServiceMatch(s.lower);
-    var hrs = hrsM ? hrsM.value : null;
+    var hrs = (hrsM && hrsM.value !== null && hrsM.value !== undefined) ? hrsM.value : null;
+    if (hrsM && hrsM.conflict) return { declined: true, reason: 'hours word/digit disagreement' };
     // Blond §3.01: eligible on first Entry Date after first Hour of Service.
     if (age === null && yrs === null && hrs === null && /first (earned an )?hour of service/i.test(s.lower)) return { value: '1 hr service' };
-    // St. Rose §3.1(b): age 21 + a 12-month period of employment.
-    if (yrs === null && /12-month period|twelve-month period|twelve \(12\) consecutive month period/i.test(s.lower)) yrs = 1;
+    // St. Rose §3.1(b): age 21 + a 12-month period of employment. The
+    // fallback carries the span of the "12-month period" phrase, so
+    // its connector to the other conditions is read, not assumed.
+    var yrsSpan = yrsM ? { start: yrsM.index, end: yrsM.end } : null;
+    if (yrs === null && /12-month period|twelve-month period|twelve \(12\) consecutive month period/i.test(s.lower)) {
+      var twM = s.lower.match(/12-month period|twelve-month period|twelve \(12\) consecutive month period/i);
+      yrs = 1;
+      yrsSpan = twM ? { start: twM.index, end: twM.index + twM[0].length } : null;
+    }
+    // A years/hours phrase the readers could not resolve is a
+    // condition stated but not reconstructed: decline, never emit a
+    // value without it. (A schedule — "40 hours per week" — is not
+    // such a phrase.)
+    if (yrs === null && hasUnresolvedYearsPhrase(s.lower)) return { declined: true, reason: 'years phrase stated but not resolved' };
+    if (hrs === null && hasUnresolvedHoursPhrase(s.lower)) return { declined: true, reason: 'hours phrase stated but not resolved' };
     if (ctx.nlp) {
       var cm = compMatch(ctx.nlp, s.text, 'age #Value');
       if (cm && age === null) { var n = firstNumber(cm.replace(/age/i, '')); if (n !== null) age = n; }
@@ -1447,15 +1579,18 @@ var RULES = [
     // spans. An explicit "or" (or "and/or") makes the pair
     // disjunctive; anything else is conjunctive — the "with at least
     // 1,000 Hours" qualifier of a year of service is a conjunction,
-    // never an alternative. A condition with no span (the 12-month
-    // fallback above) joins with "and": no "or" was evidenced.
+    // never an alternative. The between-text runs from the end of the
+    // earlier span to the start of the later one, whichever order the
+    // sentence states the conditions in ("hours before years" still
+    // reads its connector: "A or B" is "B or A"). A condition with no
+    // span joins with "and": no "or" was evidenced.
     var conds = [];
     if (age !== null) conds.push({ kind: 'age', value: age, label: 'Age ' + age, span: ageSpan });
-    if (yrs !== null) conds.push({ kind: 'service', years: yrs, label: yrs + ' yr service', span: yrsM ? { start: yrsM.index, end: yrsM.end } : null });
+    if (yrs !== null) conds.push({ kind: 'service', years: yrs, label: yrs + ' yr service', span: yrsSpan });
     if (hrs !== null) conds.push({ kind: 'hours', value: hrs, label: '(' + hrs.toLocaleString('en-US') + ' hrs)', span: hrsM ? { start: hrsM.index, end: hrsM.end } : null });
     function connectorBetween(a, b) {
       if (!a.span || !b.span) return 'and';
-      var lo = a.span.end, hi = b.span.start;
+      var lo = Math.min(a.span.end, b.span.end), hi = Math.max(a.span.start, b.span.start);
       if (hi <= lo) return 'and';
       return /\bor\b/.test(s.lower.slice(lo, hi)) ? 'or' : 'and';
     }
@@ -1464,6 +1599,26 @@ var RULES = [
     var logic = connectors.length === 0 ? 'and'
       : (connectors.every(function (c) { return c === 'and'; }) ? 'and'
         : (connectors.every(function (c) { return c === 'or'; }) ? 'or' : 'mixed'));
+    // Mixed logic whose conditions the sentence states out of
+    // canonical order cannot be written as a flat canonical string
+    // without changing the grouping: "(age OR hours) AND years" is
+    // not "age OR years AND hours". When a third condition's span
+    // sits between a canonical-adjacent pair, that pair's connector
+    // is not directly evidenced — decline rather than emit a value
+    // whose AND/OR grouping is wrong. Pure AND / pure OR groupings
+    // are order-free, so they are unaffected.
+    if (logic === 'mixed') {
+      for (var mi = 1; mi < conds.length; mi++) {
+        var pa = conds[mi - 1], pb = conds[mi];
+        if (!pa.span || !pb.span) continue;
+        var mlo = Math.min(pa.span.end, pb.span.end), mhi = Math.max(pa.span.start, pb.span.start);
+        for (var oi = 0; oi < conds.length; oi++) {
+          var oc = conds[oi];
+          if (oc === pa || oc === pb || !oc.span) continue;
+          if (oc.span.start >= mlo && oc.span.end <= mhi) return { declined: true, reason: 'mixed AND/OR grouping cannot be written flat without changing the grouping' };
+        }
+      }
+    }
     var value = conds[0].label;
     for (var vi = 1; vi < conds.length; vi++) value += (connectors[vi - 1] === 'or' ? ' OR ' : '; ') + conds[vi].label;
     return {
@@ -3194,6 +3349,14 @@ function scrapePlanText(text, opts) {
     });
   });
   var candidates = {}; // field -> [{value, sentence}]
+  var declined = {}; // field -> {sentence, reason}: a rule recognised the
+  // provision's sentence but could not resolve it (word/digit
+  // disagreement, an unparseable number form, ungroupable AND/OR).
+  // The merge emits such a field as ambiguous, never as a partial
+  // value and never as missing — the provision WAS found. A present
+  // value from another sentence still wins over a decline (see the
+  // assembly below). Any rule may decline this way; only the
+  // eligibility rule does so today (v0.11.0, requirement 4).
   var naHits = {}; // field -> {sentence, basis, auditText} (explicit "no such provision" sentence, or a document-search N/A)
   // Explicit-removal pre-pass (E02): a sentence that states the plan
   // provides no such provision records an explicit N/A for exactly
@@ -3215,6 +3378,17 @@ function scrapePlanText(text, opts) {
       var r = null;
       try { r = rule.test(sent, { nlp: nlp, sentences: sentences, text: cleaned }); } catch (e) { r = null; }
       if (!r) return;
+      // A rule DECLINES a sentence it recognises but cannot resolve:
+      // the provision was found, its content conflicts or cannot be
+      // reconstructed, so no value is picked. Record the first decline
+      // per field; the assembly emits it as ambiguous (never missing,
+      // never a partial value). A present value from another sentence
+      // still wins — a decline is not a candidate and never outranks
+      // a resolved reading.
+      if (r.declined === true) {
+        if (!declined[rule.field]) declined[rule.field] = { sentence: sent, reason: r.reason || 'unresolvable condition' };
+        return;
+      }
       if (r.value === 'N/A' && rule.na) {
         // An explicit "no such provision" sentence IS affirmative
         // evidence — but only when the sentence is kept. The basis is
@@ -3590,6 +3764,28 @@ function scrapePlanText(text, opts) {
       }
     }
     if (cands.length === 0) {
+      // A declined sentence (see the RULES loop above): the provision
+      // was found but its conditions conflict or cannot be
+      // reconstructed. Ambiguous, with the sentence as the citation
+      // and the reason in the note — the reviewer reads the sentence,
+      // not a guessed value. A decline outranks a document-search N/A
+      // (the provision's wording was found, so "no provision" is the
+      // weaker reading) but never outranks a present value, which is
+      // handled above.
+      var dec = declined[field];
+      if (dec) {
+        var decPg = dec.sentence.page;
+        if ((decPg === null || decPg === undefined) && dec.sentence.section) decPg = sectionPage(dec.sentence.section);
+        provisions[field] = { status: 'ambiguous', value: null,
+          citation: { document: docName, page: (decPg === undefined || decPg === null) ? null : decPg,
+            section: dec.sentence.section, text: dec.sentence.text,
+            imageViewerDocumentNumber: opts.imageViewerDocumentNumber || null,
+            effectiveDate: opts.effectiveDate || null },
+          note: dec.reason + ' — no value picked; review the sentence.',
+          audit: [code(dec.sentence) + ': ' + dec.reason],
+          sourceText: dec.sentence.text, operativeText: dec.sentence.text, normalized: null };
+        return;
+      }
       if (naHits[field]) {
         // An N/A answer is only as good as its basis. An explicit
         // sentence ("The Plan is not a Cash Balance Plan") carries

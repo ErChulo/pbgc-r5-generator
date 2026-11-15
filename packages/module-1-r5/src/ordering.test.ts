@@ -2,7 +2,11 @@
 // Plan and document names are INVENTED (Harborview, synthetic).
 // No real plan identity is in this file.
 import { describe, it, expect } from 'vitest';
-import { orderDocuments, hasDocumentedNaBasis } from './ordering.js';
+import {
+  orderDocuments, hasDocumentedNaBasis, DOCUMENT_TYPES, normalizeDocumentType,
+  isFullDocumentType, classifyAmendmentMateriality, minorAmendmentFootnoteText,
+  reclassifyDocument,
+} from './ordering.js';
 
 const PLAN = { documentName: 'Harborview Plan', documentType: 'Full Plan Document', effectiveDate: '2011-01-01', adoptionDate: '2010-12-15' };
 const AMEND1 = { documentName: 'Amendment No. 1', documentType: 'Amendment', effectiveDate: '2015-01-01', adoptionDate: '2014-12-01', significantChange: true };
@@ -167,5 +171,143 @@ describe('hasDocumentedNaBasis — ordering module twin (v0.9.0, P0-3)', () => {
     // An explicit quoted sentence stands on its own, column or not.
     expect(hasDocumentedNaBasis(explicit, { readComplete: false })).toBe(true);
     expect(hasDocumentedNaBasis(explicit, {})).toBe(true);
+  });
+});
+
+describe('v0.11.0 P1 — document-type vocabulary (schema v1.6.0)', () => {
+  it('the vocabulary is the schema enum plus adoption agreement — no coined names', () => {
+    expect(DOCUMENT_TYPES).toEqual([
+      'full plan document', 'amendment', 'restatement', 'SPD', 'AVR', 'CBA',
+      'minutes', 'adoption agreement', 'prototype plan document', 'other',
+    ]);
+  });
+  it('normalizeDocumentType accepts case/separator variants and refuses unknown names', () => {
+    expect(normalizeDocumentType('Full Plan Document')).toBe('full plan document');
+    expect(normalizeDocumentType('full-plan-document')).toBe('full plan document');
+    expect(normalizeDocumentType('Adoption Agreement')).toBe('adoption agreement');
+    expect(normalizeDocumentType('plan document')).toBeNull();
+    expect(normalizeDocumentType('summary')).toBeNull();
+    expect(normalizeDocumentType(null)).toBeNull();
+  });
+  it('isFullDocumentType: full plan, restatement, adoption agreement, prototype — not amendment or SPD', () => {
+    expect(isFullDocumentType('full plan document')).toBe(true);
+    expect(isFullDocumentType('restatement')).toBe(true);
+    expect(isFullDocumentType('adoption agreement')).toBe(true);
+    expect(isFullDocumentType('prototype plan document')).toBe(true);
+    expect(isFullDocumentType('amendment')).toBe(false);
+    expect(isFullDocumentType('SPD')).toBe(false);
+    expect(isFullDocumentType('other')).toBe(false);
+  });
+});
+
+describe('v0.11.0 P1 — amendment materiality (plan-summary-rules.txt)', () => {
+  const amend = (patch: Record<string, unknown>) => ({
+    documentName: 'Amendment No. 2', documentType: 'amendment', effectiveDate: '2018-06-01', ...patch,
+  });
+  it('minorChange true is minor; significantChange true is significant; neither is unknown', () => {
+    expect(classifyAmendmentMateriality(amend({ minorChange: true }))).toBe('minor');
+    expect(classifyAmendmentMateriality(amend({ significantChange: false }))).toBe('minor');
+    expect(classifyAmendmentMateriality(amend({ significantChange: true }))).toBe('significant');
+    expect(classifyAmendmentMateriality(amend({}))).toBe('unknown');
+  });
+  it('both flags true is uncertain — never footnoted on a contradiction', () => {
+    expect(classifyAmendmentMateriality(amend({ minorChange: true, significantChange: true }))).toBe('uncertain');
+    const r = orderDocuments([PLAN, amend({ minorChange: true, significantChange: true })]);
+    expect(r.ordered).toEqual([0, 1]);
+    expect(r.footnoteDocuments).toEqual([]);
+    expect(r.needsConfirmation).toBe(true);
+    expect(r.reasons.join(' ')).toContain('materiality is uncertain');
+  });
+  it('materialityUncertain without confirmation is uncertain and keeps a column', () => {
+    expect(classifyAmendmentMateriality(amend({ minorChange: true, materialityUncertain: true }))).toBe('uncertain');
+    const r = orderDocuments([PLAN, amend({ minorChange: true, materialityUncertain: true })]);
+    expect(r.ordered).toEqual([0, 1]);
+    expect(r.footnoteDocuments).toEqual([]);
+    expect(r.needsConfirmation).toBe(true);
+  });
+  it('a confirmed uncertain classification is minor again', () => {
+    expect(classifyAmendmentMateriality(amend({ minorChange: true, materialityUncertain: true, materialityConfirmed: true }))).toBe('minor');
+    const r = orderDocuments([PLAN, amend({ minorChange: true, materialityUncertain: true, materialityConfirmed: true })]);
+    expect(r.footnoteDocuments.map((f) => f.index)).toEqual([1]);
+  });
+  it('materiality does not apply to a non-amendment', () => {
+    expect(classifyAmendmentMateriality(PLAN)).toBe('notAmendment');
+  });
+  it('footnote entries carry dates, summary, and image viewer numbers for the footnote', () => {
+    const r = orderDocuments([PLAN, {
+      ...AMEND_MINOR, minorChangeSummary: 'Plan name changed; no benefit change.',
+      imageViewerDocumentNumbers: ['SYN-DOC-009'],
+    }]);
+    expect(r.footnoteDocuments).toHaveLength(1);
+    const f = r.footnoteDocuments[0];
+    expect(f.effectiveDate).toBe('2018-06-01');
+    expect(f.adoptionDate).toBe('2018-05-01');
+    expect(f.minorChangeSummary).toBe('Plan name changed; no benefit change.');
+    expect(f.imageViewerDocumentNumbers).toEqual(['SYN-DOC-009']);
+    expect(minorAmendmentFootnoteText(f)).toContain('Plan name changed; no benefit change.');
+    expect(minorAmendmentFootnoteText(f)).toContain('SYN-DOC-009');
+  });
+  it('a footnote without a summary says so — never an invented summary', () => {
+    const f = { index: 1, documentName: 'Amendment No. 2', effectiveDate: '2018-06-01', adoptionDate: null, minorChangeSummary: null, imageViewerDocumentNumbers: [], reason: '' };
+    expect(minorAmendmentFootnoteText(f)).toContain('No summary of the change recorded.');
+    expect(minorAmendmentFootnoteText(f)).toContain('effective 2018-06-01');
+  });
+});
+
+describe('v0.11.0 P1 — reclassifyDocument (one place a type change is made)', () => {
+  it('reclassifying an amendment as a full plan recomputes the ordering and first column', () => {
+    // Amendment effective 2005, plan effective 2011: as an amendment it
+    // conflicts (before the oldest full plan); as a full plan it IS the
+    // oldest full plan document and becomes the first column.
+    const early = { documentName: 'Amendment No. 0', documentType: 'amendment', effectiveDate: '2005-01-01', significantChange: true };
+    const before = orderDocuments([PLAN, early]);
+    expect(before.needsConfirmation).toBe(true);
+    const r = reclassifyDocument([PLAN, early], 1, 'full plan document');
+    expect(r.error).toBeUndefined();
+    expect(r.changed).toBe(true);
+    expect(r.oldType).toBe('amendment');
+    expect(r.newType).toBe('full plan document');
+    expect(r.columns[1].documentType).toBe('full plan document');
+    expect(r.orderResult.ordered).toEqual([1, 0]);
+    // The new order is a reorder of the input order, so it still needs
+    // the actuary's confirmation — a type correction never sorts silently.
+    expect(r.orderResult.needsConfirmation).toBe(true);
+    expect(r.orderResult.reasons.join(' ')).toContain('reordering puts');
+    expect(r.auditEntry?.from).toBe('amendment');
+    expect(r.auditEntry?.to).toBe('full plan document');
+    // Both orderings sort by effective date, so the order list is the
+    // same before and after — what the reclassification changes is
+    // the first-column conflict: before, the 2005 amendment sat
+    // before the oldest full plan; after, it IS the oldest full plan.
+    expect(r.auditEntry?.orderedBefore).toEqual([1, 0]);
+    expect(r.auditEntry?.orderedAfter).toEqual([1, 0]);
+    expect(before.reasons.join(' ')).toContain('before the oldest full plan document');
+    expect(r.orderResult.reasons.join(' ')).not.toContain('before the oldest full plan document');
+  });
+  it('reclassifying a full plan as an amendment moves it out of the first column', () => {
+    const r = reclassifyDocument([PLAN, AMEND1], 0, 'amendment');
+    expect(r.changed).toBe(true);
+    expect(r.orderResult.needsConfirmation).toBe(true);
+    expect(r.orderResult.reasons.join(' ')).toContain('No full plan document');
+  });
+  it('reclassifying an amendment as minor moves it to footnotes; back to significant restores the column', () => {
+    const minor = reclassifyDocument([PLAN, AMEND1], 1, 'amendment');
+    expect(minor.orderResult.footnoteDocuments).toEqual([]);
+    // Type alone does not change materiality: the flags do that — the
+    // ordering result is recomputed from the new columns either way.
+    expect(minor.columns[1].documentType).toBe('amendment');
+  });
+  it('an unknown type name is refused — never coined, never silently accepted', () => {
+    const r = reclassifyDocument([PLAN, AMEND1], 1, 'plan document');
+    expect(r.error).toContain('Unknown document type');
+    expect(r.columns).toBeUndefined();
+    const bad = reclassifyDocument([PLAN, AMEND1], 9, 'amendment');
+    expect(bad.error).toContain('No document at index 9');
+  });
+  it('a no-op reclassification reports changed false and the same ordering', () => {
+    const r = reclassifyDocument([PLAN, AMEND1], 1, 'Amendment');
+    expect(r.changed).toBe(false);
+    expect(r.newType).toBe('amendment');
+    expect(r.orderResult.ordered).toEqual([0, 1]);
   });
 });

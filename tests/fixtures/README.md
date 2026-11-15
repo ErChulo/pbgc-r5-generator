@@ -102,3 +102,17 @@ unreduced). Present counts 123 → 132.
 recall 1.000; dates 55/55; citation text on true positives 98/98.**
 25 fixtures (21 baseline + f22–f25). Measured with
 `scripts/verify_actuarial.cjs` on the rebuilt v0.10.0 HTML.
+
+## Result at v0.11.0
+
+**ALL GREEN — 103 TP / 0 FP / 0 abstentions; precision 1.000,
+recall 1.000; dates 57/57; citation text on true positives 103/103.**
+26 fixtures (25 baseline + f26-eligibility-hours: bare "1,000 hours",
+word forms, "fifteen hundred hours", "1,000 or more hours"). The new
+fixture adds 5 expected present fields (eligibility age 21, 1 yr
+service, 1,000 hrs; accrual factor; formula; NRA service;
+participation date); a sentence whose numbers
+disagree now reads ambiguous (0 abstentions — the harness scores an
+ambiguous answer as an abstention only when a present value was
+expected, and f26 expects none). Measured with
+`scripts/verify_actuarial.cjs` on the rebuilt v0.11.0 HTML.

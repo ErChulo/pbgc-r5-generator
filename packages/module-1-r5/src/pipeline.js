@@ -14,6 +14,10 @@
 // layer's job, and this pipeline hands it the comparison input — see
 // reconciliationKey / buildReconciliationInput.
 //
+// v0.11.0 (P0): PDF page numbers. identifyProvisions applies the
+// extractor's PdfPageMetadata once (see Stage 1): a verified page
+// reaches the citation, an unverified one stays null. The page number
+// is never computed anywhere else in this file.
 // v0.9.0 (P0-2): the reconciliation itself is now here too, as a
 // plain-JS port of review.ts reconcileProvision (Stage 4b), plus
 // reconcileAllProvisions (the whole run), orderDocuments (fallback
@@ -55,11 +59,77 @@
     return out.sort();
   }
 
+  // PDF page metadata (v0.11.0, P0) — the ONE shared shape for page
+  // numbers, produced by R5Extract.extractFile (extract.js, v0.10.0)
+  // and declared in types.ts as PdfPageMetadata:
+  //   { firstTextPage, pageNumbering, pageVerified, pageTexts }
+  // firstTextPage is the real page of the first page with text (null
+  // when no page is known); pageNumbering is 'object' (page tree),
+  // 'scan' (file-order estimate), 'stream-order' (content-stream
+  // order) or 'unknown' (no reliable number); pageVerified is true
+  // only for 'object'. A page number is trusted ONLY when
+  // pageNumbering is 'object' AND pageVerified is true — the two must
+  // agree, so a caller cannot mark a scan estimate verified by
+  // setting one flag. Never compute a page number here from anything
+  // else: the extractor is the single source, bindStep stores it
+  // once, runScraper passes it once, and identifyProvisions applies
+  // it once. An unknown page stays unknown (null), never a guessed
+  // number (pbgc_calculation_defaults: a missing factor blocks and
+  // names the factor — it is never filled silently).
+  function normalizePdfPageMetadata(meta) {
+    if (!meta || typeof meta !== 'object') return null;
+    var first = (meta.firstTextPage === null || meta.firstTextPage === undefined) ? null : Number(meta.firstTextPage);
+    if (first !== null && (isNaN(first) || first < 1)) first = null;
+    else if (first !== null) first = Math.floor(first);
+    var numbering = (meta.pageNumbering === 'object' || meta.pageNumbering === 'scan' || meta.pageNumbering === 'stream-order' || meta.pageNumbering === 'unknown') ? meta.pageNumbering : null;
+    return {
+      firstTextPage: first,
+      pageNumbering: numbering,
+      pageVerified: meta.pageVerified === true,
+      pageTexts: Array.isArray(meta.pageTexts) ? meta.pageTexts : null,
+    };
+  }
+
+  function pdfPagesVerified(meta) {
+    var m = normalizePdfPageMetadata(meta);
+    return !!m && m.pageNumbering === 'object' && m.pageVerified === true;
+  }
+
   // Stage 1 — provision identification: scrapePlanText reads the plan.
+  // opts carries the document's PdfPageMetadata (pageMetadata) and its
+  // kind ('pdf' | 'docx' | 'text'). The scraper counts pages from
+  // form feeds starting at opts.firstPage, and a one-page PDF has no
+  // form feed at all — so after the scrape this function applies the
+  // metadata once: a VERIFIED PDF citation with no page yet gets
+  // firstTextPage (the one-page case: page 1, known from the page
+  // tree, never invented); an UNVERIFIED PDF citation (scan,
+  // stream-order, or unknown numbering, or no metadata at all) gets
+  // page null, so no verified-looking citation is ever built on an
+  // estimated page — verifyCitations then flags it ('page missing
+  // for PDF') and the final gate blocks it until a reviewer verifies
+  // the page or an edit supplies it. Non-PDF text has no pages; page
+  // stays null. The page number is never computed anywhere else.
   function identifyProvisions(text, opts) {
     var scrape = getScrape();
     if (!scrape || !scrape.scrapePlanText) throw new Error('scraper unavailable (R5Scrape.scrapePlanText)');
-    return scrape.scrapePlanText(text, opts || {});
+    opts = opts || {};
+    var kind = opts.kind || 'text';
+    var meta = normalizePdfPageMetadata(opts.pageMetadata);
+    var verified = kind === 'pdf' && pdfPagesVerified(meta);
+    var scrapeOpts = Object.assign({}, opts, { firstPage: verified ? ((meta && meta.firstTextPage) || 1) : null });
+    var found = scrape.scrapePlanText(text, scrapeOpts);
+    if (kind === 'pdf' && found && found.provisions) {
+      Object.keys(found.provisions).forEach(function (field) {
+        var p = found.provisions[field];
+        if (!p || !p.citation) return;
+        if (verified) {
+          if ((p.citation.page === null || p.citation.page === undefined) && meta && meta.firstTextPage !== null && meta.firstTextPage !== undefined) p.citation.page = meta.firstTextPage;
+        } else {
+          p.citation.page = null;
+        }
+      });
+    }
+    return found;
   }
 
   // Stage 2 — condition extraction: the verbatim condition clauses on
@@ -587,7 +657,12 @@
   // (globalThis.R5Ordering.orderDocuments or a bare global), else
   // the fallback above. Never throws: a failing helper falls back
   // to the local order with the failure recorded as a reason.
-  function resolveOrdering(columns) {
+  // opts is forwarded untouched ({ bpd, dopt, includeNonGoverning }):
+  // without it the five-year historical filter in ordering.js can
+  // never apply, because BPD/DOPT never reach the ordering call
+  // (v0.11.0 integration: the pipeline used to call ordering with
+  // no opts at all). The fallback ignores opts — it filters nothing.
+  function resolveOrdering(columns, opts) {
     var fn = null;
     if (typeof globalThis !== 'undefined') {
       if (globalThis.R5Ordering && typeof globalThis.R5Ordering.orderDocuments === 'function') fn = globalThis.R5Ordering.orderDocuments;
@@ -595,7 +670,7 @@
     }
     if (fn) {
       try {
-        var r = fn(columns);
+        var r = fn(columns, opts);
         if (r && Array.isArray(r.ordered)) {
           return { ordered: r.ordered, needsConfirmation: !!r.needsConfirmation, reasons: r.reasons || [], excluded: r.excluded || [], footnoteDocuments: r.footnoteDocuments || [] };
         }
@@ -665,50 +740,102 @@
   // perDocRecords[docIndex] is the runPipeline records array for
   // that document (index = position in `columns`). columns: the
   // document columns (documentName, effectiveDate, …). opts:
-  // { confirmedOrder } — when the ordering needs confirmation, the
-  // caller passes the confirmed ordered index list instead of
-  // re-sorting silently.
+  // { confirmedOrder, orderingOpts } — when the ordering needs
+  // confirmation, the caller passes the confirmed ordered index list
+  // instead of re-sorting silently; orderingOpts ({ bpd, dopt,
+  // includeNonGoverning }) is forwarded to the ordering helper, so
+  // the five-year historical filter applies whenever BPD/DOPT are
+  // known (v0.11.0 integration).
   // Returns { provisions, order, conflicts, summary }: provisions is
-  // { field: answers[] } in reconciliation (ordered) document order;
-  // order is the resolveOrdering result; conflicts lists every
-  // unresolved conflict (ambiguous in one document) with its field,
-  // document and note — reported, never auto-resolved; summary counts
-  // carried-forward, amended, superseded and missing answers. A
-  // document with no record for a field was not read (no text
-  // extracted): its answer is a synthetic missing marked `notRead`,
-  // and reconcileProvision never carries a governing rule forward
-  // into it.
+  // { field: answers[] } in reconciliation (ordered) document order,
+  // FOLLOWED by one answer per remaining column in column order —
+  // the arrays are full-length (one answer per column), so a caller
+  // never pads them. Footnote-only documents (minor amendments) are
+  // not in order.ordered, but they were read: their answers come
+  // from their OWN extraction records alone (single-document
+  // reconciliation — no carry-forward into or out of a footnote, and
+  // a governing rule never overwrites what the footnote document
+  // itself says), so a footnote document's own stated provision
+  // reads as its own value instead of padding as missing. Any other
+  // document outside order.ordered (excluded: non-governing,
+  // historical) keeps a synthetic missing — it contributes nothing
+  // to the R5. order is the resolveOrdering result; conflicts lists
+  // every unresolved conflict (ambiguous in one document) with its
+  // field, document and note — reported, never auto-resolved;
+  // summary counts carried-forward, amended, superseded and missing
+  // answers. A document with no record for a field was not read (no
+  // text extracted): its answer is a synthetic missing marked
+  // `notRead`, and reconcileProvision never carries a governing rule
+  // forward into it.
   function reconcileAllProvisions(fields, perDocRecords, columns, opts) {
     opts = opts || {};
     var order = opts.confirmedOrder
       ? { ordered: opts.confirmedOrder.slice(), needsConfirmation: false, reasons: [], excluded: opts.excluded || [], footnoteDocuments: opts.footnoteDocuments || [] }
-      : resolveOrdering(columns);
+      : resolveOrdering(columns, opts.orderingOpts);
+    var cols = columns || [];
+    // Footnote documents, by column position. Matched by document
+    // name first (stable across the reordering runScraper applies
+    // before reconciling); the entry's index is the fallback for
+    // callers that never reordered.
+    var footnoteByPos = {};
+    (order.footnoteDocuments || []).forEach(function (f) {
+      if (!f) return;
+      var pos = -1;
+      for (var i = 0; i < cols.length; i++) {
+        if (f.documentName && cols[i] && cols[i].documentName === f.documentName) { pos = i; break; }
+      }
+      if (pos < 0 && typeof f.index === 'number' && f.index >= 0 && f.index < cols.length) pos = f.index;
+      if (pos >= 0) footnoteByPos[pos] = f;
+    });
+    var orderedSet = {};
+    order.ordered.forEach(function (i) { orderedSet[i] = true; });
+    var extraPositions = [];
+    for (var ci = 0; ci < cols.length; ci++) { if (!orderedSet[ci]) extraPositions.push(ci); }
+    // One document's extraction for one field, as reconcileProvision
+    // consumes it. pos is the answer's position in the returned
+    // full-length array, so a carried-forward reference and the
+    // D-number fallback name the same document the answer sits under.
+    function extractionFor(field, docIndex, pos) {
+      var records = perDocRecords[docIndex] || [];
+      var rec = null;
+      for (var i = 0; i < records.length; i++) { if (records[i].field === field) { rec = records[i]; break; } }
+      if (!rec) {
+        // No record: this document was not read (no text extracted),
+        // so the scraper produced nothing for the field. `notRead`
+        // marks it for reconcileProvision: silence cannot be
+        // established for an unread document, so nothing is ever
+        // carried forward into it — its answer stays missing.
+        return { field: field, documentIndex: pos, status: 'missing', value: null, normalized: null, conditions: [], operativeText: null, groups: [], dates: null, exceptions: [], alternatives: [], citation: null, sourceText: null, notRead: true };
+      }
+      var ext = extractionFromRecord(rec);
+      ext.documentIndex = pos;
+      return ext;
+    }
     var provisions = {};
     var conflicts = [];
     var summary = { carriedForward: 0, amended: 0, superseded: 0, missing: 0, ambiguous: 0, notApplicable: 0 };
     (fields || []).forEach(function (field) {
       var extractions = order.ordered.map(function (docIndex, pos) {
-        var records = perDocRecords[docIndex] || [];
-        var rec = null;
-        for (var i = 0; i < records.length; i++) { if (records[i].field === field) { rec = records[i]; break; } }
-        if (!rec) {
-          // No record: this document was not read (no text extracted),
-          // so the scraper produced nothing for the field. `notRead`
-          // marks it for reconcileProvision: silence cannot be
-          // established for an unread document, so nothing is ever
-          // carried forward into it — its answer stays missing.
-          return { field: field, documentIndex: pos, status: 'missing', value: null, normalized: null, conditions: [], operativeText: null, groups: [], dates: null, exceptions: [], alternatives: [], citation: null, sourceText: null, notRead: true };
-        }
-        var ext = extractionFromRecord(rec);
-        ext.documentIndex = pos;
-        return ext;
+        return extractionFor(field, docIndex, pos);
       });
       var answers = reconcileProvision(field, extractions);
-      // Answers come back in reconciliation order; re-index them to
-      // the ordered document positions they belong to.
-      provisions[field] = answers;
-      answers.forEach(function (a, pos) {
-        var docIndex = order.ordered[pos];
+      // Answers come back in reconciliation order; the remaining
+      // columns follow in column order (footnote documents with
+      // their own records, anything else synthetic missing).
+      var full = answers.slice();
+      extraPositions.forEach(function (docIndex, ei) {
+        var pos = order.ordered.length + ei;
+        var a;
+        if (footnoteByPos[docIndex]) {
+          a = reconcileProvision(field, [extractionFor(field, docIndex, pos)])[0];
+        } else {
+          a = { status: 'missing', value: null, citation: null, note: null, audit: ['scraper: no text read'], lifecycle: 'missing' };
+        }
+        full.push(a);
+      });
+      provisions[field] = full;
+      full.forEach(function (a, pos) {
+        var docIndex = pos < order.ordered.length ? order.ordered[pos] : extraPositions[pos - order.ordered.length];
         if (a.carriedForward) summary.carriedForward++;
         if (a.lifecycle === 'amended') summary.amended++;
         if (a.lifecycle === 'superseded') summary.superseded++;
@@ -767,7 +894,9 @@
 
   // Stage 7 — R5 output: run all stages over one document's text.
   // opts: {documentName, docIndex, kind ('pdf'|'docx'|'text'),
-  // imageViewerDocumentNumber, effectiveDate, nlp, firstPage}.
+  // imageViewerDocumentNumber, effectiveDate, nlp, firstPage,
+  // pageMetadata (PdfPageMetadata — the extractor's verified page
+  // numbers; identifyProvisions applies it, see Stage 1)}.
   function runPipeline(text, opts) {
     opts = opts || {};
     var found = identifyProvisions(text, opts);
@@ -789,6 +918,8 @@
   var api = {
     runPipeline: runPipeline,
     identifyProvisions: identifyProvisions,
+    normalizePdfPageMetadata: normalizePdfPageMetadata,
+    pdfPagesVerified: pdfPagesVerified,
     extractConditions: extractConditions,
     normalizeField: normalizeField,
     buildRecord: buildRecord,

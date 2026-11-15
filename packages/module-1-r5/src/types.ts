@@ -51,6 +51,73 @@ export interface PerDocumentExtractionCitation {
   effectiveDate?: string | null;
 }
 
+/** How a PDF's page numbers were established (v0.11.0, P0 — the one
+ * shared page-metadata shape; the runtime twin is
+ * normalizePdfPageMetadata / pdfPagesVerified in pipeline.js, and the
+ * producer is R5Extract.extractFile in extract.js, v0.10.0).
+ * - 'object': the page tree (/Pages /Kids order) — the ONLY verified
+ *   numbering. - 'scan': page objects in file order — an estimate,
+ *   never verified. - 'stream-order': content-stream order — an
+ *   estimate, never verified. - 'unknown': no reliable number at all.
+ * A page number is trusted only when pageNumbering is 'object' AND
+ * pageVerified is true; the two must agree. Written once, by the
+ * extractor, stored once per document (bindStep), passed once to the
+ * pipeline (runScraper) — never recomputed downstream. An unknown
+ * page stays unknown (null), never a guessed number. */
+export type PdfPageNumbering = 'object' | 'scan' | 'stream-order' | 'unknown';
+
+/** One page of extracted PDF text, with its (possibly unknown) page. */
+export interface PdfPageText {
+  page: number | null;
+  verified: boolean;
+  text: string;
+}
+
+/** Verified PDF page numbers for one document, as produced by the
+ * extractor. firstTextPage is the real page of the first page with
+ * text (null when no page is known — e.g. an image-only PDF, or a
+ * file whose page tree is hidden). pageTexts carries each text page
+ * in order; it duplicates the document's joined text per page, so it
+ * is stored on the document only, never copied into every record —
+ * records carry the derived fact alone (citation.page: a verified
+ * number, or null). */
+export interface PdfPageMetadata {
+  firstTextPage: number | null;
+  pageNumbering: PdfPageNumbering | null;
+  pageVerified: boolean;
+  pageTexts: PdfPageText[] | null;
+}
+
+/** True only when the page numbers are verified: the page tree
+ * numbering AND the extractor's verified flag agree. */
+export function pdfPagesVerified(meta: PdfPageMetadata | null | undefined): boolean {
+  return !!meta && meta.pageNumbering === 'object' && meta.pageVerified === true;
+}
+
+/** Defensive copy of extractor page metadata: unknown fields become
+ * null, a non-positive or non-numeric first page becomes null, and a
+ * missing shape stays null (unverified, never guessed). */
+export function normalizePdfPageMetadata(meta: PdfPageMetadata | null | undefined): PdfPageMetadata | null {
+  if (!meta || typeof meta !== 'object') return null;
+  let first: number | null =
+    meta.firstTextPage === null || meta.firstTextPage === undefined ? null : Number(meta.firstTextPage);
+  if (first !== null && (isNaN(first) || first < 1)) first = null;
+  else if (first !== null) first = Math.floor(first);
+  const numbering =
+    meta.pageNumbering === 'object' ||
+    meta.pageNumbering === 'scan' ||
+    meta.pageNumbering === 'stream-order' ||
+    meta.pageNumbering === 'unknown'
+      ? meta.pageNumbering
+      : null;
+  return {
+    firstTextPage: first,
+    pageNumbering: numbering,
+    pageVerified: meta.pageVerified === true,
+    pageTexts: Array.isArray(meta.pageTexts) ? meta.pageTexts : null,
+  };
+}
+
 /** Basis for a notApplicable answer (v1.5.0, P0-3). An N/A value must
  * have a documented basis; no provision found does not imply not
  * applicable. `kind: 'explicit'` is a quoted sentence from the
@@ -283,6 +350,96 @@ export const DOCUMENT_DATE_MEANINGS: Record<DocumentDateKind, string> = {
   termination: 'Date the plan terminated',
 };
 
+/** Document-type vocabulary (v1.6.0, shared shape). The ONLY type
+ * names the app knows: the schema enum (schema/r5.schema.json), which
+ * is the vocabulary the classifier / ordering code already used, plus
+ * adoption agreement (plan-summary-rules.txt: prototype plans cite
+ * the master document and the Adoption Agreement together). Never
+ * coin a new type name — an unknown value is rejected by
+ * normalizeDocumentType, never silently accepted. */
+export const DOCUMENT_TYPES = [
+  'full plan document',
+  'amendment',
+  'restatement',
+  'SPD',
+  'AVR',
+  'CBA',
+  'minutes',
+  'adoption agreement',
+  'prototype plan document',
+  'other',
+] as const;
+
+export type DocumentType = (typeof DOCUMENT_TYPES)[number];
+
+/** Types that establish a document as a full plan document for N/A
+ * purposes (v1.5.0, P0-3): a full-document search for a provision
+ * proves absence only when the document is one of these. This list
+ * is the single source — ordering.js, scrape.js, and review.ts all
+ * read the same set (spelled out in each plain-JS twin). */
+export const FULL_DOCUMENT_TYPES: readonly string[] = [
+  'full plan document',
+  'restatement',
+  'adoption agreement',
+  'prototype plan document',
+];
+
+/** Normalize a document-type value to the vocabulary, or null when it
+ * is not a known type. Matching is case- and separator-insensitive
+ * ('Full Plan Document', 'full-plan-document' both read as
+ * 'full plan document'); an unknown string returns null, never a
+ * guessed type. */
+export function normalizeDocumentType(value: unknown): DocumentType | null {
+  if (value === null || value === undefined) return null;
+  const norm = String(value).toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+  for (const t of DOCUMENT_TYPES) {
+    if (t.toLowerCase() === norm) return t;
+  }
+  return null;
+}
+
+/** True when the type is one that establishes a full-document search
+ * (see FULL_DOCUMENT_TYPES). */
+export function isFullDocumentType(value: unknown): boolean {
+  const t = normalizeDocumentType(value);
+  return t !== null && (FULL_DOCUMENT_TYPES as readonly string[]).includes(t);
+}
+
+/** Materiality of an amendment's change (v1.6.0, plan-summary-rules.txt
+ * 2023-08-03: subsequent columns are amendments with significant
+ * changes; amendments with minor changes are summarized in footnotes).
+ * - 'significant': significantChange is true.
+ * - 'minor': minorChange is true, or significantChange is false, and
+ *   nothing contradicts it.
+ * - 'uncertain': the flags contradict each other (both true), or the
+ *   reviewer flagged the materiality as uncertain and has not
+ *   confirmed a classification. An uncertain amendment is NEVER
+ *   footnoted on a guess — it keeps a column and needs confirmation.
+ * - 'unknown': no flag says anything — the amendment keeps a column
+ *   (never dropped on unknown).
+ * - 'notAmendment': the document is not an amendment; materiality
+ *   does not apply. */
+export type AmendmentMateriality = 'significant' | 'minor' | 'uncertain' | 'unknown' | 'notAmendment';
+
+export function classifyAmendmentMateriality(col: {
+  documentType?: string | null;
+  minorChange?: boolean | null;
+  significantChange?: boolean | null;
+  materialityUncertain?: boolean | null;
+  materialityConfirmed?: boolean | null;
+} | null | undefined): AmendmentMateriality {
+  if (!col) return 'unknown';
+  if (normalizeDocumentType(col.documentType) !== 'amendment') return 'notAmendment';
+  const minor = col.minorChange === true;
+  const significant = col.significantChange === true;
+  const sigFalse = col.significantChange === false;
+  if (col.materialityUncertain === true && col.materialityConfirmed !== true) return 'uncertain';
+  if (minor && significant) return 'uncertain';
+  if (significant) return 'significant';
+  if (minor || sigFalse) return 'minor';
+  return 'unknown';
+}
+
 export interface DocumentColumn {
   documentName: string;
   documentType: string;
@@ -306,6 +463,42 @@ export interface DocumentColumn {
    * reach final publication until this is true; an explicit quoted
    * sentence needs no confirmation. Set in Review; never guessed. */
   readComplete?: boolean;
+  /** Whether the amendment's change is minor (v1.6.0). Preserved
+   * through the scraper into the column — runScraper must pass these
+   * through, never drop them (v0.10.0 audit: the footnote path was
+   * unreachable because runScraper rebuilt the columns without
+   * them). minorChange and significantChange are the reviewer's
+   * classification of the change; both null means unknown — the
+   * amendment keeps a column, never a guessed footnote. Both true is
+   * a contradiction: materiality is uncertain (see
+   * classifyAmendmentMateriality). */
+  minorChange?: boolean | null;
+  significantChange?: boolean | null;
+  /** True when the reviewer is unsure whether the amendment's change
+   * is minor or significant (v1.6.0). While true and unconfirmed the
+   * amendment keeps a column and final publication is blocked until
+   * the reviewer confirms a classification — never footnoted on a
+   * guess. */
+  materialityUncertain?: boolean;
+  /** True when the reviewer confirmed the minor/significant
+   * classification (v1.6.0). Clears materialityUncertain. */
+  materialityConfirmed?: boolean;
+  /** Short STE 100 summary of what a minor amendment changes
+   * (v1.6.0), typed once by the reviewer in the document editor and
+   * rendered verbatim in the footnote — never re-typed elsewhere
+   * (single-entry rule). Null means no summary recorded: the
+   * footnote names the document and its dates and says nothing about
+   * the change, never an invented summary. */
+  minorChangeSummary?: string | null;
+  /** Whether the document's provisions affect a separated vested
+   * employee (v1.6.0, plan-summary-rules.txt: provisions in effect
+   * before the five-year window are documented only if they affect
+   * one). Null means not established — the document is kept
+   * provisionally and needs confirmation. */
+  affectsSeparatedVested?: boolean | null;
+  /** Whether the document's provisions affect a majority owner in
+   * the plan population at DOPT (v1.6.0). Null means not established. */
+  affectsMajorityOwner?: boolean | null;
   /** Per-date model (v1.4.0, defect D): adoption, effective, execution,
    * freeze, and termination dates kept apart, each with value, meaning,
    * source, and confirmation. Absent on pre-v1.4.0 columns. The flat
@@ -477,6 +670,13 @@ export function normalizeR5Json(data: unknown): R5Json {
       phaseInPercent: c.phaseInPercent ?? null,
       phaseInAmount: c.phaseInAmount ?? null,
       phaseInNote: c.phaseInNote ?? null,
+      // v1.6.0 classification fields (minorChange, significantChange,
+      // materialityUncertain, materialityConfirmed, minorChangeSummary,
+      // affectsSeparatedVested, affectsMajorityOwner) pass through
+      // unchanged via the spread above when present, and stay absent
+      // when absent — like `dates` in v1.4.0, so pre-v1.6.0 data
+      // normalizes exactly as before. Null means unknown, never a
+      // guessed classification.
     };
     const dates = (c as DocumentColumn).dates;
     if (dates && typeof dates === 'object') {

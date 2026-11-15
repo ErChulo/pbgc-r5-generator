@@ -1003,3 +1003,107 @@ gate on a real case, office timings); merge registry;
 SPARR-invalidation scope; minor-amendment footnote unreachable from
 the app; early-service rendering differs by section. No production
 readiness declared.
+
+**Targeted remediation — BUILT 2026-11-15 (v0.11.0, schema v1.6.0):**
+PDF citation pages, document classification, minor-amendment
+footnotes, eligibility hours, plus integration of the three builder
+parts.
+- **Defect 1 — PDF citation pages (NEW P0).** `bindStep()` dropped
+  the page metadata from `R5Extract.extractFile()`, and
+  `runScraper()` passed dead fields and no page metadata, so the
+  scraper defaulted to page 1 or null. `PdfPageMetadata` is declared
+  in `types.ts`; `pipeline.js` `identifyProvisions()` takes kind +
+  pageMetadata, applies the verified `firstTextPage`, and nulls
+  unverified pages; `bindStep` stores `d.pageMetadata`;
+  `runScraper` passes kind + pageMetadata. A one-page PDF cites
+  page 1, a two-page PDF cites page 2 for §3.01 on page 2, a scan
+  PDF cites no page until you verify it. No schema change. Changed:
+  `types.ts`, `pipeline.js`, `pipeline.test.ts`,
+  `verify_pdf_pages.cjs`, `r5-generator.html`.
+- **Defect 2 — document classification (NEW P1).** The document
+  type came only from the filename classifier and was never
+  correctable. Schema v1.6.0 adds a 10-value type enum and optional
+  `DocumentColumn` fields (`minorChange`, `significantChange`,
+  `materialityUncertain`, `materialityConfirmed`,
+  `minorChangeSummary`, `affectsSeparatedVested`,
+  `affectsMajorityOwner`); `classifyAmendmentMateriality` in
+  `types.ts` with a twin in `ordering.js`; `reclassifyDocument` is
+  the ONE place a type change is made; `applyDocumentTypeChange`
+  re-derives N/A bases, invalidates the approvals the change
+  affects, and re-opens the case to draft; the HTML document editor
+  has a type select, minor/significant checkboxes, summary +
+  confirmation controls. Changed: `types.ts`, `ordering.js`,
+  `ordering.test.ts`, `review.ts`, `review.validation.test.ts`,
+  `schema/r5.schema.json`, `verify_reconciliation_e2e.cjs`,
+  `verify_e2e.cjs`, `r5-generator.html`.
+- **Defect 3 — minor-amendment footnotes (STILL_THERE P1).**
+  `runScraper` rebuilt `documentColumns` without
+  `minorChange` / `significantChange`, so the footnote path was
+  unreachable. Footnote documents are now removed from the columns
+  and rendered as numbered footnote paragraphs after "Other relevant
+  history…" — with your summary, or none. An amendment whose
+  materiality is uncertain keeps its column and blocks final until
+  you confirm it. Changed: `templateFill.js`,
+  `templateFill.test.ts`, `verify_e2e.cjs`, `r5-generator.html`.
+- **Defect 4 — eligibility hours (STILL_THERE P0).**
+  `hoursOfServiceMatch` required the literal words "hours of
+  service", so "with 1,000 hours" returned null and the hours
+  condition was silently dropped. Bare "N hours" now reads in
+  digits and words ("fifteen hundred hours", "1,000 or more
+  hours") with guards: a qualified reading wins, "N hours per
+  week/day/month" is a schedule never a threshold, word/digit
+  disagreement returns conflict, longer-number fragments are never
+  read. Fixture f26. Changed: `scrape.js`, `scrape.test.ts`,
+  `tests/fixtures/f26-eligibility-hours.txt` +
+  `.expected.json`.
+- **Ambiguous, not missing (assignment requirement 4) —
+  IMPLEMENTED, not a deviation.** The builder declined
+  unresolvable sentences so the item became missing, arguing a
+  single rule cannot emit merge-level ambiguous status. The
+  integrator found a contained, general merge-level change that
+  can: a rule test returns `{ declined: true, reason }`;
+  `scrapePlanText` records the first decline per field; at
+  assembly, a decline with no present value emits
+  `status: 'ambiguous'`, value null, the declined sentence as the
+  citation, and the reason in the note. A decline outranks a
+  document-search N/A but never outranks a present value from
+  another sentence. The 5 builder tests changed missing →
+  ambiguous, plus a "clean sentence wins over a declined one"
+  test. `scrape.test.ts` 122/122.
+- **Integration items (closed by the integrator).** (a) E04 now
+  expects page 1 through `bindStep` (legitimate correction — the
+  behaviour itself changed; the harness FileReader stub became a
+  delivering stub). (b) Version bump to v0.11.0 everywhere
+  (`R5_PRODUCT_VERSION`, test/harness pins, "What's new —
+  v0.11.0" body, footer/header labels). (c) Pipeline gaps: (i)
+  BPD/DOPT five-year historical filtering threaded through
+  `resolveOrdering` / `reconcileAllProvisions` (HTML
+  `orderingOptsFor()` guards against inheriting the demo's DOPT
+  on a fresh upload); (ii) `reconcileAllProvisions` returns
+  full-length provision arrays — footnote documents get their own
+  extraction records, no carry-forward in or out; (iii) `loadData`
+  preserves `state.docEdits` across re-scrapes (remapped to the
+  new column order; a new case drops all entries). (d) Build
+  marker: `ordering.js` line 1 already matched the build script's
+  expectation, so no script change was needed; the build passes
+  from a clean copy.
+Verified by the integrator on the built HTML: 583 tests pass;
+actuarial 103/103 (26 fixtures), precision/recall 1.000, dates
+57/57, citation text 103/103, 0 abstentions; E2E 453/453, E2E docx
+300/300; review mirror 109/109; PDF pages 85/85; reconciliation
+77/77; template fill 35/35 + 46/46 docx; missing items 60/60 +
+15/15 docx; rates 37/37; contribution 65/65; placement counts
+59/177/354/708 with 0 failures, 2,156 docx checks; a11y 10/10;
+recall St. Rose 39/15/7/0, Blond 41/19/1/0; build byte-identical on
+rebuild twice (SHA-256
+`094485c71b3af09b47e7d1eb8da42ddb549b8b590f44214fec0eb6bb0ebf2694`,
+1,305,093 bytes, 0 fetch, v0.11.0). Release classification: OFFICE
+ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION
+REQUIRED. Still open: office test (Edge file://, DOCX in Word,
+final gate on a real case, office timings); merge registry;
+SPARR-invalidation scope; early-service rendering differs by
+section; pre-existing local drift in the frozen `apps/r5-gui`
+reference files and `package-lock.json` /
+`packages/module-1-r5/package.json` vs the remote v0.10.0 blobs
+(NOT part of this release, NOT in the push list — needs a separate
+decision). No production readiness declared.

@@ -1,4 +1,4 @@
-# R5 Generator — Office checklist (v0.10.0)
+# R5 Generator — Office checklist (v0.11.0)
 
 Print this sheet. Tick each step as you do it. Write the result.
 Use it for the first office test of one case.
@@ -36,6 +36,11 @@ File used: `r5-generator.html` (version __________)
 - [ ] **9. Review every material provision and source citation.**
   Check each value against its citation (document, section, page,
   supporting text). Do not approve a value you did not check.
+  Check each PDF citation carries a real page: a one-page PDF cites
+  page 1, and a scan PDF cites no page until you verify it (the
+  final gate blocks an unverified PDF page). Check each document's
+  type in the document editor and correct it if the classifier got
+  it wrong — a minor amendment belongs in a footnote, not a column.
   For each document, tick **I read this document in full** in the
   document editor (Review step). An N/A that rests on a document
   search cannot reach final until you confirm you read that
@@ -54,7 +59,10 @@ File used: `r5-generator.html` (version __________)
 - [ ] **13. Check its content and layout.**
   Check the header (plan name and number, case number, dates),
   the rates cells, and the provisions tables (values, citations,
-  "same" cells, N/A cells). Note every error below.
+  "same" cells, N/A cells). Check any minor-amendment footnote
+  after "Other relevant history…" — it names the amendment and
+  its dates, and your summary when you wrote one. Note every
+  error below.
   Result: ____________________
 - [ ] **14. Test the final-publication gate.**
   Press **Generate final .docx**. The gate must block a case with

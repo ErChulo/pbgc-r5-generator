@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import nlp from 'compromise';
 import './scrape.js';
-import { runPipeline, normalizeField, extractConditions, verifyCitations, buildReconciliationInput, reconciliationKey, stableStringify, reconcileProvision, extractionFromRecord, reconcileAllProvisions, orderDocuments, resolveOrdering, hasDocumentedNaBasis, resolveNaBasis } from './pipeline.js';
+import { runPipeline, normalizeField, extractConditions, verifyCitations, buildReconciliationInput, reconciliationKey, stableStringify, reconcileProvision, extractionFromRecord, reconcileAllProvisions, orderDocuments, resolveOrdering, hasDocumentedNaBasis, resolveNaBasis, identifyProvisions, buildRecord, normalizePdfPageMetadata, pdfPagesVerified } from './pipeline.js';
 import { reconcileProvision as reconcileProvisionTs } from './review';
 
 const DOC_NAME = 'Riverbend Manufacturing Pension Plan (full plan document)';
@@ -403,6 +403,92 @@ describe('reconcileAllProvisions — D1/D2 amendment case (v0.9.0, P0-2)', () =>
   });
 });
 
+describe('reconcileAllProvisions — footnote-only documents (v0.11.0, P1 integration)', () => {
+  const PLAN_TEXT =
+    'Section 2.1 Normal Retirement Age means age 65.\n' +
+    'Section 5.01 Accrued Benefit. The Pension shall be equal to 1.5 percent of Average Monthly Compensation multiplied by years of Benefit Service, up to a maximum of 30 years.';
+  const MINOR_TEXT =
+    'Amendment No. 2. Effective Date: June 1, 2018. Section 2.1 Normal Retirement Age means age 65. The name of the Plan is changed. No benefit provision is changed.';
+  const COLUMNS = [
+    { documentName: 'Riverbend Plan', effectiveDate: '2011-01-01' },
+    { documentName: 'Minor Amend', effectiveDate: '2018-06-01' },
+  ];
+  function stubOrdering(ordered: number[], footnoteDocuments: any[], excluded: any[] = []) {
+    const saved = (globalThis as any).R5Ordering;
+    (globalThis as any).R5Ordering = {
+      orderDocuments: () => ({ ordered, needsConfirmation: false, reasons: [], excluded, footnoteDocuments }),
+    };
+    return saved;
+  }
+  function restoreOrdering(saved: any) {
+    if (saved === undefined) delete (globalThis as any).R5Ordering;
+    else (globalThis as any).R5Ordering = saved;
+  }
+
+  it('a footnote document keeps its OWN stated provision (never pads as missing)', () => {
+    const saved = stubOrdering([0], [{ index: 1, documentName: 'Minor Amend', reason: 'Minor amendment.' }]);
+    try {
+      const r1 = runPipeline(PLAN_TEXT, { documentName: COLUMNS[0].documentName, docIndex: 0, nlp, kind: 'text', effectiveDate: '2011-01-01' });
+      const r2 = runPipeline(MINOR_TEXT, { documentName: COLUMNS[1].documentName, docIndex: 1, nlp, kind: 'text', effectiveDate: '2018-06-01' });
+      const { provisions } = reconcileAllProvisions(['normalRetirementAgeService'], [r1.records, r2.records], COLUMNS);
+      const nra = provisions.normalRetirementAgeService;
+      expect(nra).toHaveLength(2);
+      expect(nra[1].status).toBe('present');
+      expect(nra[1].value).toBe('Age 65');
+      expect(nra[1].citation.document).toBe('Minor Amend');
+      expect(nra[1].carriedForward).toBeUndefined();
+    } finally { restoreOrdering(saved); }
+  });
+
+  it('a footnote document silent about a provision reads missing — no carry-forward into it', () => {
+    const saved = stubOrdering([0], [{ index: 1, documentName: 'Minor Amend', reason: 'Minor amendment.' }]);
+    try {
+      const r1 = runPipeline(PLAN_TEXT, { documentName: COLUMNS[0].documentName, docIndex: 0, nlp, kind: 'text', effectiveDate: '2011-01-01' });
+      const r2 = runPipeline(MINOR_TEXT, { documentName: COLUMNS[1].documentName, docIndex: 1, nlp, kind: 'text', effectiveDate: '2018-06-01' });
+      const { provisions } = reconcileAllProvisions(['accruedBenefitFormula'], [r1.records, r2.records], COLUMNS);
+      const f = provisions.accruedBenefitFormula;
+      expect(f).toHaveLength(2);
+      expect(f[0].status).toBe('present');
+      expect(f[1].status).toBe('missing');
+      expect(f[1].carriedForward).toBeUndefined();
+    } finally { restoreOrdering(saved); }
+  });
+
+  it('an excluded (non-footnote) document outside the order keeps a synthetic missing', () => {
+    const saved = stubOrdering([0], [], [{ index: 1, documentName: 'SPD', reason: 'Non-governing.' }]);
+    try {
+      const r1 = runPipeline(PLAN_TEXT, { documentName: COLUMNS[0].documentName, docIndex: 0, nlp, kind: 'text', effectiveDate: '2011-01-01' });
+      const { provisions } = reconcileAllProvisions(['normalRetirementAgeService'], [r1.records, []], COLUMNS);
+      const nra = provisions.normalRetirementAgeService;
+      expect(nra).toHaveLength(2);
+      expect(nra[1].status).toBe('missing');
+      expect(nra[1].value).toBeNull();
+    } finally { restoreOrdering(saved); }
+  });
+
+  it('resolveOrdering forwards ordering opts (BPD/DOPT) to the ordering helper', () => {
+    const saved = (globalThis as any).R5Ordering;
+    let seen: any = null;
+    try {
+      (globalThis as any).R5Ordering = {
+        orderDocuments: (_cols: any, opts: any) => { seen = opts; return { ordered: [0, 1], needsConfirmation: false, reasons: [], excluded: [], footnoteDocuments: [] }; },
+      };
+      resolveOrdering(COLUMNS, { bpd: '2020-01-01', dopt: '2025-06-30' });
+      expect(seen).toEqual({ bpd: '2020-01-01', dopt: '2025-06-30' });
+      // And reconcileAllProvisions threads orderingOpts through when
+      // there is no confirmed order.
+      const r1 = runPipeline(PLAN_TEXT, { documentName: COLUMNS[0].documentName, docIndex: 0, nlp, kind: 'text', effectiveDate: '2011-01-01' });
+      const r2 = runPipeline(MINOR_TEXT, { documentName: COLUMNS[1].documentName, docIndex: 1, nlp, kind: 'text', effectiveDate: '2018-06-01' });
+      seen = null;
+      reconcileAllProvisions(['normalRetirementAgeService'], [r1.records, r2.records], COLUMNS, { orderingOpts: { bpd: '2020-01-01', dopt: '2025-06-30' } });
+      expect(seen).toEqual({ bpd: '2020-01-01', dopt: '2025-06-30' });
+    } finally {
+      if (saved === undefined) delete (globalThis as any).R5Ordering;
+      else (globalThis as any).R5Ordering = saved;
+    }
+  });
+});
+
 describe('orderDocuments — effective-date order (v0.9.0, P0-2)', () => {
   it('orders by effective date, oldest first, with no confirmation when already ordered', () => {
     const r = orderDocuments([
@@ -535,5 +621,115 @@ describe('hasDocumentedNaBasis — N/A needs a documented basis (v0.9.0, P0-2)',
       if (saved === undefined) delete (globalThis as any).R5Ordering;
       else (globalThis as any).R5Ordering = saved;
     }
+  });
+});
+
+describe('PDF page metadata — verified pages reach the citation, unverified pages stay null (v0.11.0, P0)', () => {
+  const NRA_TEXT = 'Section 3.01 Normal Retirement Age is age 65.';
+  const TWO_PAGE_TEXT =
+    'Section 2.1 Normal Retirement Age is age 65.\n\f\nSection 5.01 Normal Retirement Pension. The monthly Pension payable for life shall be equal to 1.5% of Average Monthly Compensation multiplied by Years of Service.';
+  const VERIFIED_1PP = {
+    firstTextPage: 1, pageNumbering: 'object', pageVerified: true,
+    pageTexts: [{ page: 1, verified: true, text: NRA_TEXT }],
+  };
+  const SCAN = {
+    firstTextPage: 1, pageNumbering: 'scan', pageVerified: false,
+    pageTexts: [{ page: 1, verified: false, text: NRA_TEXT }],
+  };
+  const PDF_OPTS = { documentName: 'Fictional Plan.pdf', docIndex: 0, nlp, kind: 'pdf' };
+
+  it('REGRESSION: a verified one-page PDF containing Section 3.01 cites page 1, not null', () => {
+    const found = identifyProvisions(NRA_TEXT, { ...PDF_OPTS, pageMetadata: VERIFIED_1PP });
+    const p = found.provisions.normalRetirementAgeService;
+    expect(p.status).toBe('present');
+    expect(p.value).toBe('Age 65');
+    expect(p.citation.section).toBe('3.01');
+    expect(p.citation.page).toBe(1);
+    // The same citation through buildRecord and citation verification.
+    const rec = buildRecord('normalRetirementAgeService', p, { docIndex: 0 });
+    expect(rec.citation.page).toBe(1);
+    expect(rec.citation.section).toBe('3.01');
+    expect(verifyCitations([rec], { kind: 'pdf' }).ok).toBe(true);
+  });
+
+  it('a verified multi-page PDF counts from firstTextPage, not from 1', () => {
+    const meta = {
+      firstTextPage: 3, pageNumbering: 'object', pageVerified: true,
+      pageTexts: [
+        { page: 3, verified: true, text: 'Section 2.1 Normal Retirement Age is age 65.' },
+        { page: 4, verified: true, text: 'Section 5.01 Normal Retirement Pension.' },
+      ],
+    };
+    const found = identifyProvisions(TWO_PAGE_TEXT, { ...PDF_OPTS, pageMetadata: meta });
+    expect(found.provisions.normalRetirementAgeService.citation.page).toBe(3);
+    expect(found.provisions.accruedBenefitFormula.citation.page).toBe(4);
+  });
+
+  it('an unverified scan never yields a verified-looking page: page is null', () => {
+    const found = identifyProvisions(NRA_TEXT, { ...PDF_OPTS, pageMetadata: SCAN });
+    expect(found.provisions.normalRetirementAgeService.citation.page).toBeNull();
+    const rec = buildRecord('normalRetirementAgeService', found.provisions.normalRetirementAgeService, { docIndex: 0 });
+    expect(rec.citation.page).toBeNull();
+    const v = verifyCitations([rec], { kind: 'pdf' });
+    expect(v.ok).toBe(false);
+    expect(v.issues[0].issues).toContain('page missing for PDF');
+  });
+
+  it('stream-order and unknown numbering also stay null — never an estimated page', () => {
+    for (const numbering of ['stream-order', 'unknown']) {
+      const found = identifyProvisions(TWO_PAGE_TEXT, {
+        ...PDF_OPTS,
+        pageMetadata: { firstTextPage: 1, pageNumbering: numbering, pageVerified: false, pageTexts: null },
+      });
+      expect(found.provisions.normalRetirementAgeService.citation.page).toBeNull();
+      expect(found.provisions.accruedBenefitFormula.citation.page).toBeNull();
+    }
+  });
+
+  it('no metadata at all fails closed: a PDF citation page is null', () => {
+    const found = identifyProvisions(NRA_TEXT, PDF_OPTS);
+    expect(found.provisions.normalRetirementAgeService.citation.page).toBeNull();
+  });
+
+  it('a flagged-verified scan is NOT trusted: numbering and flag must agree', () => {
+    expect(pdfPagesVerified({ firstTextPage: 1, pageNumbering: 'scan', pageVerified: true, pageTexts: null })).toBe(false);
+    expect(pdfPagesVerified({ firstTextPage: 1, pageNumbering: 'object', pageVerified: false, pageTexts: null })).toBe(false);
+    expect(pdfPagesVerified({ firstTextPage: 1, pageNumbering: 'object', pageVerified: true, pageTexts: null })).toBe(true);
+    expect(pdfPagesVerified(null)).toBe(false);
+    expect(normalizePdfPageMetadata(null)).toBeNull();
+    expect(normalizePdfPageMetadata({ firstTextPage: 0, pageNumbering: 'object', pageVerified: true, pageTexts: null }).firstTextPage).toBeNull();
+    expect(normalizePdfPageMetadata({ firstTextPage: 2, pageNumbering: 'bogus', pageVerified: true, pageTexts: null }).pageNumbering).toBeNull();
+  });
+
+  it('non-PDF text has no pages even with metadata supplied', () => {
+    const found = identifyProvisions(NRA_TEXT, { ...PDF_OPTS, kind: 'text', pageMetadata: VERIFIED_1PP });
+    expect(found.provisions.normalRetirementAgeService.citation.page).toBeNull();
+  });
+
+  it('the verified page survives reconciliation, including a carried-forward amendment', () => {
+    const d1 = runPipeline(NRA_TEXT, {
+      documentName: 'Fictional Plan.pdf', docIndex: 0, nlp, kind: 'pdf',
+      pageMetadata: VERIFIED_1PP, effectiveDate: '2011-01-01',
+    });
+    const d2 = runPipeline('Section 1.1 This amendment changes nothing about retirement age.', {
+      documentName: 'Amendment.pdf', docIndex: 1, nlp, kind: 'text', effectiveDate: '2015-01-01',
+    });
+    const out = reconcileAllProvisions(
+      ['normalRetirementAgeService'],
+      [d1.records, d2.records],
+      [
+        { documentName: 'Fictional Plan.pdf', effectiveDate: '2011-01-01' },
+        { documentName: 'Amendment.pdf', effectiveDate: '2015-01-01' },
+      ],
+    );
+    const answers = out.provisions.normalRetirementAgeService;
+    expect(answers).toHaveLength(2);
+    expect(answers[0].citation.page).toBe(1);
+    expect(answers[0].citation.section).toBe('3.01');
+    // D2 is silent: the governing rule carries forward with D1's own citation — page 1 included.
+    expect(answers[1].status).toBe('present');
+    expect(answers[1].citation.page).toBe(1);
+    expect(answers[1].citation.section).toBe('3.01');
+    expect(answers[1].carriedForward.fromDocumentIndex).toBe(0);
   });
 });

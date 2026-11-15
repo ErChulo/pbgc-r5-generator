@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
   fillTemplate, fillDocumentXml, formatPhaseIn, adoptionDateForDoc,
-  originalPlanEffectiveDateForDoc,
+  originalPlanEffectiveDateForDoc, minorAmendmentFootnoteText, effectiveFillData,
   templateCellMap, TEMPLATE_CELL_MAP, TEMPLATE_SHELL_SHA256,
 } from './templateFill.js';
 import { readZip } from './extract.js';
@@ -523,7 +523,7 @@ describe('template fill on the real shell bytes', () => {
   });
 });
 
-describe('schema v1.5.0', () => {
+describe('schema v1.6.0', () => {
   it('the demo validates', () => {
     expect(validateR5Json(DEMO_R5_JSON).valid).toBe(true);
   });
@@ -550,9 +550,89 @@ describe('schema v1.5.0', () => {
     d.documentColumns[1].phaseInNote = 'after 5 yrs service';
     expect(validateR5Json(d).valid).toBe(true);
   });
-  it('the schema title is v1.5.0', async () => {
+  it('the schema title is v1.6.0', async () => {
     const schema = JSON.parse(readFileSync(path.join(HERE, '..', '..', '..', 'schema', 'r5.schema.json'), 'utf-8'));
-    expect(schema.title).toContain('v1.5.0');
+    expect(schema.title).toContain('v1.6.0');
+  });
+  it('the new classification fields validate; an unknown document type is rejected', () => {
+    const d = demoData();
+    d.documentColumns[1].minorChange = true;
+    d.documentColumns[1].significantChange = false;
+    d.documentColumns[1].materialityUncertain = false;
+    d.documentColumns[1].materialityConfirmed = true;
+    d.documentColumns[1].minorChangeSummary = 'Plan name changed; no benefit change.';
+    d.documentColumns[1].affectsSeparatedVested = false;
+    d.documentColumns[1].affectsMajorityOwner = true;
+    expect(validateR5Json(d).valid).toBe(true);
+    const bad = demoData();
+    bad.documentColumns[1].documentType = 'plan document';
+    expect(validateR5Json(bad).valid).toBe(false);
+  });
+});
+
+describe('minor-amendment footnotes (v0.11.0, P1)', () => {
+  function footnoteDeps() {
+    return {
+      ...deps,
+      footnoteDocuments: [
+        {
+          index: 1, documentName: 'Amendment No. 1 — Freeze of Benefit Accruals',
+          effectiveDate: '2020-01-01', adoptionDate: '2019-11-01',
+          minorChangeSummary: 'Plan name changed; no benefit change.',
+          imageViewerDocumentNumbers: ['SYN-DOC-002'],
+          reason: 'Minor amendment — recorded in a footnote per plan-summary-rules.txt, not as a column.',
+        },
+      ],
+    };
+  }
+  it('a minor amendment appears in a footnote, not a column, and governing provisions stay', () => {
+    const d = demoData();
+    const xml = fillDocumentXml(syntheticShellXml(), d, footnoteDeps(), {});
+    const tables = readTables(xml);
+    // Only D1 and D3 keep columns: D3 shifts into the D2 slot.
+    expect(tables[2][1][1]).toContain('Effective Date: 2011-01-01');
+    expect(tables[2][1][2]).toContain('Effective Date: 2023-01-01');
+    expect(tables[2][1][3]).toBe('');
+    // The governing accrual factor is unchanged in its column. The
+    // restatement is now the 2nd column, so its citation code is D2
+    // (the code follows the column, not the original document number).
+    expect(tables[2][29][1]).toBe('1.5% per yr benefit svc\nD1 §5.1 p9');
+    expect(tables[2][29][2]).toBe('2.0% per yr benefit svc\nD2 §2 p2');
+    // The footnote names the amendment, its dates, and its summary.
+    const paras = bodyParas(xml);
+    const note = paras.find((p) => p.indexOf('Footnote 1') === 0);
+    expect(note).toContain('Amendment No. 1 — Freeze of Benefit Accruals');
+    expect(note).toContain('effective 2020-01-01');
+    expect(note).toContain('Plan name changed; no benefit change.');
+    expect(note).toContain('SYN-DOC-002');
+    // The shell history placeholder is still there, untouched.
+    expect(paras).toContain('Other relevant history of the plan could be placed here.');
+  });
+  it('a footnote without a summary says so — never an invented summary', () => {
+    const d = demoData();
+    const noSummary = { ...footnoteDeps(), footnoteDocuments: [{ index: 1, documentName: 'Amendment No. 1 — Freeze of Benefit Accruals', effectiveDate: '2020-01-01', adoptionDate: null, minorChangeSummary: null, imageViewerDocumentNumbers: [], reason: '' }] };
+    const paras = bodyParas(fillDocumentXml(syntheticShellXml(), d, noSummary, {}));
+    expect(paras.find((p) => p.indexOf('Footnote 1') === 0)).toContain('No summary of the change recorded.');
+  });
+  it('with no footnote list every column fills exactly as before', () => {
+    const tables = readTables(filledDocXml(demoData()));
+    expect(tables[2][1][2]).toBe('Effective Date: 2020-01-01\nPhase-In: 100%');
+    expect(bodyParas(filledDocXml(demoData())).some((p) => p.indexOf('Footnote') === 0)).toBe(false);
+  });
+  it('effectiveFillData remaps answers and same-marks to the kept columns', () => {
+    const d = demoData();
+    const r = effectiveFillData(d, footnoteDeps().footnoteDocuments, { 'accrualFactor:2': true });
+    expect(r.data.documentColumns.map((c) => c.documentName)).toEqual([
+      'Riverbend Manufacturing Pension Plan (full plan document)',
+      'Restatement of the Riverbend Manufacturing Pension Plan',
+    ]);
+    expect(r.data.provisions.accrualFactor.map((a) => a.value)).toEqual(['1.5% per yr benefit svc', '2.0% per yr benefit svc']);
+    expect(r.sameMarks).toEqual({ 'accrualFactor:1': true });
+    expect(r.removed).toEqual([1]);
+  });
+  it('minorAmendmentFootnoteText is rendering only: it never invents a summary', () => {
+    expect(minorAmendmentFootnoteText(null)).toBe('');
+    expect(minorAmendmentFootnoteText({ documentName: 'Amendment No. 2', effectiveDate: null, adoptionDate: null, minorChangeSummary: '', imageViewerDocumentNumbers: [] })).toContain('No summary of the change recorded.');
   });
 });
 

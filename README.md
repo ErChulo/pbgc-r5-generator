@@ -31,11 +31,16 @@ Arial — no font is downloaded). Double-click it to open it; it works offline.
 9. Review every material provision and source citation. For each
    document, tick **I read this document in full** in the document
    editor — an N/A that rests on a document search cannot reach
-   final until you confirm you read that document in full.
+   final until you confirm you read that document in full. Check
+   each PDF citation carries a real page (a scan PDF cites no page
+   until you verify it), and correct any document type the
+   classifier got wrong in the document editor — a minor amendment
+   belongs in a footnote, not a column.
 10. Correct unresolved or unsupported results.
 11. Generate a draft R5.
 12. Open the DOCX in Microsoft Word.
-13. Check its content and layout.
+13. Check its content and layout — including any minor-amendment
+    footnote after "Other relevant history…".
 14. Test the final-publication gate. Try it with an N/A from a
     document you have not confirmed read in full: the gate must
     refuse it, and must pass once you tick the box.
@@ -296,6 +301,33 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.11.0 — Targeted remediation (2026-11-15): PDF citation pages,
+document classification, minor-amendment footnotes, eligibility
+hours. (1) PDF citations now carry the verified page: a one-page
+PDF cites page 1 from the page tree, a two-page PDF cites page 2
+for §3.01 on page 2, and a scan PDF cites no page until you verify
+it. (2) Document types are correctable in Review (10-type
+vocabulary, one place a type change is made); a correction re-derives
+N/A bases, invalidates the approvals it affects, and re-opens the
+case to draft. (3) Minor amendments go in footnotes after "Other
+relevant history…", not columns — with your summary, or none; an
+uncertain amendment keeps its column and blocks final until you
+confirm it. (4) Eligibility reads bare "1,000 hours" (digits and
+words, "fifteen hundred hours", "1,000 or more hours"); a schedule
+("30 hours per week") is never a threshold, and a sentence whose
+numbers disagree reads ambiguous, never missing and never a partial
+value. Integration: E04 now expects page 1 through bindStep; the
+five-year historical filter applies when BPD/DOPT are known;
+footnote documents keep their own stated provisions; a re-scrape
+keeps the audit log. Schema v1.6.0. Release classification: OFFICE
+ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION
+REQUIRED. Verified: 583 tests pass; actuarial suite 103/103
+(26 fixtures), precision 1.000, recall 1.000, 0 abstentions;
+E2E 453/453, E2E docx 300/300; recall St. Rose 39/15/7/0, Blond
+41/19/1/0. Still open: office test (Edge file:// load, DOCX in
+Word, final gate on a real case), merge registry,
+SPARR-invalidation scope. Full detail:
+`docs/RELEASE_NOTES_v0.11.0.md`.
 v0.10.0 — Final corrective actions (2026-11-15): six defects from
 the latest main at audited v0.9.0. (1) NRA anniversary-basis reading
 ("age 65 or 5th anniversary of participation, if later") reads the

@@ -1,4 +1,7 @@
 /* Document ordering for the R5 Plan Summary (v0.9.0, P1-1).
+ * v0.11.0: + P1 document classification + P1 minor amendments.
+ * (The first line above is the build script's region marker —
+ * scripts/build_single_file.py matches it exactly. Do not change it.)
  *
  * Pure function: which documents belong in the R5, in what order.
  * Applies plan-summary-rules.txt (2023-08-03):
@@ -25,6 +28,8 @@
  * Columns carry (all optional except the name):
  *   documentName, documentType, effectiveDate, adoptionDate,
  *   significantChange (true/false/null), minorChange (true/false),
+ *   materialityUncertain (true/false), materialityConfirmed
+ *   (true/false), minorChangeSummary (short STE 100 text or null),
  *   affectsSeparatedVested (true/false/null),
  *   affectsMajorityOwner (true/false/null),
  *   dates (v1.4.0 per-date model; dates.effective.conflict names a
@@ -32,12 +37,141 @@
  * opts: { bpd, dopt, includeNonGoverning } — bpd/dopt (ISO dates)
  * set the five-year window; includeNonGoverning is a list of column
  * indices or document names to include despite a non-governing type.
+ *
+ * Document-type vocabulary (v0.11.0, schema v1.6.0): the ONLY type
+ * names are DOCUMENT_TYPES below — the schema enum, i.e. the
+ * vocabulary the classifier / ordering code already knew, plus
+ * adoption agreement. No new type name is coined here. Use
+ * normalizeDocumentType to read a type, never a second spelling.
+ * reclassifyDocument is the ONE place a type change is made: it
+ * validates the new type, recomputes the ordering, and returns the
+ * audit entry — the caller (review.ts applyDocumentTypeChange, the
+ * app's save handler) invalidates approvals from its result.
  */
 (function () {
   'use strict';
 
+  var DOCUMENT_TYPES = ['full plan document', 'amendment', 'restatement', 'SPD', 'AVR', 'CBA', 'minutes', 'adoption agreement', 'prototype plan document', 'other'];
   var FULL_TYPES = ['fullplandocument', 'restatement', 'adoptionagreement', 'prototypeplandocument'];
   var NON_GOVERNING_TYPES = ['spd', 'avr', 'cba', 'minutes', 'other'];
+
+  function normType(t) {
+    if (t === null || t === undefined) return null;
+    return String(t).toLowerCase().replace(/[\s_-]+/g, '');
+  }
+
+  /* Normalize a document-type value to the vocabulary, or null when
+   * it is not a known type. Matching is case- and separator-
+   * insensitive; an unknown string returns null, never a guessed
+   * type. Plain-JS twin of types.ts normalizeDocumentType. */
+  function normalizeDocumentType(value) {
+    if (value === null || value === undefined) return null;
+    var norm = String(value).toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+    for (var i = 0; i < DOCUMENT_TYPES.length; i++) {
+      if (DOCUMENT_TYPES[i].toLowerCase() === norm) return DOCUMENT_TYPES[i];
+    }
+    return null;
+  }
+
+  /* True when the type establishes a full-document search (v1.5.0,
+   * P0-3): full plan document, restatement, adoption agreement,
+   * prototype plan document. Twin of types.ts isFullDocumentType. */
+  function isFullDocumentType(value) {
+    return FULL_TYPES.indexOf(normType(value)) >= 0;
+  }
+
+  /* Materiality of an amendment's change (v0.11.0, plan-summary-
+   * rules.txt: subsequent columns are amendments with significant
+   * changes; minor changes go in footnotes). Returns 'significant',
+   * 'minor', 'uncertain', 'unknown', or 'notAmendment'. An uncertain
+   * amendment — contradictory flags (minor AND significant), or the
+   * reviewer flagged the materiality uncertain without confirming a
+   * classification — is NEVER footnoted on a guess. Twin of
+   * types.ts classifyAmendmentMateriality. */
+  function classifyAmendmentMateriality(col) {
+    if (!col) return 'unknown';
+    if (normalizeDocumentType(col.documentType) !== 'amendment') return 'notAmendment';
+    var minor = col.minorChange === true;
+    var significant = col.significantChange === true;
+    var sigFalse = col.significantChange === false;
+    if (col.materialityUncertain === true && col.materialityConfirmed !== true) return 'uncertain';
+    if (minor && significant) return 'uncertain';
+    if (significant) return 'significant';
+    if (minor || sigFalse) return 'minor';
+    return 'unknown';
+  }
+
+  /* Footnote text for one minor amendment (v0.11.0). Names the
+   * document, its effective / adoption dates, and the reviewer's
+   * summary when one was recorded. When no summary was recorded the
+   * footnote says so — never an invented summary, never a claim
+   * about which provisions changed. */
+  function minorAmendmentFootnoteText(entry) {
+    if (!entry) return '';
+    var parts = ['Minor amendment: ' + (entry.documentName || 'Unnamed document')];
+    if (entry.effectiveDate) parts.push('effective ' + entry.effectiveDate);
+    if (entry.adoptionDate) parts.push('adopted ' + entry.adoptionDate);
+    var text = parts.join(', ') + '.';
+    if (entry.minorChangeSummary && String(entry.minorChangeSummary).trim() !== '') {
+      text += ' ' + String(entry.minorChangeSummary).trim();
+    } else {
+      text += ' No summary of the change recorded.';
+    }
+    if (entry.imageViewerDocumentNumbers && entry.imageViewerDocumentNumbers.length) {
+      text += ' (Image Viewer: ' + entry.imageViewerDocumentNumbers.join(', ') + ')';
+    }
+    return text;
+  }
+
+  /* Reclassify one document's type (v0.11.0, P1 document
+   * classification). The ONE place a type change is made: the new
+   * type must be in the vocabulary (an unknown name is refused, never
+   * coined or silently accepted), the ordering is recomputed on the
+   * new columns, and the audit entry records old type, new type, and
+   * what the recomputation changed (ordered / footnote / excluded
+   * lists). Returns { columns, changed, oldType, newType, orderResult,
+   * auditEntry } or { error } when the type or index is not usable.
+   * The caller invalidates approvals from this result (review.ts
+   * applyDocumentTypeChange) and re-runs the scraper for the full
+   * governing-provision recalculation — the ordering result alone
+   * cannot recompute provision lifecycles, which need the extraction
+   * records (see the integrator note in the v0.11.0 report). */
+  function reclassifyDocument(columns, docIndex, newType, opts) {
+    var cols = Array.isArray(columns) ? columns : [];
+    if (typeof docIndex !== 'number' || docIndex < 0 || docIndex >= cols.length) {
+      return { error: 'No document at index ' + docIndex + ' — nothing reclassified.' };
+    }
+    var normalized = normalizeDocumentType(newType);
+    if (normalized === null) {
+      return { error: 'Unknown document type "' + String(newType) + '" — use one of: ' + DOCUMENT_TYPES.join(', ') + '.' };
+    }
+    var oldCol = cols[docIndex] || {};
+    var oldType = oldCol.documentType || null;
+    var before = orderDocuments(cols, opts);    var next = cols.map(function (c, i) {
+      if (i !== docIndex) return c;
+      var copy = {};
+      Object.keys(c || {}).forEach(function (k) { copy[k] = c[k]; });
+      copy.documentType = normalized;
+      return copy;
+    });
+    var after = orderDocuments(next, opts);
+    /* A case-only spelling difference is not a change. */
+    var changed = normalizeDocumentType(oldType) !== normalized;
+    var auditEntry = {
+      docIndex: docIndex,
+      documentName: oldCol.documentName || ('D' + (docIndex + 1)),
+      field: 'documentType',
+      from: oldType,
+      to: normalized,
+      orderedBefore: before.ordered.slice(),
+      orderedAfter: after.ordered.slice(),
+      footnoteBefore: before.footnoteDocuments.map(function (f) { return f.documentName; }),
+      footnoteAfter: after.footnoteDocuments.map(function (f) { return f.documentName; }),
+      excludedBefore: before.excluded.map(function (e) { return e.documentName; }),
+      excludedAfter: after.excluded.map(function (e) { return e.documentName; }),
+    };
+    return { columns: next, changed: changed, oldType: oldType, newType: normalized, orderResult: after, auditEntry: auditEntry };
+  }
 
   function normType(t) {
     if (t === null || t === undefined) return null;
@@ -154,8 +288,7 @@
         index: i, col: col || {}, name: nameOf(col, i), kind: kind, type: type,
         effective: effectiveOf(col), adoption: adoptionOf(col),
         conflict: effectiveConflictOf(col),
-        minor: (col && col.minorChange === true) || (col && col.significantChange === false),
-        significant: (col && col.significantChange === true),
+        materiality: classifyAmendmentMateriality(col),
         affectsVested: (col && col.affectsSeparatedVested === true) ? true : ((col && col.affectsSeparatedVested === false) ? false : null),
         affectsOwner: (col && col.affectsMajorityOwner === true) ? true : ((col && col.affectsMajorityOwner === false) ? false : null),
       };
@@ -169,9 +302,28 @@
         excluded.push({ index: it.index, documentName: it.name, reason: 'Non-governing document (' + (it.type || 'unknown type') + ') — included only as needed to clarify provisions or establish dates.' });
         return;
       }
-      if (it.kind === 'amendment' && it.minor && !it.significant) {
-        footnoteDocuments.push({ index: it.index, documentName: it.name, reason: 'Minor amendment — recorded in a footnote per plan-summary-rules.txt, not as a column.' });
+      /* Minor amendments go to footnotes, not columns — but ONLY
+       * when the materiality is established minor. An amendment
+       * whose materiality is uncertain (contradictory flags, or the
+       * reviewer flagged it uncertain without confirming) keeps its
+       * column and requires confirmation: it is never footnoted on
+       * a guess, and never dropped. An amendment of unknown
+       * materiality likewise keeps its column. */
+      if (it.kind === 'amendment' && it.materiality === 'minor') {
+        var src = it.col || {};
+        footnoteDocuments.push({
+          index: it.index, documentName: it.name,
+          effectiveDate: (src.effectiveDate || null),
+          adoptionDate: (src.adoptionDate || null),
+          minorChangeSummary: (src.minorChangeSummary || null),
+          imageViewerDocumentNumbers: (src.imageViewerDocumentNumbers || []),
+          reason: 'Minor amendment — recorded in a footnote per plan-summary-rules.txt, not as a column.',
+        });
         return;
+      }
+      if (it.kind === 'amendment' && it.materiality === 'uncertain') {
+        needsConfirmation = true;
+        reasons.push(it.name + ' is an amendment whose materiality is uncertain — confirm whether the change is minor (footnote) or significant (column) before it can be placed.');
       }
       kept.push(it);
     });
@@ -303,7 +455,14 @@
     return { ordered: ordered, needsConfirmation: needsConfirmation, reasons: reasons, excluded: excluded, footnoteDocuments: footnoteDocuments };
   }
 
-  var api = { orderDocuments: orderDocuments, hasDocumentedNaBasis: hasDocumentedNaBasis };
+  var api = {
+    orderDocuments: orderDocuments, hasDocumentedNaBasis: hasDocumentedNaBasis,
+    DOCUMENT_TYPES: DOCUMENT_TYPES, normalizeDocumentType: normalizeDocumentType,
+    isFullDocumentType: isFullDocumentType,
+    classifyAmendmentMateriality: classifyAmendmentMateriality,
+    minorAmendmentFootnoteText: minorAmendmentFootnoteText,
+    reclassifyDocument: reclassifyDocument,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.R5Ordering = api;
 })();

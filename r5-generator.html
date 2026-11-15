@@ -110,7 +110,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.10.0 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.11.0 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -458,8 +458,9 @@ function compNumbers(nlp, sentenceText) {
 // picked: the conflict is for the human.
 
 // One number token: digits, a number-word, a tens+units compound
-// ("twenty-one"), or a hundreds/thousands phrase ("one thousand").
-var NUMBER_TOKEN = '(?:\\d[\\d,]*(?:\\.\\d+)?|(?:one|two|three|four|five|six|seven|eight|nine)\\s+(?:hundred|thousand)|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)';
+// ("twenty-one"), or a hundreds/thousands phrase ("one thousand",
+// "fifteen hundred").
+var NUMBER_TOKEN = '(?:\\d[\\d,]*(?:\\.\\d+)?|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\\s+(?:hundred|thousand)|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)';
 
 // Years of service, in any of the three number forms, with any service
 // qualifier ("eligibility", "participation", "credited", "vesting",
@@ -480,10 +481,18 @@ function yearsOfServiceMatch(text, qualifier) {
   var re = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*(\\d+)\\s*\\)\\s*)?(?:or more\\s+)?years?\\s+of\\s+' + kind, 'i');
   var m = String(text || '').match(re);
   if (!m) return null;
+  // A match that is only the tail of a longer written number ("five
+  // hundred" in "one thousand five hundred years of service") is a
+  // fragment, never a reading: the number cannot be reconstructed, so
+  // the match reports a conflict instead of a wrong value.
+  var before = String(text || '').slice(0, m.index).replace(/\s+$/, '');
+  if (new RegExp('(' + NUMBER_TOKEN + ')\\s*$', 'i').test(before)) {
+    return { value: null, conflict: true, index: m.index, end: m.index + m[0].length };
+  }
   var word = numWord(m[1]);
   var digits = m[2] !== undefined ? parseInt(m[2], 10) : null;
   if (word === null) return digits === null ? null : { value: digits, index: m.index, end: m.index + m[0].length };
-  if (digits !== null && digits !== word) return null;
+  if (digits !== null && digits !== word) return { value: null, conflict: true, index: m.index, end: m.index + m[0].length };
   return { value: word, index: m.index, end: m.index + m[0].length };
 }
 function yearsOfServiceValue(text, qualifier) {
@@ -495,13 +504,101 @@ function yearsOfServiceValue(text, qualifier) {
 // Hours", "five hundred Hours". The PLURAL "Hours" is required: a
 // singular "one (1) Hour of Service" is a de minimis threshold, not
 // the crediting rule.
+//
+// The "of service" qualifier is required only when it is there to be
+// read: eligibility sentences routinely leave it off ("completing one
+// (1) Year of Eligibility Service with 1,000 hours"), where the
+// service context is the sentence itself — a bare "N hours" is still
+// Hours of Service, in digits ("1,000", "1000", "1,000 or more") or
+// in words ("one thousand", "fifteen hundred", with or without
+// parenthetical digits). Two guards keep the bare form honest:
+//   - a qualified ("of service") reading anywhere in the text wins
+//     over a bare one, so a schedule ("40 hours per week") never
+//     beats the threshold ("1,000 Hours of Service");
+//   - a bare "N hours per week/day/month" (or "N hours a week/day")
+//     is a work schedule, not a threshold, and is never read.
+// A word/digit disagreement ("five (6) Hours") is a conflict, never
+// a pick: the match reports {value: null, conflict: true},
+// mirroring yearsOfServiceMatch. A word-form match that is only the
+// tail of a longer written number ("five hundred" in "one thousand
+// five hundred hours") is a fragment, never a reading.
 function hoursOfServiceMatch(text) {
   var low = String(text || '').toLowerCase();
-  var m = low.match(/\(?\s*([\d,]+)\s*\)?\s+hours of service/);
-  if (m) return { value: parseFloat(m[1].replace(/,/g, '')), index: m.index, end: m.index + m[0].length };
-  var w = low.match(new RegExp('(' + NUMBER_TOKEN + ')\\s+hours of service'));
-  if (w) { var n = numWord(w[1]); if (n !== null) return { value: n, index: w.index, end: w.index + w[0].length }; }
-  return null;
+  var cands = [];
+  // Digits first: "1,000 Hours of Service", "(1,000) Hours",
+  // "1,000 hours", "1,000 or more hours".
+  var re = /\(?\s*([\d,]+)\s*\)?\s+(?:or more\s+)?hours(?:\s+of\s+service)?\b/gi;
+  var m;
+  while ((m = re.exec(low)) !== null) {
+    var after = low.slice(re.lastIndex);
+    if (isScheduleTail(after)) continue;
+    var val = parseFloat(m[1].replace(/,/g, ''));
+    if (m[0].charAt(0) === '(') {
+      // A number-word before the parenthetical digits must agree
+      // with them ("five (6) Hours" states two thresholds). Only a
+      // word counts here: digits before the parens ("Section 5
+      // (1,000) Hours") are not a word/digit disagreement.
+      var before = low.slice(0, m.index).replace(/\s+$/, '');
+      var wm = before.match(new RegExp('(' + NUMBER_TOKEN + ')\\s*$', 'i'));
+      if (wm && /[a-z]/i.test(wm[1])) {
+        var wv = numWord(wm[1]);
+        if (wv !== null && wv !== val) return { value: null, conflict: true, index: m.index, end: m.index + m[0].length };
+      }
+    }
+    cands.push({ value: val, index: m.index, end: m.index + m[0].length, qualified: /of\s+service/i.test(m[0]) });
+  }
+  // Words: "one thousand Hours", "one thousand (1,000) hours",
+  // "fifteen hundred hours", "one thousand or more hours".
+  var wre = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*([\\d,]+)\\s*\\)\\s*)?(?:or more\\s+)?hours(?:\\s+of\\s+service)?\\b', 'gi');
+  var w;
+  while ((w = wre.exec(low)) !== null) {
+    var afterW = low.slice(wre.lastIndex);
+    if (isScheduleTail(afterW)) continue;
+    var beforeW = low.slice(0, w.index).replace(/\s+$/, '');
+    if (new RegExp('(' + NUMBER_TOKEN + ')\\s*$', 'i').test(beforeW)) continue;
+    var wv2 = numWord(w[1]);
+    if (wv2 === null) continue;
+    if (w[2] !== undefined) {
+      var dv = parseFloat(w[2].replace(/,/g, ''));
+      if (dv !== wv2) return { value: null, conflict: true, index: w.index, end: w.index + w[0].length };
+    }
+    cands.push({ value: wv2, index: w.index, end: w.index + w[0].length, qualified: /of\s+service/i.test(w[0]) });
+  }
+  if (!cands.length) return null;
+  // A qualified reading wins over a bare one; otherwise the first
+  // reading in the text.
+  var q = null;
+  for (var i = 0; i < cands.length; i++) { if (cands[i].qualified) { q = cands[i]; break; } }
+  return q || cands[0];
+}
+
+// The tail of a work schedule ("40 hours per week", "30 hours a
+// day"), never an hours threshold.
+function isScheduleTail(after) {
+  return /^\s+per\s+(?:week|day|month)\b/.test(after) || /^\s+a\s+(?:week|day)\b/.test(after);
+}
+
+// A years/hours threshold phrase the readers could not resolve
+// ("one thousand five hundred hours" — a longer written number no
+// reader parses whole). Used by the eligibility rule: a condition the
+// sentence states but no reader can reconstruct is declined, never
+// silently dropped. A schedule ("40 hours per week") is not such a
+// phrase.
+function hasUnresolvedYearsPhrase(text) {
+  var low = String(text || '').toLowerCase();
+  var re = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*[\\d,]+\\s*\\)\\s*)?(?:or more\\s+)?years?\\s+of\\s+(?:eligibility\\s+|participation\\s+|credited\\s+|vesting\\s+|benefit\\s+)?service\\b', 'i');
+  return re.test(low);
+}
+function hasUnresolvedHoursPhrase(text) {
+  var low = String(text || '').toLowerCase();
+  var re = new RegExp('(?:' + NUMBER_TOKEN + '|[\\d,]+)\\s*(?:\\(\\s*[\\d,]+\\s*\\)\\s*)?(?:or more\\s+)?hours\\b', 'gi');
+  var m;
+  while ((m = re.exec(low)) !== null) {
+    var after = low.slice(re.lastIndex);
+    if (isScheduleTail(after)) continue;
+    return true;
+  }
+  return false;
 }
 function hoursOfServiceNumber(text) {
   var m = hoursOfServiceMatch(text);
@@ -1643,6 +1740,18 @@ var RULES = [
     // shared readers, with spans. All three conditions (age, years,
     // hours) are kept: dropping any one of them changes who is
     // eligible.
+    //
+    // A condition the sentence states but no reader can resolve is
+    // never silently dropped: a word/digit disagreement ("five (6)
+    // Hours", "twenty-one (22)") or a number form no reader parses
+    // ("one thousand five hundred hours") declines the sentence, so
+    // the item reads AMBIGUOUS for the human (the merge records the
+    // decline — v0.11.0, requirement 4) instead of a partial value
+    // that omits a condition or a missing that pretends the sentence
+    // was never found. Within one sentence there is no second
+    // candidate for the merge to mark ambiguous, so the decline
+    // marker IS the second reading: the sentence itself, with its
+    // conflicting numbers, is what the reviewer resolves.
     var age = null, ageSpan = null;
     var ageAt = s.lower.match(/age\s+(?:of\s+)?/);
     if (ageAt) {
@@ -1651,19 +1760,42 @@ var RULES = [
       if (ageNum) {
         var ageVal = numWord(ageNum[1]);
         if (ageVal !== null) {
+          // A parenthetical number that disagrees with the form just
+          // read ("twenty-one (22)") states two ages: no age is
+          // picked, and the sentence is declined below.
+          var ageParen = ageRest.slice(ageNum[0].length).match(/^\s*\(\s*([^)]+?)\s*\)/);
+          if (ageParen) {
+            var pv = numWord(ageParen[1]);
+            if (pv !== null && pv !== ageVal) return { declined: true, reason: 'age word/digit disagreement ("' + ageNum[1] + ' (' + ageParen[1] + ')")' };
+          }
           age = ageVal;
           ageSpan = { start: ageAt.index + ageAt[0].length, end: ageAt.index + ageAt[0].length + ageNum[0].length };
         }
       }
     }
     var yrsM = yearsOfServiceMatch(s.lower);
-    var yrs = yrsM ? yrsM.value : null;
+    var yrs = (yrsM && yrsM.value !== null && yrsM.value !== undefined) ? yrsM.value : null;
+    if (yrsM && yrsM.conflict) return { declined: true, reason: 'years-of-service word/digit disagreement' };
     var hrsM = hoursOfServiceMatch(s.lower);
-    var hrs = hrsM ? hrsM.value : null;
+    var hrs = (hrsM && hrsM.value !== null && hrsM.value !== undefined) ? hrsM.value : null;
+    if (hrsM && hrsM.conflict) return { declined: true, reason: 'hours word/digit disagreement' };
     // Blond §3.01: eligible on first Entry Date after first Hour of Service.
     if (age === null && yrs === null && hrs === null && /first (earned an )?hour of service/i.test(s.lower)) return { value: '1 hr service' };
-    // St. Rose §3.1(b): age 21 + a 12-month period of employment.
-    if (yrs === null && /12-month period|twelve-month period|twelve \(12\) consecutive month period/i.test(s.lower)) yrs = 1;
+    // St. Rose §3.1(b): age 21 + a 12-month period of employment. The
+    // fallback carries the span of the "12-month period" phrase, so
+    // its connector to the other conditions is read, not assumed.
+    var yrsSpan = yrsM ? { start: yrsM.index, end: yrsM.end } : null;
+    if (yrs === null && /12-month period|twelve-month period|twelve \(12\) consecutive month period/i.test(s.lower)) {
+      var twM = s.lower.match(/12-month period|twelve-month period|twelve \(12\) consecutive month period/i);
+      yrs = 1;
+      yrsSpan = twM ? { start: twM.index, end: twM.index + twM[0].length } : null;
+    }
+    // A years/hours phrase the readers could not resolve is a
+    // condition stated but not reconstructed: decline, never emit a
+    // value without it. (A schedule — "40 hours per week" — is not
+    // such a phrase.)
+    if (yrs === null && hasUnresolvedYearsPhrase(s.lower)) return { declined: true, reason: 'years phrase stated but not resolved' };
+    if (hrs === null && hasUnresolvedHoursPhrase(s.lower)) return { declined: true, reason: 'hours phrase stated but not resolved' };
     if (ctx.nlp) {
       var cm = compMatch(ctx.nlp, s.text, 'age #Value');
       if (cm && age === null) { var n = firstNumber(cm.replace(/age/i, '')); if (n !== null) age = n; }
@@ -1674,15 +1806,18 @@ var RULES = [
     // spans. An explicit "or" (or "and/or") makes the pair
     // disjunctive; anything else is conjunctive — the "with at least
     // 1,000 Hours" qualifier of a year of service is a conjunction,
-    // never an alternative. A condition with no span (the 12-month
-    // fallback above) joins with "and": no "or" was evidenced.
+    // never an alternative. The between-text runs from the end of the
+    // earlier span to the start of the later one, whichever order the
+    // sentence states the conditions in ("hours before years" still
+    // reads its connector: "A or B" is "B or A"). A condition with no
+    // span joins with "and": no "or" was evidenced.
     var conds = [];
     if (age !== null) conds.push({ kind: 'age', value: age, label: 'Age ' + age, span: ageSpan });
-    if (yrs !== null) conds.push({ kind: 'service', years: yrs, label: yrs + ' yr service', span: yrsM ? { start: yrsM.index, end: yrsM.end } : null });
+    if (yrs !== null) conds.push({ kind: 'service', years: yrs, label: yrs + ' yr service', span: yrsSpan });
     if (hrs !== null) conds.push({ kind: 'hours', value: hrs, label: '(' + hrs.toLocaleString('en-US') + ' hrs)', span: hrsM ? { start: hrsM.index, end: hrsM.end } : null });
     function connectorBetween(a, b) {
       if (!a.span || !b.span) return 'and';
-      var lo = a.span.end, hi = b.span.start;
+      var lo = Math.min(a.span.end, b.span.end), hi = Math.max(a.span.start, b.span.start);
       if (hi <= lo) return 'and';
       return /\bor\b/.test(s.lower.slice(lo, hi)) ? 'or' : 'and';
     }
@@ -1691,6 +1826,26 @@ var RULES = [
     var logic = connectors.length === 0 ? 'and'
       : (connectors.every(function (c) { return c === 'and'; }) ? 'and'
         : (connectors.every(function (c) { return c === 'or'; }) ? 'or' : 'mixed'));
+    // Mixed logic whose conditions the sentence states out of
+    // canonical order cannot be written as a flat canonical string
+    // without changing the grouping: "(age OR hours) AND years" is
+    // not "age OR years AND hours". When a third condition's span
+    // sits between a canonical-adjacent pair, that pair's connector
+    // is not directly evidenced — decline rather than emit a value
+    // whose AND/OR grouping is wrong. Pure AND / pure OR groupings
+    // are order-free, so they are unaffected.
+    if (logic === 'mixed') {
+      for (var mi = 1; mi < conds.length; mi++) {
+        var pa = conds[mi - 1], pb = conds[mi];
+        if (!pa.span || !pb.span) continue;
+        var mlo = Math.min(pa.span.end, pb.span.end), mhi = Math.max(pa.span.start, pb.span.start);
+        for (var oi = 0; oi < conds.length; oi++) {
+          var oc = conds[oi];
+          if (oc === pa || oc === pb || !oc.span) continue;
+          if (oc.span.start >= mlo && oc.span.end <= mhi) return { declined: true, reason: 'mixed AND/OR grouping cannot be written flat without changing the grouping' };
+        }
+      }
+    }
     var value = conds[0].label;
     for (var vi = 1; vi < conds.length; vi++) value += (connectors[vi - 1] === 'or' ? ' OR ' : '; ') + conds[vi].label;
     return {
@@ -3421,6 +3576,14 @@ function scrapePlanText(text, opts) {
     });
   });
   var candidates = {}; // field -> [{value, sentence}]
+  var declined = {}; // field -> {sentence, reason}: a rule recognised the
+  // provision's sentence but could not resolve it (word/digit
+  // disagreement, an unparseable number form, ungroupable AND/OR).
+  // The merge emits such a field as ambiguous, never as a partial
+  // value and never as missing — the provision WAS found. A present
+  // value from another sentence still wins over a decline (see the
+  // assembly below). Any rule may decline this way; only the
+  // eligibility rule does so today (v0.11.0, requirement 4).
   var naHits = {}; // field -> {sentence, basis, auditText} (explicit "no such provision" sentence, or a document-search N/A)
   // Explicit-removal pre-pass (E02): a sentence that states the plan
   // provides no such provision records an explicit N/A for exactly
@@ -3442,6 +3605,17 @@ function scrapePlanText(text, opts) {
       var r = null;
       try { r = rule.test(sent, { nlp: nlp, sentences: sentences, text: cleaned }); } catch (e) { r = null; }
       if (!r) return;
+      // A rule DECLINES a sentence it recognises but cannot resolve:
+      // the provision was found, its content conflicts or cannot be
+      // reconstructed, so no value is picked. Record the first decline
+      // per field; the assembly emits it as ambiguous (never missing,
+      // never a partial value). A present value from another sentence
+      // still wins — a decline is not a candidate and never outranks
+      // a resolved reading.
+      if (r.declined === true) {
+        if (!declined[rule.field]) declined[rule.field] = { sentence: sent, reason: r.reason || 'unresolvable condition' };
+        return;
+      }
       if (r.value === 'N/A' && rule.na) {
         // An explicit "no such provision" sentence IS affirmative
         // evidence — but only when the sentence is kept. The basis is
@@ -3817,6 +3991,28 @@ function scrapePlanText(text, opts) {
       }
     }
     if (cands.length === 0) {
+      // A declined sentence (see the RULES loop above): the provision
+      // was found but its conditions conflict or cannot be
+      // reconstructed. Ambiguous, with the sentence as the citation
+      // and the reason in the note — the reviewer reads the sentence,
+      // not a guessed value. A decline outranks a document-search N/A
+      // (the provision's wording was found, so "no provision" is the
+      // weaker reading) but never outranks a present value, which is
+      // handled above.
+      var dec = declined[field];
+      if (dec) {
+        var decPg = dec.sentence.page;
+        if ((decPg === null || decPg === undefined) && dec.sentence.section) decPg = sectionPage(dec.sentence.section);
+        provisions[field] = { status: 'ambiguous', value: null,
+          citation: { document: docName, page: (decPg === undefined || decPg === null) ? null : decPg,
+            section: dec.sentence.section, text: dec.sentence.text,
+            imageViewerDocumentNumber: opts.imageViewerDocumentNumber || null,
+            effectiveDate: opts.effectiveDate || null },
+          note: dec.reason + ' — no value picked; review the sentence.',
+          audit: [code(dec.sentence) + ': ' + dec.reason],
+          sourceText: dec.sentence.text, operativeText: dec.sentence.text, normalized: null };
+        return;
+      }
       if (naHits[field]) {
         // An N/A answer is only as good as its basis. An explicit
         // sentence ("The Plan is not a Cash Balance Plan") carries
@@ -6406,6 +6602,18 @@ if (typeof module !== 'undefined' && module.exports) module.exports = R5RatesCal
 // footer stamp "Version as of 03/30/2023". Blank shell: header 11 rows,
 // rates 3 rows, provisions 78 rows, 31 package parts, landscape.
 //
+// Minor amendments (v0.11.0, P1): a document the ordering step put in
+// `footnoteDocuments` (ordering.js orderDocuments — the ONLY place
+// that classification is made) gets NO column: its provisions are
+// not rendered as a full column, and its footnote is written after
+// the shell's "Other relevant history of the plan could be placed
+// here." paragraph (the shell's own free-text history paragraph —
+// the permitted footnote block). The governing provisions stay in
+// their columns untouched. The footnote list arrives in
+// deps.footnoteDocuments (the app's state.reconciliation list) or
+// data.footnoteDocuments; this module never classifies a document
+// itself — with no list it fills every column, as before.
+//
 // Rules (see docs/TEMPLATE_FILL.md for the full contract):
 //   - Cell write: the runs in the cell's FIRST paragraph are replaced
 //     with the new text, keeping the first run's rPr; other paragraphs
@@ -6558,6 +6766,78 @@ function originalPlanEffectiveDateForDoc(data) {
   var v = pm ? pm.originalPlanEffectiveDate : null;
   if (v === null || v === undefined || v === '') return null;
   return v;
+}
+
+/* ---------------- minor-amendment footnotes (v0.11.0, P1) ---------------- */
+
+/** Footnote text for one minor amendment entry (rendering only — the
+ * classification that put the document in the footnote list lives in
+ * ordering.js; this function only turns the entry's own fields into
+ * text. A missing summary is stated, never invented. */
+function minorAmendmentFootnoteText(entry) {
+  if (!entry) return '';
+  var parts = ['Minor amendment: ' + (entry.documentName || 'Unnamed document')];
+  if (entry.effectiveDate) parts.push('effective ' + entry.effectiveDate);
+  if (entry.adoptionDate) parts.push('adopted ' + entry.adoptionDate);
+  var text = parts.join(', ') + '.';
+  if (entry.minorChangeSummary && String(entry.minorChangeSummary).trim() !== '') {
+    text += ' ' + String(entry.minorChangeSummary).trim();
+  } else {
+    text += ' No summary of the change recorded.';
+  }
+  if (entry.imageViewerDocumentNumbers && entry.imageViewerDocumentNumbers.length) {
+    text += ' (Image Viewer: ' + entry.imageViewerDocumentNumbers.join(', ') + ')';
+  }
+  return text;
+}
+
+/** The footnote list for this fill: deps.footnoteDocuments first
+ * (the app passes state.reconciliation.footnoteDocuments), else
+ * data.footnoteDocuments, else none. Never computed here. */
+function footnoteDocumentsFor(data, deps) {
+  if (deps && Array.isArray(deps.footnoteDocuments)) return deps.footnoteDocuments;
+  if (data && Array.isArray(data.footnoteDocuments)) return data.footnoteDocuments;
+  return [];
+}
+
+/** The data to fill, with footnote-only documents removed from the
+ * columns (matched by document name — the stable key, since ordering
+ * indices refer to the pre-reorder input order). Provision answers
+ * and same-marks are remapped to the kept columns, so a governing
+ * provision keeps its own value and citation in its own column and
+ * no column shifts. Returns { data, sameMarks, removed } — with no
+ * footnotes the input is returned unchanged. */
+function effectiveFillData(data, footnoteDocuments, sameMarks) {
+  if (!footnoteDocuments || !footnoteDocuments.length) return { data: data, sameMarks: sameMarks || {}, removed: [] };
+  var names = {};
+  footnoteDocuments.forEach(function (f) { if (f && f.documentName) names[String(f.documentName)] = true; });
+  var cols = data.documentColumns || [];
+  var keep = [];
+  var removed = [];
+  cols.forEach(function (c, i) {
+    if (c && names[String(c.documentName)]) removed.push(i);
+    else keep.push(i);
+  });
+  if (!keep.length) throw new Error('template fill: every document is a footnote-only minor amendment — no column to fill.');
+  var effCols = keep.map(function (i) { return cols[i]; });
+  var effProvisions = {};
+  Object.keys(data.provisions || {}).forEach(function (field) {
+    var list = data.provisions[field];
+    effProvisions[field] = Array.isArray(list) ? keep.map(function (i) { return list[i]; }) : list;
+  });
+  var effSame = {};
+  Object.keys(sameMarks || {}).forEach(function (key) {
+    var at = key.lastIndexOf(':');
+    if (at < 0) return;
+    var orig = parseInt(key.slice(at + 1), 10);
+    var pos = keep.indexOf(orig);
+    if (pos >= 0) effSame[key.slice(0, at) + ':' + pos] = sameMarks[key];
+  });
+  var eff = {};
+  Object.keys(data || {}).forEach(function (k) { eff[k] = data[k]; });
+  eff.documentColumns = effCols;
+  eff.provisions = effProvisions;
+  return { data: eff, sameMarks: effSame, removed: removed };
 }
 
 /* ---------------- small XML helpers (string surgery) ----------------
@@ -6947,6 +7227,14 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
   };
   if (!h.provisionRows) throw new Error('template fill: missing helper "provisionRows" — pass PROVISION_ROWS in deps.');
   sameMarks = sameMarks || {};
+  /* Footnote-only minor amendments (v0.11.0, P1): the ordering list
+     decides which documents are footnotes; this fill drops them from
+     the columns and renders their footnotes instead. Governing
+     provisions keep their columns, values, and citations. */
+  var footnotes = footnoteDocumentsFor(data, deps);
+  var eff = effectiveFillData(data, footnotes, sameMarks);
+  data = eff.data;
+  sameMarks = eff.sameMarks;
   var cols = data && data.documentColumns;
   if (!Array.isArray(cols) || !cols.length) throw new Error('template fill: no document columns — nothing to fill.');
   var tables = tfSplitBalanced(docXml, 'w:tbl');
@@ -6956,10 +7244,13 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
     return !tables.some(function (t) { return p.start >= t.start && p.end <= t.end; });
   });
   var origPara = null;
+  var historyPara = null;
   for (var i = 0; i < paras.length; i++) {
-    if (tfCellText(paras[i].xml).indexOf('Effective Date of Original Plan:') === 0) { origPara = paras[i]; break; }
+    if (tfCellText(paras[i].xml).indexOf('Effective Date of Original Plan:') === 0) { origPara = paras[i]; }
+    if (tfCellText(paras[i].xml).indexOf('Other relevant history of the plan could be placed here.') === 0) { historyPara = paras[i]; }
   }
   if (!origPara) throw new Error('template fill: "Effective Date of Original Plan:" paragraph not found — wrong shell?');
+  if (footnotes.length && !historyPara) throw new Error('template fill: minor-amendment footnotes need the "Other relevant history" paragraph — wrong shell?');
   var titlePara = paras[0];
   if (!titlePara || tfCellText(titlePara.xml) !== 'Plan Summary') throw new Error('template fill: title paragraph "Plan Summary" not found — wrong shell?');
   var blocks = h.blockDocuments(cols);
@@ -6968,6 +7259,15 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
   edits.push({ start: tables[1].start, end: tables[1].end, text: fillRatesTable(tables[1].xml, data, h), order: 0 });
   edits.push({ start: tables[2].start, end: tables[2].end, text: fillProvisionsTable(tables[2].xml, data, h, 0, sameMarks), order: 0 });
   edits.push({ start: origPara.start, end: origPara.end, text: tfFillOriginalPlanPara(origPara.xml, originalPlanEffectiveDateForDoc(data)), order: 0 });
+  if (footnotes.length) {
+    var footnoteParas = footnotes.map(function (f, n) {
+      var runs = tfSplitBalanced(historyPara.xml, 'w:r');
+      if (!runs.length) throw new Error('template fill: history paragraph has no run — wrong shell?');
+      return tfParaWithRuns(historyPara.xml,
+        [tfSetRunText(runs[0].xml, 'Footnote ' + (n + 1) + ' — ' + minorAmendmentFootnoteText(f))], true);
+    }).join('');
+    edits.push({ start: historyPara.end, end: historyPara.end, text: footnoteParas, order: 0 });
+  }
   for (var b = 1; b < blocks.length; b++) {
     var blockStart = b * 3;
     var cloneXml = tfStripParaIds(fillProvisionsTable(tables[2].xml, data, h, blockStart, sameMarks));
@@ -7006,6 +7306,8 @@ if (typeof module !== 'undefined' && module.exports) {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
     originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
+    minorAmendmentFootnoteText: minorAmendmentFootnoteText,
+    footnoteDocumentsFor: footnoteDocumentsFor, effectiveFillData: effectiveFillData,
     templateCellMap: templateCellMap, provisionRowCellMap: provisionRowCellMap,
     TEMPLATE_CELL_MAP: TEMPLATE_CELL_MAP, TEMPLATE_SHELL_SHA256: TEMPLATE_SHELL_SHA256,
   };
@@ -7015,6 +7317,8 @@ if (typeof globalThis !== 'undefined') {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
     originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
+    minorAmendmentFootnoteText: minorAmendmentFootnoteText,
+    footnoteDocumentsFor: footnoteDocumentsFor, effectiveFillData: effectiveFillData,
     templateCellMap: templateCellMap, provisionRowCellMap: provisionRowCellMap,
     TEMPLATE_CELL_MAP: TEMPLATE_CELL_MAP, TEMPLATE_SHELL_SHA256: TEMPLATE_SHELL_SHA256,
   };
@@ -7059,7 +7363,7 @@ if (typeof globalThis !== 'undefined') {
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.10.0';
+var R5_PRODUCT_VERSION = '0.11.0';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -8701,7 +9005,7 @@ function isStaleR5Contribution(pkg, currentSourceSnapshotId) {
 /* ---------------- snapshot (§11.2) ---------------- */
 
 /** Deterministic JSON with sorted object keys of
- * { data, decisions, sameMarks, productVersion: "0.10.0" } — the same
+ * { data, decisions, sameMarks, productVersion: "0.11.0" } — the same
  * stable-stringify rule as AMB's stableJson. */
 function canonicalContributionInput(data, decisions, sameMarks) {
   return contribStableJson({
@@ -9006,6 +9310,10 @@ if (typeof globalThis !== 'undefined') {
 // layer's job, and this pipeline hands it the comparison input — see
 // reconciliationKey / buildReconciliationInput.
 //
+// v0.11.0 (P0): PDF page numbers. identifyProvisions applies the
+// extractor's PdfPageMetadata once (see Stage 1): a verified page
+// reaches the citation, an unverified one stays null. The page number
+// is never computed anywhere else in this file.
 // v0.9.0 (P0-2): the reconciliation itself is now here too, as a
 // plain-JS port of review.ts reconcileProvision (Stage 4b), plus
 // reconcileAllProvisions (the whole run), orderDocuments (fallback
@@ -9047,11 +9355,77 @@ if (typeof globalThis !== 'undefined') {
     return out.sort();
   }
 
+  // PDF page metadata (v0.11.0, P0) — the ONE shared shape for page
+  // numbers, produced by R5Extract.extractFile (extract.js, v0.10.0)
+  // and declared in types.ts as PdfPageMetadata:
+  //   { firstTextPage, pageNumbering, pageVerified, pageTexts }
+  // firstTextPage is the real page of the first page with text (null
+  // when no page is known); pageNumbering is 'object' (page tree),
+  // 'scan' (file-order estimate), 'stream-order' (content-stream
+  // order) or 'unknown' (no reliable number); pageVerified is true
+  // only for 'object'. A page number is trusted ONLY when
+  // pageNumbering is 'object' AND pageVerified is true — the two must
+  // agree, so a caller cannot mark a scan estimate verified by
+  // setting one flag. Never compute a page number here from anything
+  // else: the extractor is the single source, bindStep stores it
+  // once, runScraper passes it once, and identifyProvisions applies
+  // it once. An unknown page stays unknown (null), never a guessed
+  // number (pbgc_calculation_defaults: a missing factor blocks and
+  // names the factor — it is never filled silently).
+  function normalizePdfPageMetadata(meta) {
+    if (!meta || typeof meta !== 'object') return null;
+    var first = (meta.firstTextPage === null || meta.firstTextPage === undefined) ? null : Number(meta.firstTextPage);
+    if (first !== null && (isNaN(first) || first < 1)) first = null;
+    else if (first !== null) first = Math.floor(first);
+    var numbering = (meta.pageNumbering === 'object' || meta.pageNumbering === 'scan' || meta.pageNumbering === 'stream-order' || meta.pageNumbering === 'unknown') ? meta.pageNumbering : null;
+    return {
+      firstTextPage: first,
+      pageNumbering: numbering,
+      pageVerified: meta.pageVerified === true,
+      pageTexts: Array.isArray(meta.pageTexts) ? meta.pageTexts : null,
+    };
+  }
+
+  function pdfPagesVerified(meta) {
+    var m = normalizePdfPageMetadata(meta);
+    return !!m && m.pageNumbering === 'object' && m.pageVerified === true;
+  }
+
   // Stage 1 — provision identification: scrapePlanText reads the plan.
+  // opts carries the document's PdfPageMetadata (pageMetadata) and its
+  // kind ('pdf' | 'docx' | 'text'). The scraper counts pages from
+  // form feeds starting at opts.firstPage, and a one-page PDF has no
+  // form feed at all — so after the scrape this function applies the
+  // metadata once: a VERIFIED PDF citation with no page yet gets
+  // firstTextPage (the one-page case: page 1, known from the page
+  // tree, never invented); an UNVERIFIED PDF citation (scan,
+  // stream-order, or unknown numbering, or no metadata at all) gets
+  // page null, so no verified-looking citation is ever built on an
+  // estimated page — verifyCitations then flags it ('page missing
+  // for PDF') and the final gate blocks it until a reviewer verifies
+  // the page or an edit supplies it. Non-PDF text has no pages; page
+  // stays null. The page number is never computed anywhere else.
   function identifyProvisions(text, opts) {
     var scrape = getScrape();
     if (!scrape || !scrape.scrapePlanText) throw new Error('scraper unavailable (R5Scrape.scrapePlanText)');
-    return scrape.scrapePlanText(text, opts || {});
+    opts = opts || {};
+    var kind = opts.kind || 'text';
+    var meta = normalizePdfPageMetadata(opts.pageMetadata);
+    var verified = kind === 'pdf' && pdfPagesVerified(meta);
+    var scrapeOpts = Object.assign({}, opts, { firstPage: verified ? ((meta && meta.firstTextPage) || 1) : null });
+    var found = scrape.scrapePlanText(text, scrapeOpts);
+    if (kind === 'pdf' && found && found.provisions) {
+      Object.keys(found.provisions).forEach(function (field) {
+        var p = found.provisions[field];
+        if (!p || !p.citation) return;
+        if (verified) {
+          if ((p.citation.page === null || p.citation.page === undefined) && meta && meta.firstTextPage !== null && meta.firstTextPage !== undefined) p.citation.page = meta.firstTextPage;
+        } else {
+          p.citation.page = null;
+        }
+      });
+    }
+    return found;
   }
 
   // Stage 2 — condition extraction: the verbatim condition clauses on
@@ -9579,7 +9953,12 @@ if (typeof globalThis !== 'undefined') {
   // (globalThis.R5Ordering.orderDocuments or a bare global), else
   // the fallback above. Never throws: a failing helper falls back
   // to the local order with the failure recorded as a reason.
-  function resolveOrdering(columns) {
+  // opts is forwarded untouched ({ bpd, dopt, includeNonGoverning }):
+  // without it the five-year historical filter in ordering.js can
+  // never apply, because BPD/DOPT never reach the ordering call
+  // (v0.11.0 integration: the pipeline used to call ordering with
+  // no opts at all). The fallback ignores opts — it filters nothing.
+  function resolveOrdering(columns, opts) {
     var fn = null;
     if (typeof globalThis !== 'undefined') {
       if (globalThis.R5Ordering && typeof globalThis.R5Ordering.orderDocuments === 'function') fn = globalThis.R5Ordering.orderDocuments;
@@ -9587,7 +9966,7 @@ if (typeof globalThis !== 'undefined') {
     }
     if (fn) {
       try {
-        var r = fn(columns);
+        var r = fn(columns, opts);
         if (r && Array.isArray(r.ordered)) {
           return { ordered: r.ordered, needsConfirmation: !!r.needsConfirmation, reasons: r.reasons || [], excluded: r.excluded || [], footnoteDocuments: r.footnoteDocuments || [] };
         }
@@ -9657,50 +10036,102 @@ if (typeof globalThis !== 'undefined') {
   // perDocRecords[docIndex] is the runPipeline records array for
   // that document (index = position in `columns`). columns: the
   // document columns (documentName, effectiveDate, …). opts:
-  // { confirmedOrder } — when the ordering needs confirmation, the
-  // caller passes the confirmed ordered index list instead of
-  // re-sorting silently.
+  // { confirmedOrder, orderingOpts } — when the ordering needs
+  // confirmation, the caller passes the confirmed ordered index list
+  // instead of re-sorting silently; orderingOpts ({ bpd, dopt,
+  // includeNonGoverning }) is forwarded to the ordering helper, so
+  // the five-year historical filter applies whenever BPD/DOPT are
+  // known (v0.11.0 integration).
   // Returns { provisions, order, conflicts, summary }: provisions is
-  // { field: answers[] } in reconciliation (ordered) document order;
-  // order is the resolveOrdering result; conflicts lists every
-  // unresolved conflict (ambiguous in one document) with its field,
-  // document and note — reported, never auto-resolved; summary counts
-  // carried-forward, amended, superseded and missing answers. A
-  // document with no record for a field was not read (no text
-  // extracted): its answer is a synthetic missing marked `notRead`,
-  // and reconcileProvision never carries a governing rule forward
-  // into it.
+  // { field: answers[] } in reconciliation (ordered) document order,
+  // FOLLOWED by one answer per remaining column in column order —
+  // the arrays are full-length (one answer per column), so a caller
+  // never pads them. Footnote-only documents (minor amendments) are
+  // not in order.ordered, but they were read: their answers come
+  // from their OWN extraction records alone (single-document
+  // reconciliation — no carry-forward into or out of a footnote, and
+  // a governing rule never overwrites what the footnote document
+  // itself says), so a footnote document's own stated provision
+  // reads as its own value instead of padding as missing. Any other
+  // document outside order.ordered (excluded: non-governing,
+  // historical) keeps a synthetic missing — it contributes nothing
+  // to the R5. order is the resolveOrdering result; conflicts lists
+  // every unresolved conflict (ambiguous in one document) with its
+  // field, document and note — reported, never auto-resolved;
+  // summary counts carried-forward, amended, superseded and missing
+  // answers. A document with no record for a field was not read (no
+  // text extracted): its answer is a synthetic missing marked
+  // `notRead`, and reconcileProvision never carries a governing rule
+  // forward into it.
   function reconcileAllProvisions(fields, perDocRecords, columns, opts) {
     opts = opts || {};
     var order = opts.confirmedOrder
       ? { ordered: opts.confirmedOrder.slice(), needsConfirmation: false, reasons: [], excluded: opts.excluded || [], footnoteDocuments: opts.footnoteDocuments || [] }
-      : resolveOrdering(columns);
+      : resolveOrdering(columns, opts.orderingOpts);
+    var cols = columns || [];
+    // Footnote documents, by column position. Matched by document
+    // name first (stable across the reordering runScraper applies
+    // before reconciling); the entry's index is the fallback for
+    // callers that never reordered.
+    var footnoteByPos = {};
+    (order.footnoteDocuments || []).forEach(function (f) {
+      if (!f) return;
+      var pos = -1;
+      for (var i = 0; i < cols.length; i++) {
+        if (f.documentName && cols[i] && cols[i].documentName === f.documentName) { pos = i; break; }
+      }
+      if (pos < 0 && typeof f.index === 'number' && f.index >= 0 && f.index < cols.length) pos = f.index;
+      if (pos >= 0) footnoteByPos[pos] = f;
+    });
+    var orderedSet = {};
+    order.ordered.forEach(function (i) { orderedSet[i] = true; });
+    var extraPositions = [];
+    for (var ci = 0; ci < cols.length; ci++) { if (!orderedSet[ci]) extraPositions.push(ci); }
+    // One document's extraction for one field, as reconcileProvision
+    // consumes it. pos is the answer's position in the returned
+    // full-length array, so a carried-forward reference and the
+    // D-number fallback name the same document the answer sits under.
+    function extractionFor(field, docIndex, pos) {
+      var records = perDocRecords[docIndex] || [];
+      var rec = null;
+      for (var i = 0; i < records.length; i++) { if (records[i].field === field) { rec = records[i]; break; } }
+      if (!rec) {
+        // No record: this document was not read (no text extracted),
+        // so the scraper produced nothing for the field. `notRead`
+        // marks it for reconcileProvision: silence cannot be
+        // established for an unread document, so nothing is ever
+        // carried forward into it — its answer stays missing.
+        return { field: field, documentIndex: pos, status: 'missing', value: null, normalized: null, conditions: [], operativeText: null, groups: [], dates: null, exceptions: [], alternatives: [], citation: null, sourceText: null, notRead: true };
+      }
+      var ext = extractionFromRecord(rec);
+      ext.documentIndex = pos;
+      return ext;
+    }
     var provisions = {};
     var conflicts = [];
     var summary = { carriedForward: 0, amended: 0, superseded: 0, missing: 0, ambiguous: 0, notApplicable: 0 };
     (fields || []).forEach(function (field) {
       var extractions = order.ordered.map(function (docIndex, pos) {
-        var records = perDocRecords[docIndex] || [];
-        var rec = null;
-        for (var i = 0; i < records.length; i++) { if (records[i].field === field) { rec = records[i]; break; } }
-        if (!rec) {
-          // No record: this document was not read (no text extracted),
-          // so the scraper produced nothing for the field. `notRead`
-          // marks it for reconcileProvision: silence cannot be
-          // established for an unread document, so nothing is ever
-          // carried forward into it — its answer stays missing.
-          return { field: field, documentIndex: pos, status: 'missing', value: null, normalized: null, conditions: [], operativeText: null, groups: [], dates: null, exceptions: [], alternatives: [], citation: null, sourceText: null, notRead: true };
-        }
-        var ext = extractionFromRecord(rec);
-        ext.documentIndex = pos;
-        return ext;
+        return extractionFor(field, docIndex, pos);
       });
       var answers = reconcileProvision(field, extractions);
-      // Answers come back in reconciliation order; re-index them to
-      // the ordered document positions they belong to.
-      provisions[field] = answers;
-      answers.forEach(function (a, pos) {
-        var docIndex = order.ordered[pos];
+      // Answers come back in reconciliation order; the remaining
+      // columns follow in column order (footnote documents with
+      // their own records, anything else synthetic missing).
+      var full = answers.slice();
+      extraPositions.forEach(function (docIndex, ei) {
+        var pos = order.ordered.length + ei;
+        var a;
+        if (footnoteByPos[docIndex]) {
+          a = reconcileProvision(field, [extractionFor(field, docIndex, pos)])[0];
+        } else {
+          a = { status: 'missing', value: null, citation: null, note: null, audit: ['scraper: no text read'], lifecycle: 'missing' };
+        }
+        full.push(a);
+      });
+      provisions[field] = full;
+      full.forEach(function (a, pos) {
+        var docIndex = pos < order.ordered.length ? order.ordered[pos] : extraPositions[pos - order.ordered.length];
         if (a.carriedForward) summary.carriedForward++;
         if (a.lifecycle === 'amended') summary.amended++;
         if (a.lifecycle === 'superseded') summary.superseded++;
@@ -9759,7 +10190,9 @@ if (typeof globalThis !== 'undefined') {
 
   // Stage 7 — R5 output: run all stages over one document's text.
   // opts: {documentName, docIndex, kind ('pdf'|'docx'|'text'),
-  // imageViewerDocumentNumber, effectiveDate, nlp, firstPage}.
+  // imageViewerDocumentNumber, effectiveDate, nlp, firstPage,
+  // pageMetadata (PdfPageMetadata — the extractor's verified page
+  // numbers; identifyProvisions applies it, see Stage 1)}.
   function runPipeline(text, opts) {
     opts = opts || {};
     var found = identifyProvisions(text, opts);
@@ -9781,6 +10214,8 @@ if (typeof globalThis !== 'undefined') {
   var api = {
     runPipeline: runPipeline,
     identifyProvisions: identifyProvisions,
+    normalizePdfPageMetadata: normalizePdfPageMetadata,
+    pdfPagesVerified: pdfPagesVerified,
     extractConditions: extractConditions,
     normalizeField: normalizeField,
     buildRecord: buildRecord,
@@ -9803,6 +10238,9 @@ if (typeof globalThis !== 'undefined') {
 })();
 
 /* Document ordering for the R5 Plan Summary (v0.9.0, P1-1).
+ * v0.11.0: + P1 document classification + P1 minor amendments.
+ * (The first line above is the build script's region marker —
+ * scripts/build_single_file.py matches it exactly. Do not change it.)
  *
  * Pure function: which documents belong in the R5, in what order.
  * Applies plan-summary-rules.txt (2023-08-03):
@@ -9829,6 +10267,8 @@ if (typeof globalThis !== 'undefined') {
  * Columns carry (all optional except the name):
  *   documentName, documentType, effectiveDate, adoptionDate,
  *   significantChange (true/false/null), minorChange (true/false),
+ *   materialityUncertain (true/false), materialityConfirmed
+ *   (true/false), minorChangeSummary (short STE 100 text or null),
  *   affectsSeparatedVested (true/false/null),
  *   affectsMajorityOwner (true/false/null),
  *   dates (v1.4.0 per-date model; dates.effective.conflict names a
@@ -9836,12 +10276,141 @@ if (typeof globalThis !== 'undefined') {
  * opts: { bpd, dopt, includeNonGoverning } — bpd/dopt (ISO dates)
  * set the five-year window; includeNonGoverning is a list of column
  * indices or document names to include despite a non-governing type.
+ *
+ * Document-type vocabulary (v0.11.0, schema v1.6.0): the ONLY type
+ * names are DOCUMENT_TYPES below — the schema enum, i.e. the
+ * vocabulary the classifier / ordering code already knew, plus
+ * adoption agreement. No new type name is coined here. Use
+ * normalizeDocumentType to read a type, never a second spelling.
+ * reclassifyDocument is the ONE place a type change is made: it
+ * validates the new type, recomputes the ordering, and returns the
+ * audit entry — the caller (review.ts applyDocumentTypeChange, the
+ * app's save handler) invalidates approvals from its result.
  */
 (function () {
   'use strict';
 
+  var DOCUMENT_TYPES = ['full plan document', 'amendment', 'restatement', 'SPD', 'AVR', 'CBA', 'minutes', 'adoption agreement', 'prototype plan document', 'other'];
   var FULL_TYPES = ['fullplandocument', 'restatement', 'adoptionagreement', 'prototypeplandocument'];
   var NON_GOVERNING_TYPES = ['spd', 'avr', 'cba', 'minutes', 'other'];
+
+  function normType(t) {
+    if (t === null || t === undefined) return null;
+    return String(t).toLowerCase().replace(/[\s_-]+/g, '');
+  }
+
+  /* Normalize a document-type value to the vocabulary, or null when
+   * it is not a known type. Matching is case- and separator-
+   * insensitive; an unknown string returns null, never a guessed
+   * type. Plain-JS twin of types.ts normalizeDocumentType. */
+  function normalizeDocumentType(value) {
+    if (value === null || value === undefined) return null;
+    var norm = String(value).toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+    for (var i = 0; i < DOCUMENT_TYPES.length; i++) {
+      if (DOCUMENT_TYPES[i].toLowerCase() === norm) return DOCUMENT_TYPES[i];
+    }
+    return null;
+  }
+
+  /* True when the type establishes a full-document search (v1.5.0,
+   * P0-3): full plan document, restatement, adoption agreement,
+   * prototype plan document. Twin of types.ts isFullDocumentType. */
+  function isFullDocumentType(value) {
+    return FULL_TYPES.indexOf(normType(value)) >= 0;
+  }
+
+  /* Materiality of an amendment's change (v0.11.0, plan-summary-
+   * rules.txt: subsequent columns are amendments with significant
+   * changes; minor changes go in footnotes). Returns 'significant',
+   * 'minor', 'uncertain', 'unknown', or 'notAmendment'. An uncertain
+   * amendment — contradictory flags (minor AND significant), or the
+   * reviewer flagged the materiality uncertain without confirming a
+   * classification — is NEVER footnoted on a guess. Twin of
+   * types.ts classifyAmendmentMateriality. */
+  function classifyAmendmentMateriality(col) {
+    if (!col) return 'unknown';
+    if (normalizeDocumentType(col.documentType) !== 'amendment') return 'notAmendment';
+    var minor = col.minorChange === true;
+    var significant = col.significantChange === true;
+    var sigFalse = col.significantChange === false;
+    if (col.materialityUncertain === true && col.materialityConfirmed !== true) return 'uncertain';
+    if (minor && significant) return 'uncertain';
+    if (significant) return 'significant';
+    if (minor || sigFalse) return 'minor';
+    return 'unknown';
+  }
+
+  /* Footnote text for one minor amendment (v0.11.0). Names the
+   * document, its effective / adoption dates, and the reviewer's
+   * summary when one was recorded. When no summary was recorded the
+   * footnote says so — never an invented summary, never a claim
+   * about which provisions changed. */
+  function minorAmendmentFootnoteText(entry) {
+    if (!entry) return '';
+    var parts = ['Minor amendment: ' + (entry.documentName || 'Unnamed document')];
+    if (entry.effectiveDate) parts.push('effective ' + entry.effectiveDate);
+    if (entry.adoptionDate) parts.push('adopted ' + entry.adoptionDate);
+    var text = parts.join(', ') + '.';
+    if (entry.minorChangeSummary && String(entry.minorChangeSummary).trim() !== '') {
+      text += ' ' + String(entry.minorChangeSummary).trim();
+    } else {
+      text += ' No summary of the change recorded.';
+    }
+    if (entry.imageViewerDocumentNumbers && entry.imageViewerDocumentNumbers.length) {
+      text += ' (Image Viewer: ' + entry.imageViewerDocumentNumbers.join(', ') + ')';
+    }
+    return text;
+  }
+
+  /* Reclassify one document's type (v0.11.0, P1 document
+   * classification). The ONE place a type change is made: the new
+   * type must be in the vocabulary (an unknown name is refused, never
+   * coined or silently accepted), the ordering is recomputed on the
+   * new columns, and the audit entry records old type, new type, and
+   * what the recomputation changed (ordered / footnote / excluded
+   * lists). Returns { columns, changed, oldType, newType, orderResult,
+   * auditEntry } or { error } when the type or index is not usable.
+   * The caller invalidates approvals from this result (review.ts
+   * applyDocumentTypeChange) and re-runs the scraper for the full
+   * governing-provision recalculation — the ordering result alone
+   * cannot recompute provision lifecycles, which need the extraction
+   * records (see the integrator note in the v0.11.0 report). */
+  function reclassifyDocument(columns, docIndex, newType, opts) {
+    var cols = Array.isArray(columns) ? columns : [];
+    if (typeof docIndex !== 'number' || docIndex < 0 || docIndex >= cols.length) {
+      return { error: 'No document at index ' + docIndex + ' — nothing reclassified.' };
+    }
+    var normalized = normalizeDocumentType(newType);
+    if (normalized === null) {
+      return { error: 'Unknown document type "' + String(newType) + '" — use one of: ' + DOCUMENT_TYPES.join(', ') + '.' };
+    }
+    var oldCol = cols[docIndex] || {};
+    var oldType = oldCol.documentType || null;
+    var before = orderDocuments(cols, opts);    var next = cols.map(function (c, i) {
+      if (i !== docIndex) return c;
+      var copy = {};
+      Object.keys(c || {}).forEach(function (k) { copy[k] = c[k]; });
+      copy.documentType = normalized;
+      return copy;
+    });
+    var after = orderDocuments(next, opts);
+    /* A case-only spelling difference is not a change. */
+    var changed = normalizeDocumentType(oldType) !== normalized;
+    var auditEntry = {
+      docIndex: docIndex,
+      documentName: oldCol.documentName || ('D' + (docIndex + 1)),
+      field: 'documentType',
+      from: oldType,
+      to: normalized,
+      orderedBefore: before.ordered.slice(),
+      orderedAfter: after.ordered.slice(),
+      footnoteBefore: before.footnoteDocuments.map(function (f) { return f.documentName; }),
+      footnoteAfter: after.footnoteDocuments.map(function (f) { return f.documentName; }),
+      excludedBefore: before.excluded.map(function (e) { return e.documentName; }),
+      excludedAfter: after.excluded.map(function (e) { return e.documentName; }),
+    };
+    return { columns: next, changed: changed, oldType: oldType, newType: normalized, orderResult: after, auditEntry: auditEntry };
+  }
 
   function normType(t) {
     if (t === null || t === undefined) return null;
@@ -9958,8 +10527,7 @@ if (typeof globalThis !== 'undefined') {
         index: i, col: col || {}, name: nameOf(col, i), kind: kind, type: type,
         effective: effectiveOf(col), adoption: adoptionOf(col),
         conflict: effectiveConflictOf(col),
-        minor: (col && col.minorChange === true) || (col && col.significantChange === false),
-        significant: (col && col.significantChange === true),
+        materiality: classifyAmendmentMateriality(col),
         affectsVested: (col && col.affectsSeparatedVested === true) ? true : ((col && col.affectsSeparatedVested === false) ? false : null),
         affectsOwner: (col && col.affectsMajorityOwner === true) ? true : ((col && col.affectsMajorityOwner === false) ? false : null),
       };
@@ -9973,9 +10541,28 @@ if (typeof globalThis !== 'undefined') {
         excluded.push({ index: it.index, documentName: it.name, reason: 'Non-governing document (' + (it.type || 'unknown type') + ') — included only as needed to clarify provisions or establish dates.' });
         return;
       }
-      if (it.kind === 'amendment' && it.minor && !it.significant) {
-        footnoteDocuments.push({ index: it.index, documentName: it.name, reason: 'Minor amendment — recorded in a footnote per plan-summary-rules.txt, not as a column.' });
+      /* Minor amendments go to footnotes, not columns — but ONLY
+       * when the materiality is established minor. An amendment
+       * whose materiality is uncertain (contradictory flags, or the
+       * reviewer flagged it uncertain without confirming) keeps its
+       * column and requires confirmation: it is never footnoted on
+       * a guess, and never dropped. An amendment of unknown
+       * materiality likewise keeps its column. */
+      if (it.kind === 'amendment' && it.materiality === 'minor') {
+        var src = it.col || {};
+        footnoteDocuments.push({
+          index: it.index, documentName: it.name,
+          effectiveDate: (src.effectiveDate || null),
+          adoptionDate: (src.adoptionDate || null),
+          minorChangeSummary: (src.minorChangeSummary || null),
+          imageViewerDocumentNumbers: (src.imageViewerDocumentNumbers || []),
+          reason: 'Minor amendment — recorded in a footnote per plan-summary-rules.txt, not as a column.',
+        });
         return;
+      }
+      if (it.kind === 'amendment' && it.materiality === 'uncertain') {
+        needsConfirmation = true;
+        reasons.push(it.name + ' is an amendment whose materiality is uncertain — confirm whether the change is minor (footnote) or significant (column) before it can be placed.');
       }
       kept.push(it);
     });
@@ -10107,7 +10694,14 @@ if (typeof globalThis !== 'undefined') {
     return { ordered: ordered, needsConfirmation: needsConfirmation, reasons: reasons, excluded: excluded, footnoteDocuments: footnoteDocuments };
   }
 
-  var api = { orderDocuments: orderDocuments, hasDocumentedNaBasis: hasDocumentedNaBasis };
+  var api = {
+    orderDocuments: orderDocuments, hasDocumentedNaBasis: hasDocumentedNaBasis,
+    DOCUMENT_TYPES: DOCUMENT_TYPES, normalizeDocumentType: normalizeDocumentType,
+    isFullDocumentType: isFullDocumentType,
+    classifyAmendmentMateriality: classifyAmendmentMateriality,
+    minorAmendmentFootnoteText: minorAmendmentFootnoteText,
+    reclassifyDocument: reclassifyDocument,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.R5Ordering = api;
 })();
@@ -10871,7 +11465,7 @@ var RATES_CALC_XLSX_B64 =
   "FAAAAAgAUI9UXaE7z04bAQAA3AMAABMAAAAAAAAAAAAAAKSBzh8AAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAkACQBJAgAA" +
   "GiEAAAAA";
 
-/* R5 Generator v0.10.0 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.11.0 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -11360,9 +11954,51 @@ function scrollToNextStep(){
   return true;
 }
 function loadData(next){
+  /* v0.11.0 (P1 integration): a re-scrape must not erase the audit
+     trail. docEdits records reviewer actions (a reclassification, a
+     read-in-full confirmation) against documents by name; when the
+     new data carries the SAME documents (same names — a re-scrape of
+     the same case), the entries survive with their document index
+     remapped to the new column order, including the reclassification
+     entry's ordered lists and the invalidated pair keys. A genuinely
+     new case (different document names) drops them: an audit entry
+     about another case's documents must never leak into this case.
+     Decisions, approvals and verifications still reset — only the
+     audit log is preserved. An entry that cannot be matched to a
+     document in the new data is dropped, never guessed. */
+  var keptEdits=[];
+  try{
+    var oldCols=(state.data&&state.data.documentColumns)||[];
+    var oldNames=oldCols.map(function(c){ return c&&c.documentName; });
+    var newCols=(next&&next.documentColumns)||[];
+    var newNames=newCols.map(function(c){ return c&&c.documentName; });
+    var indexMap={};
+    oldNames.forEach(function(n, i){ var j=newNames.indexOf(n); if(n&&j>=0) indexMap[i]=j; });
+    (state.docEdits||[]).forEach(function(e){
+      if(!e||typeof e.docIndex!=="number") return;
+      var name=(e.reclassification&&e.reclassification.documentName)||oldNames[e.docIndex]||null;
+      var ni=indexMap[e.docIndex];
+      if(name===null||ni===undefined) return;
+      var copy=clone(e);
+      copy.docIndex=ni;
+      if(copy.reclassification){
+        copy.reclassification.docIndex=ni;
+        ['orderedBefore','orderedAfter'].forEach(function(k){
+          if(Array.isArray(copy.reclassification[k])) copy.reclassification[k]=copy.reclassification[k].map(function(old){ return indexMap[old]; }).filter(function(v){ return v!==undefined; });
+        });
+      }
+      if(Array.isArray(copy.invalidated)) copy.invalidated=copy.invalidated.map(function(key){
+        var at=String(key).lastIndexOf(':'); if(at<0) return null;
+        var oldPos=parseInt(String(key).slice(at+1), 10);
+        if(indexMap[oldPos]===undefined) return null;
+        return String(key).slice(0, at+1)+indexMap[oldPos];
+      }).filter(function(k){ return k!==null; });
+      keptEdits.push(copy);
+    });
+  }catch(err){ keptEdits=[]; }
   normalizeProvisions(next);
   syncColumnDates(next);
-  state.data=next; state.decisions={}; state.approvalSource={}; state.bulkSkipped=[]; state.citationVerifications=[]; state.finalBlockers=[]; state.edited={}; state.docEdits=[]; state.sameMarks={}; state.bulkApprovals=[]; state.generated=null;
+  state.data=next; state.decisions={}; state.approvalSource={}; state.bulkSkipped=[]; state.citationVerifications=[]; state.finalBlockers=[]; state.edited={}; state.docEdits=keptEdits; state.sameMarks={}; state.bulkApprovals=[]; state.generated=null;
   state.generatedName=""; state.downloaded=false; state.contributionExport=null; state.contributionDownloaded=false; state.errors=[]; state.editing=null;
   state.flexInfo=[]; state.flexUnmapped=[]; state.flexConflicts=[]; state.headerConflicts=[];
   state.flexSources=[]; state.flexSourceLabel="";
@@ -11371,7 +12007,7 @@ function loadData(next){
 }
 function loadDemo(){
   var demo=clone(DEMO_R5_JSON);
-  state.docs=demo.documentColumns.map(function(d){return {fileName:d.documentName, documentType:d.documentType, effectiveDate:d.effectiveDate, adoptionDate:d.adoptionDate, phaseInPercent:d.phaseInPercent, phaseInAmount:d.phaseInAmount, phaseInNote:d.phaseInNote, imageViewerDocumentNumbers:d.imageViewerDocumentNumbers, reasons:["Synthetic demo case \u2014 invented documents."]};});
+  state.docs=demo.documentColumns.map(function(d){return {fileName:d.documentName, documentType:d.documentType, effectiveDate:d.effectiveDate, adoptionDate:d.adoptionDate, phaseInPercent:d.phaseInPercent, phaseInAmount:d.phaseInAmount, phaseInNote:d.phaseInNote, imageViewerDocumentNumbers:d.imageViewerDocumentNumbers, minorChange:(d.minorChange===undefined?null:d.minorChange), significantChange:(d.significantChange===undefined?null:d.significantChange), materialityUncertain:(d.materialityUncertain===true), materialityConfirmed:(d.materialityConfirmed===true), minorChangeSummary:(d.minorChangeSummary||null), affectsSeparatedVested:(d.affectsSeparatedVested===undefined?null:d.affectsSeparatedVested), affectsMajorityOwner:(d.affectsMajorityOwner===undefined?null:d.affectsMajorityOwner), reasons:["Synthetic demo case \u2014 invented documents."]};});
   loadData(demo); state.step=2; render();
 }
 /* ---- v1.4.0 mirrors (defects A–D, docs/REVIEW_VALIDATION.md) ----
@@ -11646,6 +12282,17 @@ function finalBlockers(data, decisions, approvalSource, ratesRecord, termination
       else if(dateNeedsConfirmation(entry)) blockers.push({key:"dates:D"+(docIndex+1)+"."+kind, reason:"Confirm the "+kind+" date \u2014 the source does not say what this date is."});
     });
   });
+  /* v0.11.0 (P1 minor amendments): an amendment whose materiality is
+     uncertain blocks final publication until the reviewer confirms
+     whether the change is minor (footnote) or significant (column) —
+     never footnoted on a guess. Mirror of review.ts
+     materialityUncertainBlockers. */
+  (data.documentColumns||[]).forEach(function(column, docIndex){
+    if(!column||column.documentType!=="amendment") return;
+    var minor=column.minorChange===true, significant=column.significantChange===true;
+    var uncertain=(column.materialityUncertain===true&&column.materialityConfirmed!==true)||(minor&&significant);
+    if(uncertain) blockers.push({key:"document:"+docIndex, reason:(column.documentName||("D"+(docIndex+1)))+": materiality uncertain \u2014 confirm whether the change is minor (footnote) or significant (column) before final publication."});
+  });
   if(dataHasRates(data)){
     var check=checkRatesFreshness(data, ratesRecord||null, terminationType||null);
     if(!check.fresh) blockers.push({key:"rates", reason:check.changedInputs.indexOf("rates record missing")>=0?"Rates were imported but their inputs were not recorded \u2014 re-import the calculator or confirm the inputs are unchanged.":"Rates are stale \u2014 changed: "+check.changedInputs.join(", ")+". Re-run the calculator."});
@@ -11741,7 +12388,12 @@ function classifyFile(name, text){
   if(applied.conflicts.length) reasons.push(applied.conflicts.join(" "));
   if(classified.unlabelledDates&&classified.unlabelledDates.length) reasons.push("Unlabelled date(s) found \u2014 place them in Review: "+classified.unlabelledDates.join(", ")+".");
   if(!applied.filled.length&&!applied.conflicts.length) reasons.push("No labelled date found \u2014 dates are unknown, never guessed.");
-  return {fileName:name, documentType:type, effectiveDate:col.effectiveDate, adoptionDate:col.adoptionDate, dates:col.dates, dateConflicts:applied.conflicts, unlabelledDates:classified.unlabelledDates||[], phaseInPercent:phase, phaseInAmount:null, phaseInNote:null, imageViewerDocumentNumbers:[], reasons:reasons};
+  return {fileName:name, documentType:type, effectiveDate:col.effectiveDate, adoptionDate:col.adoptionDate, dates:col.dates, dateConflicts:applied.conflicts, unlabelledDates:classified.unlabelledDates||[], phaseInPercent:phase, phaseInAmount:null, phaseInNote:null, imageViewerDocumentNumbers:[], reasons:reasons,
+    /* v0.11.0 (P1): the classifier guesses the TYPE from the file name
+       only — it never guesses whether an amendment's change is minor
+       or significant. minorChange / significantChange stay null
+       (unknown) until the reviewer classifies the change in Review. */
+    minorChange:null, significantChange:null, materialityUncertain:false, materialityConfirmed:false, minorChangeSummary:null, affectsSeparatedVested:null, affectsMajorityOwner:null};
 }
 function stepsInfo(){
   var rem=remainingFields().length, hm=headerMissing();
@@ -11822,6 +12474,103 @@ function headerFormHtml(){
    authoritative value: the Adoption Date provision cell shows it, falling
    back to that provision's own answer only when the column is blank.
    Edits are saved per document and recorded in state.docEdits (audit log). */
+/* v0.11.0 (P1 document classification + P1 minor amendments) — the
+   recalculation trigger for a document-type / materiality correction.
+   Plain-JS mirror of review.ts applyDocumentTypeChange, driven by
+   ordering.js reclassifyDocument (the one place a type change is
+   validated against the vocabulary and the ordering recomputed).
+   One entry point, one write (single-entry rule): the correction is
+   applied here and flows everywhere — the column, the uploaded
+   document, the ordering, the N/A classification, and the approvals.
+   - The new type must be in the vocabulary; an unknown name is
+     refused, never coined.
+   - Ordering is recomputed from the new columns (a reclassified
+     amendment can become the first column; a minor amendment can
+     move to footnotes).
+   - Every document-search N/A basis for the document is re-derived:
+     a full-plan type establishes it, a non-full type does not.
+   - Every approval the change affects is invalidated — the
+     document's own pairs, and pairs carried forward from it.
+   - The change is recorded in the audit log (state.docEdits) and the
+     document re-opens to draft.
+   The full governing-provision lifecycle recomputation needs the
+   extraction records, so it is NOT done here: the function marks the
+   reconciliation stale and the reviewer re-runs the scraper, which
+   rebuilds the provisions from the corrected columns. Returns
+   {ok, invalidated, orderResult} or {ok:false, error}. */
+function reclassifyDocumentInApp(di, patch){
+  var data=state.data; if(!data) return {ok:false, error:"No R5 data loaded."};
+  var col=data.documentColumns[di]; if(!col) return {ok:false, error:"No document at index "+di+" — nothing reclassified."};
+  if(!state.decisions) state.decisions={};
+  if(!state.approvalSource) state.approvalSource={};
+  if(!state.docEdits) state.docEdits=[];
+  patch=patch||{};
+  var FULL_TYPES=["full plan document","restatement","adoption agreement","prototype plan document"];
+  var VOCAB=["full plan document","amendment","restatement","SPD","AVR","CBA","minutes","adoption agreement","prototype plan document","other"];
+  var changes=[];
+  var newColumns=data.documentColumns.map(function(c){ var o={}; Object.keys(c||{}).forEach(function(k){ o[k]=c[k]; }); return o; });
+  var orderResult=null, auditEntry=null;
+  var newType=patch.documentType!==undefined?patch.documentType:col.documentType;
+  if(patch.documentType!==undefined && patch.documentType!==col.documentType){
+    if(VOCAB.indexOf(patch.documentType)<0) return {ok:false, error:"Unknown document type \""+patch.documentType+"\" — use one of: "+VOCAB.join(", ")+"."};
+    if(typeof globalThis!=="undefined"&&globalThis.R5Ordering&&typeof globalThis.R5Ordering.reclassifyDocument==="function"){
+      var rec=globalThis.R5Ordering.reclassifyDocument(data.documentColumns, di, patch.documentType, orderingOptsFor());
+      if(rec.error) return {ok:false, error:rec.error};
+      newColumns=rec.columns; orderResult=rec.orderResult; auditEntry=rec.auditEntry;
+    } else {
+      newColumns[di].documentType=patch.documentType;
+    }
+    changes.push({field:"documentType", from:col.documentType, to:patch.documentType});
+  }
+  ["minorChange","significantChange","materialityUncertain","materialityConfirmed","minorChangeSummary"].forEach(function(f){
+    if(patch[f]!==undefined && (newColumns[di][f]||null)!==patch[f]){ changes.push({field:f, from:(newColumns[di][f]===undefined?null:newColumns[di][f]), to:patch[f]}); newColumns[di][f]=patch[f]; }
+  });
+  if(!orderResult){
+    try{
+      if(typeof globalThis!=="undefined"&&globalThis.R5Ordering&&typeof globalThis.R5Ordering.orderDocuments==="function") orderResult=globalThis.R5Ordering.orderDocuments(newColumns, orderingOptsFor());
+    }catch(e){ orderResult=null; }
+  }
+  if(!auditEntry){
+    auditEntry={docIndex:di, documentName:col.documentName, field:"documentType", from:col.documentType, to:newType,
+      orderedBefore:[], orderedAfter:orderResult?orderResult.ordered.slice():[],
+      footnoteBefore:[], footnoteAfter:orderResult?(orderResult.footnoteDocuments||[]).map(function(f){ return f.documentName; }):[],
+      excludedBefore:[], excludedAfter:orderResult?(orderResult.excluded||[]).map(function(f){ return f.documentName; }):[]};
+  }
+  var established=FULL_TYPES.indexOf(String(newType).toLowerCase())>=0;
+  var invalidated=[];
+  Object.keys(data.provisions||{}).forEach(function(field){
+    var answers=data.provisions[field]||[];
+    answers.forEach(function(a, i){
+      if(!a) return;
+      var fromThis=i===di||(a.carriedForward&&a.carriedForward.fromDocumentIndex===di);
+      if(fromThis&&a.status==="notApplicable"&&a.naBasis&&a.naBasis.kind==="documentSearch") a.naBasis.documentTypeEstablished=established;
+      if(fromThis){
+        var key=field+":"+i;
+        if(state.decisions[key]!=="pending"||state.approvalSource[key]){ state.decisions[key]="pending"; delete state.approvalSource[key]; }
+        if(invalidated.indexOf(key)<0) invalidated.push(key);
+      }
+    });
+  });
+  data.documentColumns=newColumns;
+  var doc=state.docs[di];
+  if(doc){ doc.documentType=newColumns[di].documentType; ["minorChange","significantChange","materialityUncertain","materialityConfirmed","minorChangeSummary"].forEach(function(f){ if(patch[f]!==undefined) doc[f]=patch[f]; }); }
+  if(orderResult&&state.reconciliation){
+    state.reconciliation.ordered=orderResult.ordered.map(function(i){ return newColumns[i]?newColumns[i].documentName:"D"+(i+1); });
+    state.reconciliation.needsConfirmation=!!orderResult.needsConfirmation;
+    state.reconciliation.reasons=orderResult.reasons||[];
+    state.reconciliation.excluded=orderResult.excluded||[];
+    state.reconciliation.footnoteDocuments=orderResult.footnoteDocuments||[];
+  } else if(orderResult){
+    /* No reconciliation yet (e.g. the demo was loaded, not scraped):
+       record the recomputed ordering so generation can footnote. */
+    state.reconciliation={ordered:orderResult.ordered.map(function(i){ return newColumns[i]?newColumns[i].documentName:"D"+(i+1); }), needsConfirmation:!!orderResult.needsConfirmation, confirmed:false, reasons:orderResult.reasons||[], excluded:orderResult.excluded||[], footnoteDocuments:orderResult.footnoteDocuments||[], conflicts:[], summary:null, citationIssues:[]};
+  }
+  state.reconciliationStale={at:new Date().toISOString(), docIndex:di, reason:"Document type or materiality changed — re-run the scraper to recalculate the governing provisions."};
+  state.docEdits.push({docIndex:di, at:new Date().toISOString(), changes:changes, reclassification:auditEntry, invalidated:invalidated});
+  if(state.data) state.data.documentStatus="draft";
+  state.generated=null; state.generatedName=""; state.downloaded=false; state.contributionExport=null; state.contributionDownloaded=false;
+  return {ok:true, invalidated:invalidated, orderResult:orderResult};
+}
 function documentColumnsEditorHtml(){
   var d=state.data; if(!d) return "";
   var h='<h3>Documents \u2014 dates and phase-in</h3><p class="small">One editor per document. A date left blank is unknown \u2014 never guessed, never filled with a made-up date. Save each document when done; the change is recorded in the audit log.</p>';
@@ -11848,6 +12597,26 @@ function documentColumnsEditorHtml(){
     h+='<div class="card" style="margin-top:8px"><strong>D'+(di+1)+' \u2014 '+esc(col.documentName)+'</strong> <span class="small">'+esc(col.documentType||"")+'</span>'
       +'<p class="small">Effective date: '+(col.effectiveDate?esc(col.effectiveDate):"unknown")+' \u00B7 Adoption date: '+(col.adoptionDate?esc(col.adoptionDate):"unknown")+'</p>'
       +dateLine
+      /* v0.11.0 (P1 document classification): the type is editable.
+         The classifier only guessed it from the file name. Changing
+         it here recomputes the ordering, the N/A classification, and
+         invalidates the approvals the change affects (see
+         reclassifyDocumentInApp) — never a silent correction. */
+      +'<label>Document type<select data-doc="'+di+'" data-doc-field="documentType">'
+      +['full plan document','amendment','restatement','SPD','AVR','CBA','minutes','adoption agreement','prototype plan document','other'].map(function(t){ return '<option value="'+t+'"'+(col.documentType===t?' selected':'')+'>'+t+'</option>'; }).join('')
+      +'</select></label>'
+      /* v0.11.0 (P1 minor amendments): for an amendment, say whether
+         the change is minor (footnote) or significant (column). Both
+         blank means unknown — the amendment keeps a column. Tick
+         "Materiality uncertain" when unsure, and tick "I confirm
+         this classification" once decided; an uncertain amendment is
+         never footnoted on a guess. The summary is the footnote text. */
+      +'<label><input type="checkbox" data-doc="'+di+'" data-doc-field="minorChange"'+(col.minorChange===true?' checked':'')+'> Minor change (amendment only — goes in a footnote, not a column)</label>'
+      +'<label><input type="checkbox" data-doc="'+di+'" data-doc-field="significantChange"'+(col.significantChange===true?' checked':'')+'> Significant change (amendment only — gets a column)</label>'
+      +'<label>What the minor change is (footnote text)<input type="text" data-doc="'+di+'" data-doc-field="minorChangeSummary" value="'+esc(col.minorChangeSummary||"")+'"></label>'
+      +'<label><input type="checkbox" data-doc="'+di+'" data-doc-field="materialityUncertain"'+(col.materialityUncertain===true?' checked':'')+'> Materiality uncertain — I am not sure if this change is minor or significant</label>'
+      +'<label><input type="checkbox" data-doc="'+di+'" data-doc-field="materialityConfirmed"'+(col.materialityConfirmed===true?' checked':'')+'> I confirm this classification</label>'
+      +(state.reconciliationStale&&state.reconciliationStale.docIndex===di?'<p class="alert">Document type or materiality changed — re-run the scraper to recalculate the governing provisions.</p>':'')
       +'<label>Effective date<input type="date" data-doc="'+di+'" data-doc-field="effectiveDate" value="'+esc(col.effectiveDate||"")+'"></label>'
       +'<label>Adoption date<input type="date" data-doc="'+di+'" data-doc-field="adoptionDate" value="'+esc(col.adoptionDate||"")+'"></label>'
       +'<label>Execution date (signed)<input type="date" data-doc="'+di+'" data-doc-field="executionDate" value="'+esc(col.dates&&col.dates.execution?col.dates.execution.value||"":"")+'"></label>'
@@ -12144,6 +12913,21 @@ function bindStep(){
             var res=R5Extract.extractFile(new Uint8Array(r2.result), f.name);
             d=classifyFile(f.name, res.text||"");
             d.text=res.text||"";
+            /* PDF page metadata (v0.11.0, P0): the extractor's verified
+               page numbers — firstTextPage, pageNumbering, pageVerified,
+               pageTexts — stored once on the document, in one object
+               (PdfPageMetadata in types.ts; the runtime shape is
+               normalized by R5Pipeline.normalizePdfPageMetadata).
+               runScraper passes this object to the pipeline; nothing
+               else computes a page. A .docx has no pages: the fields
+               stay null / false, never invented. Stored even when the
+               extraction failed, so a later re-read never has to guess. */
+            d.pageMetadata=(res.kind==="pdf")
+              ? { firstTextPage:(res.firstTextPage===undefined?null:res.firstTextPage),
+                  pageNumbering:(res.pageNumbering===undefined?null:res.pageNumbering),
+                  pageVerified:res.pageVerified===true,
+                  pageTexts:(res.pageTexts===undefined?null:res.pageTexts) }
+              : { firstTextPage:null, pageNumbering:null, pageVerified:false, pageTexts:null };
             if(res.error) d.extractError=res.error;
             else { d.extractedChars=res.chars; d.extractedPages=res.pages; }
           }catch(err){
@@ -12333,6 +13117,7 @@ function bindStep(){
           if(nv===null) delete col.dates[kind].conflict;
         }
       }
+      var classPatch={};
       Array.prototype.forEach.call(document.querySelectorAll('[data-doc="'+di+'"]'), function(inp){
         var f=inp.getAttribute("data-doc-field"), v=inp.value, nv;
         if(f==="effectiveDate") saveDate("effective","effectiveDate",v);
@@ -12342,6 +13127,14 @@ function bindStep(){
         else if(f==="terminationDate") saveDate("termination",null,v);
         else if(f==="phaseInPercent"||f==="phaseInAmount"){ nv=(v===""?null:Number(v)); if(col[f]!==nv){ changes.push({field:f, from:col[f], to:nv}); col[f]=nv; } }
         else if(f==="readComplete"){ nv=!!inp.checked; var cur=col[f]===true; if(cur!==nv){ changes.push({field:f, from:cur, to:nv}); col[f]=nv; } }
+        /* v0.11.0 (P1): type / materiality are NOT applied here — they
+           go through reclassifyDocumentInApp below, which recomputes
+           the ordering, re-derives N/A bases, invalidates approvals,
+           and records the audit entry. A checkbox value is its checked
+           state, never the "on" string. */
+        else if(f==="documentType"){ if(v!==col.documentType) classPatch.documentType=v; }
+        else if(f==="minorChange"||f==="significantChange"||f==="materialityUncertain"||f==="materialityConfirmed"){ nv=!!inp.checked; if((col[f]===true)!==nv) classPatch[f]=nv; }
+        else if(f==="minorChangeSummary"){ nv=(v===""?null:v); if((col[f]||null)!==nv) classPatch[f]=nv; }
         else { nv=(v===""?null:v); if(col[f]!==nv){ changes.push({field:f, from:col[f], to:nv}); col[f]=nv; } }
       });
       /* Keep the uploaded-document list in step 1 in step with the column. */
@@ -12352,6 +13145,7 @@ function bindStep(){
         if(state.data) state.data.documentStatus="draft";
         state.generated=null; state.generatedName=""; state.downloaded=false; state.contributionExport=null; state.contributionDownloaded=false;
       }
+      if(Object.keys(classPatch).length) reclassifyDocumentInApp(di, classPatch);
       render();
     });
   });
@@ -12521,6 +13315,27 @@ function docKindOf(d){
 function orderKeyFor(docs){
   return (docs||[]).map(function(d){ return (d.fileName||"")+"@"+(d.effectiveDate||""); }).join("|");
 }
+/* The ordering options for this run (v0.11.0, P1 integration): BPD /
+   DOPT from the LOADED case's header, when the reviewer already
+   entered them — they set the five-year historical window, so a
+   document superseded before the window can be filtered. On a first
+   scrape there is no loaded case yet, so both are null and no
+   document is filtered as historical (the same as before); a
+   re-scrape after the header is entered re-applies the filter with
+   the real dates. The skeleton's demo dates are never used here —
+   they belong to the demo case, not this one. */
+function orderingOptsFor(){
+  /* Only when the loaded case IS the documents being scraped (same
+     names, same order): the header dates then belong to this case.
+     A fresh upload after the demo was loaded must NOT inherit the
+     demo's DOPT — its dates belong to the demo case, not this one —
+     so a name mismatch means no dates and no historical filtering. */
+  var cover=(state.data&&state.data.coverPage)||null;
+  var cols=(state.data&&state.data.documentColumns)||[];
+  var same=cols.length===state.docs.length&&cols.length>0&&cols.every(function(c,i){ return c&&state.docs[i]&&c.documentName===state.docs[i].fileName; });
+  if(!same) return {bpd:null, dopt:null};
+  return {bpd:(cover&&cover.bpd)||null, dopt:(cover&&cover.dopt)||null};
+}
 /* Confirm the document order after runScraper blocked on it (v0.9.0,
    P0-2). Records the confirmation for the audit log and re-runs the
    scraper with the confirmed order. The Review/Help button that calls
@@ -12576,8 +13391,8 @@ function runScraper(){
   }
   var tRead=nowMs();
   var texts=[];
-  state.docs.forEach(function(d, i){ if(d.text) texts.push({name:d.fileName, text:d.text, docIndex:i, kind:docKindOf(d), firstPage:(d.firstPage||null), pageNumbering:(d.pageNumbering||null)}); });
-  if(state.pastedText) texts.push({name:"Pasted text", text:state.pastedText, docIndex:state.docs.length, kind:"text", firstPage:null, pageNumbering:null});
+  state.docs.forEach(function(d, i){ if(d.text) texts.push({name:d.fileName, text:d.text, docIndex:i, kind:docKindOf(d), pageMetadata:(d.pageMetadata||null)}); });
+  if(state.pastedText) texts.push({name:"Pasted text", text:state.pastedText, docIndex:state.docs.length, kind:"text", pageMetadata:null});
   stage("file reading", tRead);
   perf.documents=texts.length;
   var knownPages=0, anyPages=false;
@@ -12592,7 +13407,12 @@ function runScraper(){
      types a value (actuary entry) or picks a source. Never inherit the
      demo's sources for another case's facts. */
   delete skel.headerSources;
-  skel.documentColumns=state.docs.map(function(d){return {documentName:d.fileName, documentType:d.documentType, effectiveDate:(d.effectiveDate||null), adoptionDate:(d.adoptionDate||null), dates:(d.dates||null), phaseInPercent:(d.phaseInPercent===undefined?null:d.phaseInPercent), phaseInAmount:(d.phaseInAmount===undefined?null:d.phaseInAmount), phaseInNote:(d.phaseInNote===undefined?null:d.phaseInNote), imageViewerDocumentNumbers:d.imageViewerDocumentNumbers};});
+  /* v0.11.0 (P1 minor amendments): the classification flags travel
+     with the document into the column — runScraper used to rebuild
+     the columns without minorChange / significantChange, so the
+     footnote path was unreachable from the app. A flag the reviewer
+     never set stays null (unknown), never guessed. */
+  skel.documentColumns=state.docs.map(function(d){return {documentName:d.fileName, documentType:d.documentType, effectiveDate:(d.effectiveDate||null), adoptionDate:(d.adoptionDate||null), dates:(d.dates||null), phaseInPercent:(d.phaseInPercent===undefined?null:d.phaseInPercent), phaseInAmount:(d.phaseInAmount===undefined?null:d.phaseInAmount), phaseInNote:(d.phaseInNote===undefined?null:d.phaseInNote), imageViewerDocumentNumbers:d.imageViewerDocumentNumbers, minorChange:(d.minorChange===undefined?null:d.minorChange), significantChange:(d.significantChange===undefined?null:d.significantChange), materialityUncertain:(d.materialityUncertain===true), materialityConfirmed:(d.materialityConfirmed===true), minorChangeSummary:(d.minorChangeSummary||null), affectsSeparatedVested:(d.affectsSeparatedVested===undefined?null:d.affectsSeparatedVested), affectsMajorityOwner:(d.affectsMajorityOwner===undefined?null:d.affectsMajorityOwner)};});
   if(state.pastedText) skel.documentColumns.push({documentName:"Pasted text", documentType:"other", effectiveDate:null, adoptionDate:null, phaseInPercent:null, phaseInAmount:null, phaseInNote:null, imageViewerDocumentNumbers:[]});
   if(!skel.documentColumns.length) skel.documentColumns=[{documentName:"Pasted text", documentType:"other", effectiveDate:null, adoptionDate:null, phaseInPercent:null, phaseInAmount:null, phaseInNote:null, imageViewerDocumentNumbers:[]}];
   skel.planMetadata.planName="Untitled Plan (scraper \u2014 edit the header)";
@@ -12605,7 +13425,8 @@ function runScraper(){
      confirmDocumentOrder() records the confirmation. */
   var planColumns=skel.documentColumns.slice(0, state.docs.length);
   var tOrder=nowMs();
-  var orderRes=R5Pipeline.resolveOrdering(planColumns);
+  var orderingOpts=orderingOptsFor();
+  var orderRes=R5Pipeline.resolveOrdering(planColumns, orderingOpts);
   var orderMs=nowMs()-tOrder;
   var confirmed=!!(state.orderConfirmedFor&&state.orderConfirmedFor===orderKeyFor(state.docs));
   if(orderRes.needsConfirmation&&!confirmed){
@@ -12623,20 +13444,23 @@ function runScraper(){
   var orderedDocs=orderRes.ordered.map(function(i){ return state.docs[i]; });
   state.docs.forEach(function(d, i){ if(orderRes.ordered.indexOf(i)<0) orderedDocs.push(d); });
   state.docs=orderedDocs;
-  skel.documentColumns=state.docs.map(function(d){return {documentName:d.fileName, documentType:d.documentType, effectiveDate:(d.effectiveDate||null), adoptionDate:(d.adoptionDate||null), dates:(d.dates||null), phaseInPercent:(d.phaseInPercent===undefined?null:d.phaseInPercent), phaseInAmount:(d.phaseInAmount===undefined?null:d.phaseInAmount), phaseInNote:(d.phaseInNote===undefined?null:d.phaseInNote), imageViewerDocumentNumbers:d.imageViewerDocumentNumbers};});
+  /* v0.11.0 (P1): same pass-through as above, after the reorder —
+     the flags travel with the document, not the position. */
+  skel.documentColumns=state.docs.map(function(d){return {documentName:d.fileName, documentType:d.documentType, effectiveDate:(d.effectiveDate||null), adoptionDate:(d.adoptionDate||null), dates:(d.dates||null), phaseInPercent:(d.phaseInPercent===undefined?null:d.phaseInPercent), phaseInAmount:(d.phaseInAmount===undefined?null:d.phaseInAmount), phaseInNote:(d.phaseInNote===undefined?null:d.phaseInNote), imageViewerDocumentNumbers:d.imageViewerDocumentNumbers, minorChange:(d.minorChange===undefined?null:d.minorChange), significantChange:(d.significantChange===undefined?null:d.significantChange), materialityUncertain:(d.materialityUncertain===true), materialityConfirmed:(d.materialityConfirmed===true), minorChangeSummary:(d.minorChangeSummary||null), affectsSeparatedVested:(d.affectsSeparatedVested===undefined?null:d.affectsSeparatedVested), affectsMajorityOwner:(d.affectsMajorityOwner===undefined?null:d.affectsMajorityOwner)};});
   if(state.pastedText) skel.documentColumns.push({documentName:"Pasted text", documentType:"other", effectiveDate:null, adoptionDate:null, phaseInPercent:null, phaseInAmount:null, phaseInNote:null, imageViewerDocumentNumbers:[]});
   if(!skel.documentColumns.length) skel.documentColumns=[{documentName:"Pasted text", documentType:"other", effectiveDate:null, adoptionDate:null, phaseInPercent:null, phaseInAmount:null, phaseInNote:null, imageViewerDocumentNumbers:[]}];
   /* Texts again, in the reconciled order (state.docs was reordered
      above, so docIndex is now the reconciled position). */
   texts=[];
-  state.docs.forEach(function(d, i){ if(d.text) texts.push({name:d.fileName, text:d.text, docIndex:i, kind:docKindOf(d), firstPage:(d.firstPage||null), pageNumbering:(d.pageNumbering||null)}); });
-  if(state.pastedText) texts.push({name:"Pasted text", text:state.pastedText, docIndex:state.docs.length, kind:"text", firstPage:null, pageNumbering:null});
+  state.docs.forEach(function(d, i){ if(d.text) texts.push({name:d.fileName, text:d.text, docIndex:i, kind:docKindOf(d), pageMetadata:(d.pageMetadata||null)}); });
+  if(state.pastedText) texts.push({name:"Pasted text", text:state.pastedText, docIndex:state.docs.length, kind:"text", pageMetadata:null});
   var fields=ITEM_QUESTIONS.map(function(q){ return q.field; });
   /* --- per-document pipeline: extraction, then provision
      identification (structured contract records). A document's kind
-     and first page come from its own extraction, so PDF citations
-     carry the real page (null when the page is unknown - never
-     fabricated). Documents with no text (extraction failed, or an
+     and page metadata come from its own extraction (bindStep), so PDF
+     citations carry the verified page (null when the page is
+     unverified — scan, stream-order, or unknown numbering — never
+     fabricated, never an estimate). Documents with no text (extraction failed, or an
      empty file) keep their column with missing answers - never
      guessed, never dropped; reconciliation carries nothing forward
      into them, because a document that was not read is silent about
@@ -12648,9 +13472,13 @@ function runScraper(){
     /* documentType matters: the scraper only records an N/A basis as
        established for a full plan document / restatement (Worker 1's
        P0-3 rule) — without the type, every scraper N/A would arrive
-       unestablished and be downgraded to missing on reconcile. */
-    var r=R5Pipeline.identifyProvisions(ti.text, {documentName:ti.name, docIndex:ti.docIndex, nlp:nlp, effectiveDate:(col&&col.effectiveDate)||null, documentType:(col&&col.documentType)||null});
-    foundByDoc[ti.docIndex]={found:r, kind:ti.kind, firstPage:ti.firstPage, effectiveDate:(col&&col.effectiveDate)||null, name:ti.name};
+       unestablished and be downgraded to missing on reconcile.
+       Page metadata (v0.11.0, P0): the document's own extraction
+       result (bindStep) — kind + pageMetadata — goes to the pipeline
+       with the text, so a PDF citation carries its verified page
+       (or null when the page is unverified, never an estimate). */
+    var r=R5Pipeline.identifyProvisions(ti.text, {documentName:ti.name, docIndex:ti.docIndex, nlp:nlp, effectiveDate:(col&&col.effectiveDate)||null, documentType:(col&&col.documentType)||null, kind:ti.kind, pageMetadata:(ti.pageMetadata||null)});
+    foundByDoc[ti.docIndex]={found:r, kind:ti.kind, pageMetadata:(ti.pageMetadata||null), effectiveDate:(col&&col.effectiveDate)||null, name:ti.name};
     statsByDoc[ti.docIndex]=r.stats;
   });
   stage("extraction", tExtract);
@@ -12672,7 +13500,7 @@ function runScraper(){
   var planCount=state.docs.length;
   var planRecords=perDocRecords.slice(0, planCount);
   var planCols=skel.documentColumns.slice(0, planCount);
-  var rec=R5Pipeline.reconcileAllProvisions(fields, planRecords, planCols, {confirmedOrder:orderRes.ordered.map(function(i, pos){ return pos; }), excluded:orderRes.excluded||[], footnoteDocuments:orderRes.footnoteDocuments||[]});
+  var rec=R5Pipeline.reconcileAllProvisions(fields, planRecords, planCols, {confirmedOrder:orderRes.ordered.map(function(i, pos){ return pos; }), excluded:orderRes.excluded||[], footnoteDocuments:orderRes.footnoteDocuments||[], orderingOpts:orderingOpts});
   var reconciled=rec.provisions;
   if(state.pastedText&&perDocRecords[planCount]){
     var pastedByField={};
@@ -12845,7 +13673,10 @@ function buildGeneratedDocx(eff){
       headerPlanNameCell:headerPlanNameCell,
       lumpSumSegmentText:lumpSumSegmentText, annuityScheduleText:annuityScheduleText, rateText:rateText,
       provisionCellForDoc:formatProvisionCellForDoc,
-      blockDocuments:blockDocuments, provisionRows:PROVISION_ROWS
+      blockDocuments:blockDocuments, provisionRows:PROVISION_ROWS,
+      /* v0.11.0 (P1 minor amendments): the ordering's footnote list —
+         minor amendments render as footnotes, not columns. */
+      footnoteDocuments:(state.reconciliation&&state.reconciliation.footnoteDocuments)||[]
     }, state.sameMarks);
     return {ok:true, bytes:bytes};
   }catch(err){
@@ -13024,7 +13855,7 @@ function showHelp(){
     +'<li><strong>Generate is locked.</strong> The header is incomplete (plan name, case number, DOPT), or items are still pending. The locked message names what is missing.</li>'
     +'<li><strong>The .docx will not open.</strong> Check where the file was saved. On an iPhone use Share the .docx. A download from inside another app may not save anywhere at all.</li></ul>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
-    +'<h3>What\u2019s new \u2014 v0.10.0</h3><p class="small">What v0.10.0 added: six defect fixes from the final review. The scraper now reads anniversary-basis retirement ages ("age 65 or 5th anniversary of participation, if later"), keeps AND/OR in eligibility conditions, and tells employee contributions apart from employer ones by who pays, never by the word alone. An N/A now needs a document confirmed read in full: each document in Review has an "I read this document in full" box, and the final gate refuses a document-search N/A from a document you have not confirmed. PDF page numbers from the file-order scan are now labelled "scan", never verified \u2014 only the page tree verifies a number. The file now carries a Content-Security-Policy (connect-src \u2018none\u2019): it makes no network connection. Two label gaps are fixed (header source picker, rates paste box). Office Word and office browser checks are still office verification, not claimed here.</p>'
+    +'<h3>What\u2019s new \u2014 v0.11.0</h3><p class="small">What v0.11.0 added: PDF citations now carry the verified page - a one-page PDF cites page 1 from the page tree, and a scan PDF cites no page until you verify it. Document types are now yours to correct in Review (10 types), and a minor amendment goes in a footnote, not a column - with your summary, or none. Eligibility now reads "1,000 hours" without the words "of service", and a sentence whose numbers disagree reads ambiguous, never missing and never a partial value. Re-running the scraper keeps the audit log, and the five-year historical filter now applies when BPD/DOPT are known. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.9.0</h3><p class="small">What v0.9.0 added: office instructions and checks. The Help centre and the README now carry the 15-step office checklist (docs/OFFICE_CHECKLIST.md is the printable record sheet), the Draft and Final rules, the no-OCR note, and a diagnostic list for common failures. The Download step shows the run time per stage when the run records it. A new end-to-end test harness (scripts/verify_e2e.cjs, with python-docx checks in scripts/verify_e2e_docx.py) drives the full sequence from upload to the Word document against hand-written expected results. The performance report (docs/PERFORMANCE_v0.9.0.md) measures each stage separately. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.8.0</h3><p class="small">What v0.8.0 added: citations, dates, and approval controls (audit Phases 2\u20133). Every present provision now carries its supporting text as well as its document, section, and page \u2014 the deterministic scraper reads the text from the plan itself, and a present item with no supporting text is flagged, never filled in. Dates are kept apart: each document has an adoption, effective, execution, freeze, and termination date, each only when a label in the document says what it is \u2014 the first date found is never the effective date, and a date with no label is listed for you to place. Amendments no longer leave a blank cell when they are silent about a provision: the governing rule carries forward with a trace to the document it came from, and N/A counts only with affirmative evidence. \u201CApprove all\u201D now approves only items found with a complete citation; missing, ambiguous, and unsupported items are skipped and listed, and only your per-item Approve clears one for the final document. Editing a value resets its approval, and any edit re-opens a final document to draft. Generate now has two buttons: draft (as before) and final, which runs the final gate \u2014 header complete, every pair reviewed, every citation complete, every date confirmed, imported rates fresh \u2014 and lists what blocks it. A citation whose page is unknown can be verified after you check the document (a \u201CVerify citation\u201D button on the row). Imported rates record the inputs they were calculated under (DOPT, plan anniversary, NOIT / NOD, termination type); changing one clears the rates and says why. The structured extraction pipeline (identify \u2192 conditions \u2192 normalize \u2192 reconcile \u2192 verify \u2192 review) is now inside the file, and the independent actuarial test suite (scripts/verify_actuarial.cjs) checks the scraper against hand-written fictional plans. Recall on the two sample plans is unchanged (St. Rose 39 present / 15 N/A / 7 missing; Blond 41 / 19 / 1). What v0.7.1 added: header facts now cite their real source. Every header fact (plan name, dates, front-page facts) and every document now carries its source in the contribution \u2014 the TWG Memo, Trusteeship Agreement, cms-screens, PIP, a plan document, the Book of Job, a prior work product, or your own entry when you typed it. Each header field has a Source picker in Review; a fact with no source recorded says so (not blocking), never a guessed source and never a blocking missing-evidence flag. Imported JSON records its source per fact; a flex import records its source type. Schema is now v1.3.0 (headerSources, optional). What v0.7.0 added: WorkProductContribution export. Step 5 now has a \u201CDownload contribution (JSON)\u201D button next to the .docx: the same reviewed R5 as a versioned JSON package (<case>R5.contribution.json) for R1 \u2014 one finding per provision per document with its citation, document and date findings, and rates findings only when the calculator output is in. Missing or ambiguous items are flagged, never guessed. The audit log records the export. The .docx is unchanged. What v0.6.0 added: template fill. Generate now fills the official Plan Summary shell (copy B, Version as of 03/30/2023) instead of rebuilding the .docx from scratch \u2014 the header, rates, and provisions tables come from the shell itself, so the layout, styles, and footer are the official ones. Dates: an unknown effective or adoption date is now blank, never a made-up date, and each document has one authoritative adoption date \u2014 a filled adoption-date answer writes through to the document column, and the Review step has a per-document editor for dates and phase-in. Phase-in is now the full provision: percent, dollar amount, and conditions (for example $80/80%). What v0.5.0 added: Missing-items scraper prompt. The deterministic scraper finds most provisions, but some items it never finds \u2014 on the two sample plans, 7 items on St. Rose and 1 on Blond. After the scraper runs, Step 2 now shows how many items are missing and a \u201CDownload missing-items prompt\u201D button. The prompt lists ONLY those missing items, grouped by document, with the same rules as the full scraper prompt (STE 100 minimal values, a citation for every present answer, never guess, one answer per document, PBGC rates left null). Give the prompt and the plan documents to an LLM \u2014 Microsoft Copilot in the office, or any LLM at home \u2014 and feed the JSON it returns back into the app in Step 2. The JSON is partial (only the missing fields): the app validates every answer and merges it into the data already loaded \u2014 it fills only slots that are still missing, never overwrites a value the app already has (an ignored value is listed in Review, never silently dropped), never auto-fills an ambiguous slot, and refuses the whole payload if the document columns do not match or one answer is invalid. The newly filled items need review in Step 3 before Generate, like everything else. The full scraper prompt is unchanged, and the deterministic scraper is unchanged \u2014 the prompt only covers what the scraper could not find. What v0.4.12 added: PBGC rates calculator round-trip: a \u201CPBGC rates \u2014 calculator round-trip\u201D section now sits in Review, under the header form, and its status also shows on Generate and Download. Download the rates calculator (.xlsx) gives you the real pbgc-rates-r5-header-v1.1.2.xlsx, pre-filled from your data \u2014 DOPT, stability M, lookback 1, plan anniversary as MMDD, NOIT and NOD; the termination type (4041(c) / 4042) can be picked in the app or typed in Excel. Open the file in Excel with the ATPBGC add-in, type the termination type if you did not pick it and the UNGB, save, and upload it back \u2014 the app reads the Outputs, checks the PPALSRATE / RATETIER / SPARR formulas are present, the cached values were actually calculated, the lookup date is the first day of the month after your DOPT, and the TID status is OK before SPARR is accepted, and fills the header rates with the BCV function and inputs as provenance. The rates table in the generated Word document now shows the real segment strings (\u201CFirst Segment 0.69% for first 5 years\u201D and so on) instead of the CALCULATED marker. The hard limit stays: the app cannot calculate the rates itself \u2014 the values always come from Excel. A \u201CPaste the Outputs instead\u201D fallback takes the B3:B5 / E3:E4 / B8 lines with a confirmation tick; its provenance says so, because pasted text cannot carry the formulas. What v0.4.11 added: Correction to \u201Csame\u201D: the first column of every repeated provisions block (D1, D4, D7, \u2026) now always shows the full summary value with its own citation, even when the provision is identical to the previous document\u2019s. \u201CSame\u201D only happens inside a block (D2 vs D1, D3 vs D2, D5 vs D4, D6 vs D5, \u2026), so each block stands on its own and its first column anchors it \u2014 a \u201Csame\u201D in D4 would have sent you flipping back to the previous block to find out what it means. The \u201CMark same\u201D button is likewise not offered on a block\u2019s first column. What v0.4.10 added: After a bulk approval the page now scrolls itself to the Continue to Generate button and puts the focus on it, so there is no long scroll back through the 61 items. The scroll happens even when the gate is still blocked (for example after \u201CApprove found only\u201D left items pending) \u2014 the button is there with its blocking reason, so you land exactly where the next action is. Individual Approve / Edit / Reject never scrolls. Download on iPhone: a \u201CShare the .docx\u2026\u201D button now sits next to Download on the Download step. It opens the iPhone share sheet (Save to Files, AirDrop, Mail) and only appears when the browser can share the file; the shared file is the same document the Download button saves, and Download itself is unchanged for desktop. On iPhone the Download step also says plainly where the file should land (Files app, under Downloads, in Safari) and to use Share if it does not appear \u2014 inside another app a download may not save anywhere at all. The audit log has a Share button too, on the same terms. What v0.4.9 added: per-document provision values: each document now keeps its own 61 answers, each with its own citation. A later document no longer overwrites or merges into an earlier one, and a difference between documents is a change, not an ambiguity. In the Word document, a value identical to the previous document renders as just the word \u201Csame\u201D (lowercase) with that document\u2019s own location reference (e.g. \u201Csame / D2 \u00a75.02 s196\u201D) \u2014 except the first column of each block, which always shows the full value (see v0.4.11 above); a changed value renders in full with its own citation; no provision renders \u201CN/A\u201D; nothing found renders \u201C\u2014 missing \u2014\u201D, never guessed. The demo shows it: Amendment 1 raises the accrual factor to 2.0%, so that cell shows the new value in D2, while every unchanged item shows \u201Csame\u201D in D2 and D3. Review is per document too: each item shows one row per document with its own Approve / Edit / Reject, and a \u201CMark same\u201D button when the scraper worded the same content differently. Two bulk buttons sit above the 61 items: \u201CApprove all\u201D approves every item in every column (missing items still render as \u201C\u2014 missing \u2014\u201D, never invented), and \u201CApprove found only\u201D approves only the items the scraper found, leaving ambiguous and missing items for individual review. Both are recorded in the audit log. Header gate fixed: typing a case number or DOPT now reaches the app as you type (the old \u201Cchange\u201D-only saving missed keystrokes on iOS and left the next step locked), and the locked message now names the missing field in plain words (\u201CDOPT\u201D, \u201CCase number\u201D, \u201CPlan name\u201D) instead of a raw key. The gate itself is unchanged: plan name, case number, and DOPT are all still required before Generate. The schema is now v1.1.0: provisions carry one answer per document column; an old single-answer JSON still imports, read as the D1 answer. What v0.4.8 added: start dates fixed (items 7 and 10 read the retirement-date definition and commencement sentences, with flagged inference when the plan only says benefits commence on the retirement date). Recall on the two sample plans is unchanged. Still a single HTML file: double-click to open, no install, no server, no internet. PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'
     +'<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="primary" id="hTour">Take the 2-minute tour</button><button type="button" id="hWelcome">Show the welcome again</button><button type="button" id="hClose">Close</button></div>');

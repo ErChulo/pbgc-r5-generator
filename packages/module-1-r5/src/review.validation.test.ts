@@ -7,17 +7,22 @@ import { normalizeR5Json, PROVISION_FIELDS } from './types';
 import {
   approvePairExplicitly,
   applyAnswerEdit,
+  applyDocumentTypeChange,
   bulkApproveAll,
   bulkApproveSafe,
   comparisonKey,
   hasAffirmativeAbsenceEvidence,
+  invalidateApprovalsForDocumentChange,
+  invalidatedPairsForDocumentChange,
   isMateriallyUnresolved,
+  materialityUncertainBlockers,
   pairKey,
   pairReadyForFinal,
   reconcileProvision,
   resetApprovalOnEdit,
   unresolvedReason,
 } from './review';
+import { reclassifyDocument } from './ordering.js';
 import {
   checkRatesFreshness,
   citationIssues,
@@ -835,5 +840,124 @@ describe('defect 4 (v0.10.0) — an N/A needs a complete document, not just a ba
       expect(pairReadyForFinal(answer, 'approved', 'explicit', incomplete)).toBe(gate.finalReadyWhenIncomplete);
       expect(pairReadyForFinal(answer, 'approved', 'explicit', complete)).toBe(gate.finalReadyWhenComplete);
     }
+  });
+});
+
+describe('v0.11.0 P1 — document-type correction invalidates approvals and re-derives N/A bases', () => {
+  const NA_FIELD = 'cashBalanceInitialBalance';
+  function naData(): R5Json {
+    const d = completeDemo();
+    // D2 (amendment) claims N/A by a full-document search — recorded
+    // as unestablished under the old type.
+    d.provisions[NA_FIELD][1] = {
+      status: 'notApplicable', value: 'N/A', citation: null, note: null, audit: ['D2: no provision'],
+      naBasis: { kind: 'documentSearch', text: 'No cash-balance provision (full-document search).', section: null, documentTypeEstablished: false },
+    };
+    // D3 carries the D1 governing NRA forward from D1.
+    d.provisions.normalRetirementAgeService[2] = {
+      ...d.provisions.normalRetirementAgeService[2],
+      carriedForward: { fromDocumentIndex: 0, fromDocument: DOC1, value: 'Age 65; 5 yrs service' },
+    };
+    return d;
+  }
+  function approvedAll(data: R5Json) {
+    const { decisions, approvalSource } = approveDemo(data);
+    return { decisions, approvalSource };
+  }
+
+  it('invalidatedPairsForDocumentChange: the document itself plus carried-forward dependents', () => {
+    const d = naData();
+    const keys = invalidatedPairsForDocumentChange(d.provisions, 0);
+    expect(keys).toContain('normalRetirementAgeService:0');
+    expect(keys).toContain('normalRetirementAgeService:2'); // carried forward from D1
+    expect(keys).not.toContain('normalRetirementAgeService:1');
+    expect(keys).not.toContain(`${NA_FIELD}:1`);
+  });
+
+  it('reclassifying an amendment as a full plan establishes its document-search N/A and invalidates its approvals', () => {
+    const d = naData();
+    const { decisions, approvalSource } = approvedAll(d);
+    // N/A pairs carry no decision (they need none); a present D2 pair
+    // is the approved one whose invalidation is observable.
+    expect(decisions['accrualFactor:1']).toBe('approved');
+    expect(decisions[`${NA_FIELD}:1`]).toBeUndefined();
+    // The N/A is not ready for final under the amendment type.
+    expect(pairReadyForFinal(d.provisions[NA_FIELD][1], 'approved', 'explicit', d.documentColumns[1])).toBe(false);
+    const rec = reclassifyDocument(d.documentColumns, 1, 'full plan document');
+    expect(rec.error).toBeUndefined();
+    const r = applyDocumentTypeChange(d, decisions, approvalSource, 1, rec.columns as never, rec.orderResult, rec.auditEntry as never);
+    // The basis is now established under the new type.
+    expect(r.data.provisions[NA_FIELD][1].naBasis?.documentTypeEstablished).toBe(true);
+    expect(pairReadyForFinal(r.data.provisions[NA_FIELD][1], 'approved', 'explicit', r.data.documentColumns[1])).toBe(true);
+    // The reclassified document's approvals are pending; other
+    // documents' approvals survive.
+    expect(r.decisions['accrualFactor:1']).toBe('pending');
+    expect(r.approvalSource['accrualFactor:1']).toBeUndefined();
+    expect(r.invalidated).toContain('accrualFactor:1');
+    expect(r.invalidated).toContain(`${NA_FIELD}:1`);
+    expect(r.decisions['accrualFactor:0']).toBe('approved');
+    // The document re-opens to draft, and the audit entry records the change.
+    expect(r.data.documentStatus).toBe('draft');
+    expect(r.auditEntry?.from).toBe('amendment');
+    expect(r.auditEntry?.to).toBe('full plan document');
+    expect(d.documentColumns[1].documentType).toBe('amendment'); // input untouched
+    expect(d.provisions[NA_FIELD][1].naBasis?.documentTypeEstablished).toBe(false);
+  });
+
+  it('reclassifying a full plan as an amendment un-establishes its document-search N/A', () => {
+    const d = naData(); // D3 NRA is carried forward from D1 here.
+    const { decisions, approvalSource } = approvedAll(d);
+    expect(d.provisions[NA_FIELD][0].naBasis?.documentTypeEstablished).toBe(true);
+    const rec = reclassifyDocument(d.documentColumns, 0, 'amendment');
+    const r = applyDocumentTypeChange(d, decisions, approvalSource, 0, rec.columns as never, rec.orderResult, rec.auditEntry as never);
+    expect(r.data.provisions[NA_FIELD][0].naBasis?.documentTypeEstablished).toBe(false);
+    expect(pairReadyForFinal(r.data.provisions[NA_FIELD][0], 'approved', 'explicit', r.data.documentColumns[0])).toBe(false);
+    // Carried-forward dependents of D1 are invalidated too.
+    expect(r.invalidated).toContain('normalRetirementAgeService:2');
+    expect(r.decisions['normalRetirementAgeService:2']).toBe('pending');
+  });
+
+  it('an explicit-sentence N/A basis is untouched by a type change', () => {
+    const d = naData();
+    d.provisions[NA_FIELD][1] = {
+      ...d.provisions[NA_FIELD][1],
+      naBasis: { kind: 'explicit', text: 'The Plan is not a Cash Balance Plan.', section: '5.4', documentTypeEstablished: false },
+    };
+    const rec = reclassifyDocument(d.documentColumns, 1, 'full plan document');
+    const r = applyDocumentTypeChange(d, {}, {}, 1, rec.columns as never, rec.orderResult, rec.auditEntry as never);
+    expect(r.data.provisions[NA_FIELD][1].naBasis).toEqual({
+      kind: 'explicit', text: 'The Plan is not a Cash Balance Plan.', section: '5.4', documentTypeEstablished: false,
+    });
+  });
+
+  it('invalidateApprovalsForDocumentChange does not mutate its inputs', () => {
+    const d = naData();
+    const decisions = { 'accrualFactor:1': 'approved' } as never;
+    const source = { 'accrualFactor:1': 'explicit' } as never;
+    const r = invalidateApprovalsForDocumentChange(decisions, source, d.provisions, 1);
+    expect(r.decisions['accrualFactor:1']).toBe('pending');
+    expect(decisions['accrualFactor:1']).toBe('approved');
+    expect(r.invalidated).toContain('accrualFactor:1');
+  });
+});
+
+describe('v0.11.0 P1 — uncertain materiality blocks final publication', () => {
+  it('an amendment flagged uncertain blocks; a confirmed classification clears it', () => {
+    const d = completeDemo();
+    expect(materialityUncertainBlockers(d)).toEqual([]);
+    d.documentColumns[1] = { ...d.documentColumns[1], minorChange: true, materialityUncertain: true };
+    const blocked = materialityUncertainBlockers(d);
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0].key).toBe('document:1');
+    expect(blocked[0].reason).toContain('materiality uncertain');
+    // Contradictory flags block even without the uncertain flag.
+    d.documentColumns[1] = { ...d.documentColumns[1], minorChange: true, significantChange: true, materialityUncertain: false };
+    expect(materialityUncertainBlockers(d)).toHaveLength(1);
+    // Confirming a classification clears the block.
+    d.documentColumns[1] = { ...d.documentColumns[1], significantChange: false, materialityUncertain: true, materialityConfirmed: true };
+    expect(materialityUncertainBlockers(d)).toEqual([]);
+    // A non-amendment with the flags set is not blocked.
+    d.documentColumns[0] = { ...d.documentColumns[0], minorChange: true, materialityUncertain: true };
+    expect(materialityUncertainBlockers(d)).toEqual([]);
   });
 });

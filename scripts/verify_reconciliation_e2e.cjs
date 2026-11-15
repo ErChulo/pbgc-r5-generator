@@ -195,10 +195,9 @@ check('ordering: direct call footnotes the minor amendment', direct.footnoteDocu
 check('ordering: direct call orders only the plan', JSON.stringify(direct.ordered) === JSON.stringify([1]), JSON.stringify(direct.ordered));
 /* Full run: an SPD uploaded with the plan is listed in
    state.reconciliation.excluded — the pipeline used Worker 1's
-   orderDocuments. (A minor amendment is NOT footnoted by the full
-   run yet: runScraper does not pass minorChange through to the
-   columns, so the footnote path is unreachable from the app — open,
-   see docs/RECONCILIATION.md.) */
+   orderDocuments. (v0.11.0, P1: a minor amendment IS footnoted by the
+   full run now — runScraper passes minorChange through to the
+   columns, so the footnote path is reachable from the app.) */
 ctx.state.data = null;
 ctx.state.docs = [
   { fileName: 'SPD', name: 'SPD', text: 'Summary Plan Description. The Plan provides a normal retirement benefit at age 65.', documentType: 'spd', effectiveDate: '2011-01-01', kind: 'text', firstPage: null, extractedPages: null },
@@ -209,6 +208,124 @@ ctx.runScraper();
 check('ordering: full run lists the SPD as excluded', !!ctx.state.data && Array.isArray(ctx.state.reconciliation.excluded) && ctx.state.reconciliation.excluded.length === 1 && ctx.state.reconciliation.excluded[0].documentName === 'SPD', JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.excluded));
 check('ordering: full run still reconciles the plan first', !!ctx.state.data && ctx.state.reconciliation.ordered[0] === 'D1', JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.ordered));
 check('ordering: excluded SPD keeps its column (never dropped)', !!ctx.state.data && ctx.state.data.documentColumns.length === 2 && ctx.state.data.documentColumns[1].documentName === 'SPD', JSON.stringify(ctx.state.data && ctx.state.data.documentColumns.map((c) => c.documentName)));
+
+/* ---- v0.11.0 P1 — minor amendment reaches the footnote through the full run ----
+   The minor amendment carries minorChange + a summary on the uploaded
+   document; runScraper must pass both through to the column, the
+   ordering must footnote it (not column it), and the governing
+   provisions must still reconcile. */
+const D3_MINOR_TEXT = 'Amendment No. 2. Effective Date: June 1, 2018. The name of the Plan is changed. No benefit provision is changed.';
+ctx.state.data = null;
+ctx.state.docs = [
+  doc('D1', D1_TEXT, '2011-01-01'),
+  doc('D2', D2_TEXT, '2015-01-01'),
+  {
+    fileName: 'Minor Amend', name: 'Minor Amend', text: D3_MINOR_TEXT,
+    documentType: 'amendment', effectiveDate: '2018-06-01', kind: 'text', firstPage: null,
+    extractedPages: null, minorChange: true, significantChange: false,
+    minorChangeSummary: 'Plan name changed; no benefit change.',
+  },
+];
+ctx.state.pastedText = '';
+ctx.runScraper();
+check('minor: full run completes with the minor amendment present', !!ctx.state.data, 'state.data missing');
+const minorCol = ctx.state.data && ctx.state.data.documentColumns.find((c) => c.documentName === 'Minor Amend');
+check('minor: minorChange and summary survive into the column (not dropped by runScraper)', !!minorCol && minorCol.minorChange === true && minorCol.minorChangeSummary === 'Plan name changed; no benefit change.', JSON.stringify(minorCol));
+check('minor: full run footnotes the minor amendment', !!ctx.state.reconciliation && Array.isArray(ctx.state.reconciliation.footnoteDocuments) && ctx.state.reconciliation.footnoteDocuments.length === 1 && ctx.state.reconciliation.footnoteDocuments[0].documentName === 'Minor Amend', JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.footnoteDocuments));
+check('minor: footnote entry carries dates and summary for the footnote', !!ctx.state.reconciliation && ctx.state.reconciliation.footnoteDocuments[0].effectiveDate === '2018-06-01' && ctx.state.reconciliation.footnoteDocuments[0].minorChangeSummary === 'Plan name changed; no benefit change.', JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.footnoteDocuments[0]));
+check('minor: governing NRA still reconciles with the minor amendment in the run', !!ctx.state.data && answer('normalRetirementAgeService', 1).status === 'present' && /65/.test(answer('normalRetirementAgeService', 1).value || ''), JSON.stringify(ctx.state.data && answer('normalRetirementAgeService', 1)));
+const minorNaBefore = ctx.state.data && ctx.state.data.provisions.cashBalanceInitialBalance[2];
+/* v0.11.0 integration: a footnote document's answers come from its
+   OWN extraction records (single-document reconciliation — no
+   carry-forward into it), so a provision it says nothing about reads
+   missing from its own silence, and a provision it states would read
+   its own value. It never pads as missing and never inherits the
+   governing rule. The arrays are full-length (one answer per column). */
+check('minor: footnote-only amendment silent about a provision reads missing (its own silence, no carry-forward)', !!minorNaBefore && minorNaBefore.status === 'missing' && !minorNaBefore.carriedForward, JSON.stringify(minorNaBefore));
+check('minor: provision arrays are full-length with the footnote document included', !!ctx.state.data && ctx.state.data.provisions.normalRetirementAgeService.length === 3, JSON.stringify(ctx.state.data && ctx.state.data.provisions.normalRetirementAgeService.length));
+
+/* ---- v0.11.0 P1 — reclassification regression: amendment becomes a full plan ----
+   Correct the minor amendment's type to a full plan document. The
+   ordering must recompute (it leaves the footnote list), the
+   approvals the change affects must be invalidated, the change must
+   be in the audit log, and re-running the scraper must update the
+   governing-provision analysis (the N/A basis is now established). */
+ctx.state.decisions['accrualFactor:2'] = 'approved';
+ctx.state.approvalSource['accrualFactor:2'] = 'explicit';
+ctx.state.decisions['accrualFactor:0'] = 'approved';
+ctx.state.approvalSource['accrualFactor:0'] = 'explicit';
+const reclass = ctx.reclassifyDocumentInApp(2, { documentType: 'full plan document' });
+check('reclassify: type correction succeeds', !!reclass && reclass.ok === true, JSON.stringify(reclass));
+check('reclassify: column type is now full plan document', ctx.state.data.documentColumns[2].documentType === 'full plan document', JSON.stringify(ctx.state.data.documentColumns[2]));
+check('reclassify: ordering recomputed — the document leaves the footnote list', Array.isArray(ctx.state.reconciliation.footnoteDocuments) && ctx.state.reconciliation.footnoteDocuments.length === 0, JSON.stringify(ctx.state.reconciliation.footnoteDocuments));
+check('reclassify: the affected approval is invalidated', ctx.state.decisions['accrualFactor:2'] === 'pending' && !ctx.state.approvalSource['accrualFactor:2'] && Array.isArray(reclass.invalidated) && reclass.invalidated.indexOf('accrualFactor:2') >= 0, JSON.stringify({ d: ctx.state.decisions['accrualFactor:2'], inv: reclass.invalidated }));
+check('reclassify: other documents keep their approvals', ctx.state.decisions['accrualFactor:0'] === 'approved' && ctx.state.approvalSource['accrualFactor:0'] === 'explicit', JSON.stringify(ctx.state.decisions));
+check('reclassify: the change is in the audit log', Array.isArray(ctx.state.docEdits) && ctx.state.docEdits.some((e) => e.reclassification && e.reclassification.from === 'amendment' && e.reclassification.to === 'full plan document'), JSON.stringify(ctx.state.docEdits));
+check('reclassify: reconciliation is marked stale until the scraper re-runs', !!ctx.state.reconciliationStale && ctx.state.reconciliationStale.docIndex === 2, JSON.stringify(ctx.state.reconciliationStale));
+const badType = ctx.reclassifyDocumentInApp(2, { documentType: 'plan document' });
+check('reclassify: an unknown type name is refused', !!badType && badType.ok === false, JSON.stringify(badType));
+ctx.state.data = null;
+ctx.runScraper();
+check('reclassify: re-run keeps the corrected type', !!ctx.state.data && ctx.state.data.documentColumns[2].documentType === 'full plan document', JSON.stringify(ctx.state.data && ctx.state.data.documentColumns.map((c) => c.documentType)));
+check('reclassify: re-run footnotes nothing (no longer an amendment)', !!ctx.state.reconciliation && ctx.state.reconciliation.footnoteDocuments.length === 0, JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.footnoteDocuments));
+const minorNaAfter = ctx.state.data && ctx.state.data.provisions.cashBalanceInitialBalance[2];
+check('reclassify: governing analysis updated — N/A basis now established', !!minorNaAfter && minorNaAfter.status === 'notApplicable' && minorNaAfter.naBasis && minorNaAfter.naBasis.documentTypeEstablished === true, JSON.stringify(minorNaAfter));
+check('reclassify: governing NRA still carries forward after the re-run', !!ctx.state.data && answer('normalRetirementAgeService', 1).status === 'present' && answer('normalRetirementAgeService', 1).carriedForward && answer('normalRetirementAgeService', 1).carriedForward.fromDocumentIndex === 0, JSON.stringify(ctx.state.data && answer('normalRetirementAgeService', 1)));
+
+/* ---- v0.11.0 P1 — uncertain materiality keeps a column and blocks final ---- */
+const uncertain = ctx.reclassifyDocumentInApp(1, { minorChange: true, materialityUncertain: true });
+check('materiality: uncertain amendment keeps its column (never footnoted on a guess)', !!uncertain && uncertain.ok === true && Array.isArray(ctx.state.reconciliation.footnoteDocuments) && ctx.state.reconciliation.footnoteDocuments.length === 0, JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.footnoteDocuments));
+const matBlockers = ctx.finalBlockers(ctx.state.data, ctx.state.decisions, ctx.state.approvalSource, null, null);
+check('materiality: uncertain amendment blocks final publication', Array.isArray(matBlockers) && matBlockers.some((b) => b.key === 'document:1' && /materiality uncertain/.test(b.reason)), JSON.stringify(matBlockers));
+const confirmed = ctx.reclassifyDocumentInApp(1, { materialityUncertain: false, materialityConfirmed: true });
+check('materiality: confirming the classification clears the block', !!confirmed && confirmed.ok === true && !ctx.finalBlockers(ctx.state.data, ctx.state.decisions, ctx.state.approvalSource, null, null).some((b) => b.key === 'document:1'), JSON.stringify(ctx.finalBlockers(ctx.state.data, ctx.state.decisions, ctx.state.approvalSource, null, null).filter((b) => b.key === 'document:1')));
+
+/* ---- v0.11.0 integration — docEdits survive a re-scrape of the same case ----
+   Reclassify D2 (amendment -> restatement), then re-run the scraper
+   WITHOUT nulling state.data — the real re-run path, where loadData
+   used to wipe state.docEdits. DOPT is left null for this re-run, so
+   no five-year filtering applies and the run completes; the audit
+   entry must still be there afterwards, at its (unchanged) index. */
+ctx.state.docs = [doc('D1', D1_TEXT, '2011-01-01'), doc('D2', D2_TEXT, '2015-01-01')];
+ctx.state.data = null;
+ctx.state.pastedText = '';
+ctx.runScraper();
+const reclass2 = ctx.reclassifyDocumentInApp(1, { documentType: 'restatement' });
+check('docEdits: reclassification recorded', !!reclass2 && reclass2.ok === true && ctx.state.docEdits.some((e) => e.reclassification && e.reclassification.from === 'amendment' && e.reclassification.to === 'restatement'), JSON.stringify(ctx.state.docEdits));
+ctx.state.data.coverPage.dopt = null;
+ctx.runScraper();
+check('docEdits: reclassification survives the re-scrape', !!ctx.state.data && Array.isArray(ctx.state.docEdits) && ctx.state.docEdits.some((e) => e.reclassification && e.reclassification.from === 'amendment' && e.reclassification.to === 'restatement' && e.docIndex === 1), JSON.stringify(ctx.state.docEdits));
+check('docEdits: re-run keeps the corrected type', !!ctx.state.data && ctx.state.data.documentColumns[1].documentType === 'restatement', JSON.stringify(ctx.state.data && ctx.state.data.documentColumns.map((c) => c.documentType)));
+
+/* ---- v0.11.0 integration — BPD/DOPT reach ordering (five-year filter) ----
+   OLD (2005 plan, superseded 2015, affects no separated vested
+   employee and no majority owner), MID (2015 restatement, affects a
+   separated vested employee), NEW (2020 significant amendment).
+   First run: no loaded case, so no dates reach ordering — nothing is
+   filtered as historical. Second run: the loaded case carries DOPT
+   2025-06-30 (cutoff 2020-06-30), so OLD is excluded and MID/NEW
+   stay, in order. */
+const OLD_TEXT = 'Section 2.1 Normal Retirement Age is age 65. Section 5.01 The accrued benefit is 1.0% of Average Monthly Compensation times Benefit Service.';
+const MID_TEXT = 'Section 2.1 Normal Retirement Age is age 65. Section 5.01 The accrued benefit is 1.5% of Average Monthly Compensation times Benefit Service, up to a maximum of 30 years.';
+const NEW_TEXT = 'Amendment No. 3. Effective Date: January 1, 2020. Section 4.02 Early retirement is available at age 57 with 10 years of vesting service.';
+function histDoc(name, text, effectiveDate, documentType, extra) {
+  return Object.assign({ fileName: name, name, text, documentType, effectiveDate, kind: 'text', firstPage: null, extractedPages: null, extractedChars: text.length }, extra || {});
+}
+ctx.state.docs = [
+  histDoc('OLD', OLD_TEXT, '2005-01-01', 'full plan document', { affectsSeparatedVested: false, affectsMajorityOwner: false }),
+  histDoc('MID', MID_TEXT, '2015-01-01', 'restatement', { affectsSeparatedVested: true, affectsMajorityOwner: false }),
+  histDoc('NEW', NEW_TEXT, '2020-01-01', 'amendment', { significantChange: true }),
+];
+ctx.state.data = null;
+ctx.state.pastedText = '';
+ctx.runScraper();
+check('ordering-opts: first run (no dates known) filters nothing as historical', !!ctx.state.data && Array.isArray(ctx.state.reconciliation.excluded) && ctx.state.reconciliation.excluded.length === 0, JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.excluded));
+check('ordering-opts: first run orders all three', !!ctx.state.data && JSON.stringify(ctx.state.reconciliation.ordered) === JSON.stringify(['OLD', 'MID', 'NEW']), JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.ordered));
+ctx.state.data.coverPage.dopt = '2025-06-30';
+ctx.runScraper();
+check('ordering-opts: second run (DOPT known) excludes the historical OLD', !!ctx.state.data && Array.isArray(ctx.state.reconciliation.excluded) && ctx.state.reconciliation.excluded.length === 1 && ctx.state.reconciliation.excluded[0].documentName === 'OLD', JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.excluded));
+check('ordering-opts: second run orders MID then NEW first', !!ctx.state.data && ctx.state.reconciliation.ordered[0] === 'MID' && ctx.state.reconciliation.ordered[1] === 'NEW', JSON.stringify(ctx.state.reconciliation && ctx.state.reconciliation.ordered));
+check('ordering-opts: excluded OLD keeps its column with missing answers', !!ctx.state.data && ctx.state.data.documentColumns.length === 3 && answer('normalRetirementAgeService', 2).status === 'missing', JSON.stringify(ctx.state.data && ctx.state.data.provisions.normalRetirementAgeService.map((a) => a.status)));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

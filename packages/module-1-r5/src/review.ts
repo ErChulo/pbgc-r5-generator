@@ -36,7 +36,7 @@ import type {
   R5Json,
 } from './types';
 import { citationIssues } from './validate';
-import { hasDocumentedNaBasis } from './types';
+import { hasDocumentedNaBasis, isFullDocumentType } from './types';
 
 export type ReviewDecision = 'pending' | 'approved' | 'rejected';
 
@@ -684,4 +684,194 @@ export function pairReadyForFinal(
   }
   if (isMateriallyUnresolved(answer, documentColumn) && source !== 'explicit') return false;
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// v0.11.0 (P1 document classification + P1 minor amendments).
+// ---------------------------------------------------------------------------
+
+/** Pairs whose approval a document-type change invalidates: every
+ * pair of the reclassified document itself, plus every pair in any
+ * document whose value was carried forward from it (the governing
+ * rule may no longer govern) and every carried-forward N/A whose
+ * basis came from it. Returns the invalidated keys in field order.
+ * The type change can also move the document into or out of the
+ * footnote list, so its own pairs are invalidated even when the type
+ * change looks small — the column the pair was reviewed in may no
+ * longer exist. */
+export function invalidatedPairsForDocumentChange(
+  provisions: Record<string, ProvisionAnswers>,
+  docIndex: number,
+): string[] {
+  const out: string[] = [];
+  for (const [field, answers] of Object.entries(provisions)) {
+    (answers ?? []).forEach((a, i) => {
+      if (i === docIndex) {
+        out.push(pairKey(field, i));
+        return;
+      }
+      if (a?.carriedForward && a.carriedForward.fromDocumentIndex === docIndex) {
+        out.push(pairKey(field, i));
+      }
+    });
+  }
+  return out;
+}
+
+/** Invalidate the approvals affected by a document-type change
+ * (defect C pattern: an edit resets approval to pending). Returns
+ * NEW maps plus the invalidated keys; inputs are untouched. */
+export function invalidateApprovalsForDocumentChange(
+  decisions: Record<string, ReviewDecision>,
+  approvalSource: Record<string, ApprovalSource>,
+  provisions: Record<string, ProvisionAnswers>,
+  docIndex: number,
+): {
+  decisions: Record<string, ReviewDecision>;
+  approvalSource: Record<string, ApprovalSource>;
+  invalidated: string[];
+} {
+  const invalidated = invalidatedPairsForDocumentChange(provisions, docIndex);
+  const next: Record<string, ReviewDecision> = { ...decisions };
+  const nextSource = { ...approvalSource };
+  for (const key of invalidated) {
+    next[key] = 'pending';
+    delete nextSource[key];
+  }
+  return { decisions: next, approvalSource: nextSource, invalidated };
+}
+
+export interface DocumentTypeChangeResult {
+  data: R5Json;
+  decisions: Record<string, ReviewDecision>;
+  approvalSource: Record<string, ApprovalSource>;
+  invalidated: string[];
+  /** Audit entry for the change (old type, new type, ordering before
+   * and after). The caller records it in the audit log. */
+  auditEntry: {
+    docIndex: number;
+    documentName: string;
+    field: string;
+    from: string | null;
+    to: string;
+    orderedBefore: number[];
+    orderedAfter: number[];
+    footnoteBefore: string[];
+    footnoteAfter: string[];
+    excludedBefore: string[];
+    excludedAfter: string[];
+  } | null;
+}
+
+/** Apply a document-type correction (v0.11.0, P1 document
+ * classification). The type selector writes here — never anywhere
+ * else — so the correction is made once and flows everywhere
+ * (single-entry rule):
+ * - the column's type is replaced (the new type must already be a
+ *   vocabulary value; this function never coins or normalizes one —
+ *   the caller validates it with ordering.js reclassifyDocument and
+ *   passes that call's `columns` and `orderResult` in);
+ * - ordering, reconciliation, and N/A classification are recalculated
+ *   from the new columns: the caller passes the recomputed
+ *   `orderResult` (ordering.js), and this function re-derives every
+ *   document-search N/A basis for the reclassified document — a
+ *   full-plan type establishes the basis, an amendment (or other
+ *   non-full type) un-establishes it — so a reclassified amendment
+ *   that becomes a full plan document can now stand on its search,
+ *   and a full plan demoted to an amendment can no longer do so;
+ * - every approval the change affects is invalidated (see
+ *   invalidatedPairsForDocumentChange), and the document re-opens
+ *   to draft.
+ * The full governing-provision lifecycle recomputation (which
+ * provisions the document now governs, carries forward, or
+ * supersedes) needs the extraction records, so it is NOT done here:
+ * the caller re-runs the scraper after this call. What this function
+ * guarantees is that no stale approval or stale N/A basis survives
+ * the type change. Returns new data and maps; inputs are untouched.
+ * A no-op (same type) still returns the data unchanged with an empty
+ * invalidated list. */
+export function applyDocumentTypeChange(
+  data: R5Json,
+  decisions: Record<string, ReviewDecision>,
+  approvalSource: Record<string, ApprovalSource>,
+  docIndex: number,
+  newColumns: DocumentColumn[],
+  orderResult: {
+    ordered: number[];
+    footnoteDocuments: Array<{ documentName: string }>;
+    excluded: Array<{ documentName: string }>;
+  } | null,
+  auditEntry?: DocumentTypeChangeResult['auditEntry'],
+): DocumentTypeChangeResult {
+  const col = data.documentColumns[docIndex];
+  if (!col) {
+    return { data, decisions, approvalSource, invalidated: [], auditEntry: null };
+  }
+  const oldType = col.documentType ?? null;
+  const newType = newColumns[docIndex]?.documentType ?? oldType;
+  const established = isFullDocumentType(newType);
+  const provisions: Record<string, ProvisionAnswers> = {};
+  for (const [field, answers] of Object.entries(data.provisions)) {
+    provisions[field] = (answers ?? []).map((a, i) => {
+      if (!a) return a;
+      // Re-derive the N/A basis for this document and for any answer
+      // carried forward from it: the basis was recorded under the old
+      // type, and its established-ness follows the NEW type.
+      const fromThisDoc = i === docIndex || a.carriedForward?.fromDocumentIndex === docIndex;
+      if (fromThisDoc && a.status === 'notApplicable' && a.naBasis && a.naBasis.kind === 'documentSearch') {
+        return { ...a, naBasis: { ...a.naBasis, documentTypeEstablished: established } };
+      }
+      return a;
+    });
+  }
+  const documentColumns = newColumns.map((c) => ({ ...c }));
+  const invalidated = invalidateApprovalsForDocumentChange(decisions, approvalSource, data.provisions, docIndex);
+  // The ordering audit entry comes from ordering.js reclassifyDocument
+  // (it knows the ordering before the change); when the caller did
+  // not supply one, record the after-ordering only and leave the
+  // before-lists empty rather than inventing them.
+  const entry = auditEntry ?? {
+    docIndex,
+    documentName: col.documentName,
+    field: 'documentType',
+    from: oldType,
+    to: newType,
+    orderedBefore: [],
+    orderedAfter: orderResult ? [...orderResult.ordered] : [],
+    footnoteBefore: [],
+    footnoteAfter: orderResult ? orderResult.footnoteDocuments.map((f) => f.documentName) : [],
+    excludedBefore: [],
+    excludedAfter: orderResult ? orderResult.excluded.map((e) => e.documentName) : [],
+  };
+  return {
+    data: { ...data, provisions, documentColumns, documentStatus: 'draft' },
+    decisions: invalidated.decisions,
+    approvalSource: invalidated.approvalSource,
+    invalidated: invalidated.invalidated,
+    auditEntry: entry,
+  };
+}
+
+/** Final-publication blockers from uncertain amendment materiality
+ * (v0.11.0, P1 minor amendments): an amendment whose materiality is
+ * uncertain — contradictory flags, or flagged uncertain without a
+ * confirmed classification — blocks final until the reviewer
+ * confirms whether the change is minor (footnote) or significant
+ * (column). Never footnoted on a guess, never waved through. */
+export function materialityUncertainBlockers(data: R5Json): Array<{ key: string; reason: string }> {
+  const out: Array<{ key: string; reason: string }> = [];
+  (data.documentColumns ?? []).forEach((col, i) => {
+    if (!col || col.documentType !== 'amendment') return;
+    const minor = col.minorChange === true;
+    const significant = col.significantChange === true;
+    const uncertain =
+      (col.materialityUncertain === true && col.materialityConfirmed !== true) || (minor && significant);
+    if (uncertain) {
+      out.push({
+        key: `document:${i}`,
+        reason: `${col.documentName || 'D' + (i + 1)}: materiality uncertain — confirm whether the change is minor (footnote) or significant (column) before final publication.`,
+      });
+    }
+  });
+  return out;
 }

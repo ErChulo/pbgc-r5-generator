@@ -84,6 +84,7 @@ function boot() {
   const createdEls = [];
   const downloadedBlobs = [];
   const els = {};
+  let pendingUploadBytes = null;
   function unesc(s) {
     return String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
   }
@@ -204,7 +205,22 @@ function boot() {
     TextEncoder, TextDecoder, atob: (s) => Buffer.from(s, 'base64').toString('binary'),
     btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
     setTimeout: (fn) => 0, clearTimeout: () => {},
-    FileReader: class { readAsArrayBuffer() {} },
+    /* Delivering FileReader (v0.11.0, E04): bindStep's real file-input
+       handler reads through FileReader, so the stub must deliver the
+       bytes the harness staged with setUploadBytes — the previous
+       no-op stub could never drive an upload through bindStep. */
+    FileReader: class {
+      readAsArrayBuffer() {
+        const b = pendingUploadBytes;
+        this.result = b ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : new ArrayBuffer(0);
+        if (typeof this.onload === 'function') this.onload();
+      }
+      readAsText() {
+        const b = pendingUploadBytes;
+        this.result = b ? Buffer.from(b).toString('utf8') : '';
+        if (typeof this.onload === 'function') this.onload();
+      }
+    },
     crypto: require('node:crypto').webcrypto,
   };
   ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
@@ -216,7 +232,8 @@ function boot() {
     if (!fns.length) throw new Error('no click listener on ' + el.id);
     fns[0]();
   }
-  return { ctx, R5: ctx.R5, state: ctx.state, listeners, qsaCached, fireClick, downloadedBlobs };
+  return { ctx, R5: ctx.R5, state: ctx.state, listeners, qsaCached, fireClick, downloadedBlobs,
+    setUploadBytes(b) { pendingUploadBytes = b; } };
 }
 
 /* ---- minimal PDF builder (uncompressed streams; the app's extractor
@@ -365,6 +382,34 @@ function loadDocs(app, docs) {
     loaded.push(doc);
   });
   ctx.sortDocs();
+  return loaded;
+}
+/* Upload through bindStep's real file-input handler (v0.11.0, E04):
+   the same path the office user drives — extract -> bindStep store
+   (pageMetadata included) -> state.docs — instead of loadDocs, which
+   bypasses bindStep and sets no pageMetadata. Each uploaded document
+   gets the _extractInfo loadDocs would have set, so the extract
+   checks below read the same fields either way. */
+function uploadViaBindStep(app, docs) {
+  const { state } = app;
+  const loaded = [];
+  docs.forEach((d) => {
+    let bytes;
+    if (d.kind === 'txt') bytes = Buffer.from(d.text || '', 'utf8');
+    else if (d.kind === 'pdf') bytes = makePdf(d.pdfPages);
+    else if (d.kind === 'image-pdf') bytes = makePdf([{ streams: ['q 100 0 0 100 72 700 cm /Im1 Do Q'] }], true);
+    else if (d.kind === 'docx') bytes = buildTestDocx(d.paras);
+    else throw new Error('uploadViaBindStep: unknown kind ' + d.kind);
+    app.setUploadBytes(bytes);
+    const input = app.ctx.document.getElementById('docFiles');
+    input.files = [{ name: d.name }];
+    const fns = app.listeners['docFiles:change'] || [];
+    if (!fns.length) throw new Error('no docFiles change listener — bindStep did not bind');
+    fns[0]({ target: input });
+    const doc = state.docs[state.docs.length - 1];
+    doc._extractInfo = { chars: (doc.text || '').length, pages: doc.extractedPages || null, pageNumbering: (doc.pageMetadata && doc.pageMetadata.pageNumbering) || null, error: doc.extractError || null };
+    loaded.push(doc);
+  });
   return loaded;
 }
 function approveAllPairs(app) {
@@ -569,7 +614,9 @@ const SECTIONS_ONLY = 'CEDAR FALLS TOOL PENSION PLAN\n\nAdoption Date: December 
 /* ---- standard flow: upload -> extract -> scrape -> review -> generate ---- */
 function standardFlow(app, cfg) {
   const { R5, state } = app;
-  const loaded = loadDocs(app, cfg.docs);
+  // E04 uploads through bindStep (the real file-input path); every
+  // other case keeps loadDocs, which sets the same _extractInfo.
+  const loaded = cfg.uploadViaBindStep ? uploadViaBindStep(app, cfg.docs) : loadDocs(app, cfg.docs);
   (cfg.extractChecks || []).forEach((ec) => {
     const doc = loaded[ec.doc || 0];
     const info = doc._extractInfo;
@@ -789,6 +836,7 @@ const CASES = [
   },
   {
     id: 'E04', title: 'multiple PDF streams per page',
+    uploadViaBindStep: true,
     docs: [{
       name: 'Cedar Falls Plan.pdf', kind: 'pdf',
       pdfPages: [{
@@ -812,14 +860,20 @@ const CASES = [
     // so its citation carries no section — the reviewer supplies it.
     sectionRepairs: [{ field: 'normalRetirementAgeService', doc: 0, section: '1.37' }],
     customAfterScrape(app) {
-      // A single-page PDF has no page break in its text, so the scraper
-      // cannot know a page number — page is null, never invented. The
-      // reviewer verifies the citation instead (see E05).
+      // A single-page PDF from the real page tree: bindStep stored
+      // the verified page metadata, so the citation carries page 1 —
+      // known from the tree, never invented — and needs no reviewer
+      // verification. (v0.11.0, P0: the old expectation — page null,
+      // never invented — belonged to the loadDocs path, which set no
+      // pageMetadata; the behaviour changed, so the expectation did.)
       const ans = (app.state.data.provisions.accrualFactor || [])[0] || {};
-      check('E04 accrualFactor: citation page is null (single-page PDF, never invented)',
-        ans.citation && ans.citation.page === null, 'got ' + JSON.stringify(ans.citation && ans.citation.page));
-      check('E04 accrualFactor: citation needs verification',
-        app.R5.citationVerificationRequired(ans) === true);
+      check('E04 accrualFactor: citation page is 1 (verified single-page PDF)',
+        ans.citation && ans.citation.page === 1, 'got ' + JSON.stringify(ans.citation && ans.citation.page));
+      check('E04 accrualFactor: citation needs no verification',
+        app.R5.citationVerificationRequired(ans) === false);
+      check('E04 document: pageMetadata stored by bindStep',
+        !!(app.state.docs[0] && app.state.docs[0].pageMetadata && app.state.docs[0].pageMetadata.pageVerified === true),
+        JSON.stringify(app.state.docs[0] && app.state.docs[0].pageMetadata));
     },
     expectFinal: 'pass',
     docxChecks: headerChecks('E04', 'Cedar Falls Tool Pension Plan', '91000004').concat([
@@ -1197,6 +1251,51 @@ CASES.forEach((cfg) => {
     failures.push('custom flow harness error :: ' + String(err && err.message ? err.message : err));
   }
 });
+
+/* ---- v0.11.0 P1 — minor amendment footnote in the generated .docx ----
+   Drives the built HTML's own workflow: load the demo, mark D2 (the
+   freeze amendment) minor with a summary through the real
+   reclassification trigger, approve the demo, and generate a draft
+   .docx. The minor amendment must appear as a footnote (with its
+   summary, dates, and image viewer number), must have no column
+   (its phase-in line is gone), and the governing provisions must
+   stay in their columns. */
+function runFootnoteDocx() {
+  const app = boot();
+  const { ctx, state } = app;
+  ctx.loadDemo();
+  check('footnote docx: demo loads', !!state.data && state.data.documentColumns.length === 3, JSON.stringify(state.data && state.data.documentColumns.map((c) => c.documentName)));
+  const r = ctx.reclassifyDocumentInApp(1, { minorChange: true, significantChange: false, minorChangeSummary: 'Plan name changed; no benefit change.' });
+  check('footnote docx: minor classification applies', !!r && r.ok === true, JSON.stringify(r));
+  check('footnote docx: ordering footnotes D2', Array.isArray(state.reconciliation.footnoteDocuments) && state.reconciliation.footnoteDocuments.length === 1 && state.reconciliation.footnoteDocuments[0].documentName === 'Amendment No. 1 — Freeze of Benefit Accruals', JSON.stringify(state.reconciliation && state.reconciliation.footnoteDocuments));
+  // Approve every pair that needs review (N/A pairs need none), as the
+  // standard flow does, so draft generation is unlocked.
+  Object.keys(state.data.provisions).forEach((field) => {
+    (state.data.provisions[field] || []).forEach((a, i) => {
+      if (!a || a.status === 'notApplicable') return;
+      state.decisions[field + ':' + i] = 'approved';
+      state.approvalSource[field + ':' + i] = 'explicit';
+    });
+  });
+  app.R5.handleAction('generate');
+  check('footnote docx: .docx produced', !!state.generated, JSON.stringify(state.errors));
+  const bytes = blobBytes(state.generated);
+  check('footnote docx: .docx bytes are a ZIP', !!bytes && bytes[0] === 0x50 && bytes[1] === 0x4b, bytes ? bytes.length + ' bytes' : 'no bytes');
+  if (!bytes) return;
+  const entries = ctx.R5Extract.readZip(new Uint8Array(bytes));
+  const xml = new TextDecoder().decode(entries['word/document.xml']);
+  check('footnote docx: footnote names the amendment and its summary', xml.indexOf('Footnote 1') >= 0 && xml.indexOf('Amendment No. 1') >= 0 && xml.indexOf('Plan name changed; no benefit change.') >= 0, xml.slice(xml.indexOf('Footnote 1'), xml.indexOf('Footnote 1') + 200));
+  check('footnote docx: footnote carries the effective date and image viewer number', xml.indexOf('effective 2020-01-01') >= 0 && xml.indexOf('SYN-DOC-002') >= 0, 'effective/image-viewer text missing');
+  check('footnote docx: the minor amendment has no column (its phase-in line is gone)', xml.indexOf('Phase-In: 100%') < 0, 'D2 phase-in still rendered');
+  check('footnote docx: governing accrual factor stays in its column', xml.indexOf('1.5% per yr benefit svc') >= 0 && xml.indexOf('2.0% per yr benefit svc') >= 0, 'governing values missing');
+  check('footnote docx: the restatement keeps its column', xml.indexOf('Effective Date: 2023-01-01') >= 0, 'D3 effective date missing');
+  fs.writeFileSync(path.join(TMP, 'e2e-footnote-draft.docx'), bytes);
+}
+try { runFootnoteDocx(); } catch (err) {
+  failed++;
+  console.log('FAIL  footnote docx harness error :: ' + (err && err.stack ? err.stack.split('\n').slice(0, 3).join(' | ') : String(err)));
+  failures.push('footnote docx harness error :: ' + String(err && err.message ? err.message : err));
+}
 
 fs.writeFileSync(path.join(TMP, 'e2e-manifest.json'), JSON.stringify(manifest, null, 2));
 console.log('\nWrote /tmp/e2e-manifest.json (' + manifest.cases.length + ' docx files)');

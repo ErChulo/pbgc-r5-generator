@@ -37,6 +37,16 @@
  * 13. (v0.10.0, defect 5) the scan fallback survives a blank page
  *     with no /Contents: the blank page counts, the text page keeps
  *     its number (the v0.9.0 bug: one blank page dropped the whole map)
+ * 14. (v0.11.0, P0) full browser workflow — verified one-page PDF:
+ *     upload through bindStep (the real file-input handler) stores
+ *     pageMetadata; runScraper passes it to the pipeline; the §3.01
+ *     citation carries page 1 through reconciliation, review, the
+ *     DOCX cell ('D1 §3.01 p1'), and the contribution export.
+ * 15. (v0.11.0, P0) full browser workflow — unverified scan PDF:
+ *     the §3.01 citation page stays null, the reviewer must verify
+ *     it, and final generation is blocked with citation-page-unknown.
+ * 16. (v0.11.0, P0) full browser workflow — verified two-page PDF:
+ *     a provision on the second page cites page 2.
  */
 const fs = require('fs');
 const vm = require('vm');
@@ -370,6 +380,237 @@ for (const [label, file, want] of [
   check('8. ' + label + ': pageNumbering ' + want.numbering, r.pageNumbering === want.numbering, r.pageNumbering);
   check('8. ' + label + ': pageVerified ' + want.verified, r.pageVerified === want.verified, 'pageVerified=' + r.pageVerified);
   check('8. ' + label + ': text intact (' + r.chars + ' chars)', r.chars > 100000, 'chars=' + r.chars);
+}
+
+/* 14-16. full browser workflow (v0.11.0, P0) — the built HTML's own
+ * app code, booted in a vm with DOM stubs (the verify_e2e.cjs boot
+ * pattern, cut down: no clicks are driven, handleAction is called
+ * directly). The PDF is uploaded through bindStep's real file-input
+ * change handler (a stub FileReader delivers the bytes), so this
+ * exercises the whole chain — extract -> bindStep store ->
+ * runScraper -> pipeline -> reconciliation -> review gate -> DOCX ->
+ * contribution — not the extractor alone. Fixtures are fictional. */
+function bootApp() {
+  const listeners = {};
+  const els = {};
+  const downloadedBlobs = [];
+  function makeEl(id) {
+    const el = {
+      id: id || '', _html: '', _text: '', value: '', checked: false, files: [],
+      disabled: false, hidden: false, style: {},
+      dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
+      setAttribute() {}, getAttribute() { return null; },
+      addEventListener(ev, fn) { (listeners[id + ':' + ev] = listeners[id + ':' + ev] || []).push(fn); },
+      removeEventListener() {}, appendChild() {}, click() {}, focus() {}, scrollIntoView() {},
+      remove() {}, querySelectorAll() { return []; }, querySelector() { return null; },
+    };
+    Object.defineProperty(el, 'innerHTML', { get() { return el._html; }, set(v) { el._html = String(v); }, configurable: true });
+    Object.defineProperty(el, 'textContent', { get() { return el._text; }, set(v) { el._text = String(v); }, configurable: true });
+    return el;
+  }
+  let pendingUploadBytes = null;
+  class HarnessFileReader {
+    readAsArrayBuffer() {
+      const b = pendingUploadBytes;
+      this.result = b ? b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) : new ArrayBuffer(0);
+      if (typeof this.onload === 'function') this.onload();
+    }
+    readAsText() {
+      const b = pendingUploadBytes;
+      this.result = b ? Buffer.from(b).toString('utf8') : '';
+      if (typeof this.onload === 'function') this.onload();
+    }
+  }
+  class CapturingBlob {
+    constructor(parts, opts) { this.parts = parts; this.type = (opts && opts.type) || ''; downloadedBlobs.push(this); }
+  }
+  const appCtx = {
+    console, TextEncoder, TextDecoder,
+    atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+    btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+    setTimeout: () => 0, clearTimeout: () => {},
+    Blob: CapturingBlob,
+    URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
+    navigator: { userAgent: 'node-harness' },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    document: {
+      addEventListener(ev, fn) { (listeners['doc:' + ev] = listeners['doc:' + ev] || []).push(fn); },
+      getElementById(id) { return (els[id] = els[id] || makeEl(id)); },
+      querySelectorAll() { return []; }, querySelector() { return null; },
+      createElement(tag) { return makeEl(tag); },
+      body: makeEl('body'),
+    },
+    FileReader: HarnessFileReader,
+    crypto: require('node:crypto').webcrypto,
+  };
+  appCtx.window = appCtx; appCtx.self = appCtx; appCtx.globalThis = appCtx;
+  vm.createContext(appCtx);
+  vm.runInContext(script, appCtx);
+  (listeners['doc:DOMContentLoaded'] || []).forEach((fn) => fn());
+  return {
+    ctx: appCtx, R5: appCtx.R5, state: appCtx.state, listeners, els, downloadedBlobs,
+    setUploadBytes(b) { pendingUploadBytes = b; },
+  };
+}
+function uploadPdf(app, bytes, name) {
+  app.setUploadBytes(bytes);
+  const input = app.els.docFiles;
+  input.files = [{ name }];
+  const fns = app.listeners['docFiles:change'] || [];
+  if (!fns.length) throw new Error('no docFiles change listener — bindStep did not bind');
+  fns[0]({ target: input });
+}
+function approveAllPairsDirect(app) {
+  // Harness setup, like E19 in verify_e2e.cjs: every pair approved by
+  // explicit review, so Generate can run. This approves the pairs; it
+  // does not touch any value or citation.
+  (app.R5.ITEM_QUESTIONS || []).forEach((q) => {
+    ((app.state.data.provisions || {})[q.field] || []).forEach((a, i) => {
+      app.state.decisions[q.field + ':' + i] = 'approved';
+      app.state.approvalSource[q.field + ':' + i] = 'explicit';
+    });
+  });
+}
+function setHeaderDirect(app, planName, caseNumber, dopt) {
+  app.state.data.planMetadata.planName = planName;
+  app.state.data.planMetadata.caseNumber = caseNumber;
+  app.state.data.coverPage.dopt = dopt;
+  app.ctx.render();
+}
+function docxPlainText(app) {
+  const blob = app.state.generated;
+  if (!blob || !blob.parts || !blob.parts[0]) return '';
+  const entries = app.ctx.R5Extract.readZip(new Uint8Array(blob.parts[0]));
+  const xml = new TextDecoder('utf-8').decode(entries['word/document.xml']);
+  return Array.from(xml.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)).map((m) => m[1]).join('');
+}
+function section301Stream() {
+  return Buffer.from('BT /F1 12 Tf 100 700 Tm (Section 3.01 Normal Retirement Age is age 65.) Tj ET\n');
+}
+function titleStream() {
+  return Buffer.from('BT /F1 12 Tf 100 720 Tm (CEDAR FALLS TOOL PENSION PLAN) Tj ET\nBT /F1 12 Tf 100 700 Tm (Adoption Date: December 15, 2010. Effective Date: January 1, 2011.) Tj ET\n');
+}
+function section301VerifiedPdf() {
+  // One page, two streams, proper page tree — pageNumbering 'object'.
+  const s1 = titleStream();
+  const s2 = section301Stream();
+  return pdfOf([
+    '',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [4 0 R 5 0 R] /Resources << /Font << /F1 6 0 R >> >> >>',
+    { dict: `<< /Length ${s1.length} >>`, data: s1 },
+    { dict: `<< /Length ${s2.length} >>`, data: s2 },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+function section301ScanPdf() {
+  // Same text, but no walkable page tree (Kids points at a missing
+  // object, like St. Rose) — the map comes from the file-order scan:
+  // pageNumbering 'scan', verified false.
+  const s1 = titleStream();
+  const s2 = section301Stream();
+  return pdfOf([
+    '',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [10 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+    '[7 0 R 8 0 R]',
+    { dict: `<< /Length ${s1.length} >>`, data: s1 },
+    { dict: `<< /Length ${s2.length} >>`, data: s2 },
+  ]);
+}
+function section301TwoPagePdf() {
+  // Two pages, proper tree: title + dates on page 1, §3.01 on page 2.
+  const s1 = titleStream();
+  const s2 = section301Stream();
+  return pdfOf([
+    '',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>',
+    { dict: `<< /Length ${s1.length} >>`, data: s1 },
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>',
+    { dict: `<< /Length ${s2.length} >>`, data: s2 },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]);
+}
+
+/* 14. verified one-page PDF, full workflow */
+{
+  const app = bootApp();
+  uploadPdf(app, section301VerifiedPdf(), 'Fictional Plan.pdf');
+  const doc = app.state.docs[0];
+  check('14. bindStep: one document kept', app.state.docs.length === 1, 'docs=' + app.state.docs.length);
+  check('14. bindStep: pageMetadata firstTextPage is 1', doc.pageMetadata && doc.pageMetadata.firstTextPage === 1, JSON.stringify(doc.pageMetadata));
+  check('14. bindStep: pageNumbering object', doc.pageMetadata && doc.pageMetadata.pageNumbering === 'object', JSON.stringify(doc.pageMetadata && doc.pageMetadata.pageNumbering));
+  check('14. bindStep: pageVerified true', doc.pageMetadata && doc.pageMetadata.pageVerified === true, JSON.stringify(doc.pageMetadata && doc.pageMetadata.pageVerified));
+  check('14. bindStep: pageTexts has 1 entry, page 1, verified', !!(doc.pageMetadata && doc.pageMetadata.pageTexts && doc.pageMetadata.pageTexts.length === 1 && doc.pageMetadata.pageTexts[0].page === 1 && doc.pageMetadata.pageTexts[0].verified === true), JSON.stringify(doc.pageMetadata && doc.pageMetadata.pageTexts));
+  check('14. bindStep: 1 page extracted', doc.extractedPages === 1, 'extractedPages=' + doc.extractedPages);
+  app.R5.handleAction('run-scraper');
+  check('14. runScraper: data loaded, no order block', !!app.state.data && !app.state.orderConfirmation, 'data=' + !!app.state.data + ' orderConfirmation=' + JSON.stringify(app.state.orderConfirmation));
+  const ans = (app.state.data.provisions.normalRetirementAgeService || [])[0] || {};
+  check('14. pipeline: NRA present, Age 65', ans.status === 'present' && ans.value === 'Age 65', JSON.stringify({ status: ans.status, value: ans.value }));
+  check('14. REGRESSION: Section 3.01 citation page is 1, not null', ans.citation && ans.citation.page === 1 && ans.citation.section === '3.01', JSON.stringify(ans.citation));
+  check('14. review: verified page needs no citation verification', app.R5.citationVerificationRequired(ans) === false);
+  check('14. reconciliation: no page issue for NRA', !(app.state.reconciliation.citationIssues || []).some((i) => i.field === 'normalRetirementAgeService'), JSON.stringify(app.state.reconciliation.citationIssues));
+  check('14. final gate: the NRA pair itself is ready for final', app.R5.pairReadyForFinal(ans, 'approved', 'explicit', app.state.data.documentColumns[0]) === true);
+  setHeaderDirect(app, 'Cedar Falls Tool Pension Plan', '91000014', '2025-06-30');
+  approveAllPairsDirect(app);
+  app.R5.handleAction('generate');
+  check('14. DOCX: draft generated', !!app.state.generated, JSON.stringify(app.state.errors));
+  const docxText = docxPlainText(app);
+  check('14. DOCX: cell cites D1 §3.01 p1', docxText.includes('D1 §3.01 p1'), JSON.stringify(docxText.slice(Math.max(0, docxText.indexOf('3.01') - 40), docxText.indexOf('3.01') + 40)));
+  const log = app.R5.contribution.publishR5Findings({
+    data: app.state.data, decisions: app.state.decisions, sameMarks: app.state.sameMarks,
+    productVersion: app.ctx.R5_PRODUCT_VERSION || '0.11.0', publishedBy: 'system', producedAt: new Date().toISOString(),
+  });
+  const refs301 = (log.evidenceRefs || []).filter((r) => r.location && r.location.section === '3.01');
+  check('14. contribution: §3.01 citation exported (count > 0)', refs301.length > 0, 'refs=' + refs301.length);
+  check('14. contribution: §3.01 citation page is 1', refs301.length > 0 && refs301.every((r) => r.location.page === 1), JSON.stringify(refs301.map((r) => r.location)));
+  const pkg = app.R5.contribution.assembleR5Contribution({
+    caseId: '91000014', productVersion: app.ctx.R5_PRODUCT_VERSION || '0.11.0',
+    producedAt: new Date().toISOString(), publishedBy: 'system',
+    sourceSnapshotId: 'sha256:' + '0'.repeat(64), log,
+  });
+  const valid = app.R5.contribution.validateR5Contribution(pkg, log);
+  check('14. contribution: package validates', valid.valid === true, JSON.stringify(valid.errors));
+}
+
+/* 15. unverified scan PDF, full workflow — the page must stay null and final must block */
+{
+  const app = bootApp();
+  uploadPdf(app, section301ScanPdf(), 'Fictional Scan Plan.pdf');
+  const doc = app.state.docs[0];
+  check('15. bindStep: scan pageNumbering stored', doc.pageMetadata && doc.pageMetadata.pageNumbering === 'scan', JSON.stringify(doc.pageMetadata && doc.pageMetadata.pageNumbering));
+  check('15. bindStep: scan pageVerified false', doc.pageMetadata && doc.pageMetadata.pageVerified === false, JSON.stringify(doc.pageMetadata && doc.pageMetadata.pageVerified));
+  app.R5.handleAction('run-scraper');
+  check('15. runScraper: data loaded', !!app.state.data, 'data=' + !!app.state.data);
+  const ans = (app.state.data.provisions.normalRetirementAgeService || [])[0] || {};
+  check('15. pipeline: scan citation page is null, never an estimated page', ans.citation && ans.citation.page === null, JSON.stringify(ans.citation));
+  check('15. review: page-unknown citation needs verification', app.R5.citationVerificationRequired(ans) === true);
+  check('15. final gate: the NRA pair itself is NOT ready for final', app.R5.pairReadyForFinal(ans, 'approved', 'explicit', app.state.data.documentColumns[0]) === false);
+  setHeaderDirect(app, 'Cedar Falls Tool Pension Plan', '91000015', '2025-06-30');
+  approveAllPairsDirect(app);
+  app.R5.handleAction('generate-final');
+  check('15. final gate: blocked, document is not final', app.state.data.documentStatus !== 'final' && (app.state.finalBlockers || []).length > 0, 'status=' + app.state.data.documentStatus + ' blockers=' + JSON.stringify(app.state.finalBlockers));
+  check('15. final gate: blocker is citation-page-unknown for NRA', (app.state.finalBlockers || []).some((b) => b.key === 'normalRetirementAgeService:0' && /page unknown/i.test(b.reason)), JSON.stringify(app.state.finalBlockers));
+  app.R5.handleAction('generate');
+  check('15. DOCX: draft still generates', !!app.state.generated, JSON.stringify(app.state.errors));
+  check('15. DOCX: no verified page rendered for the scan citation', !docxPlainText(app).includes('D1 §3.01 p1'));
+}
+
+/* 16. verified two-page PDF, full workflow — §3.01 is on page 2 */
+{
+  const app = bootApp();
+  uploadPdf(app, section301TwoPagePdf(), 'Fictional Two-Page Plan.pdf');
+  const doc = app.state.docs[0];
+  check('16. bindStep: pageNumbering object, 2 pages', doc.pageMetadata && doc.pageMetadata.pageNumbering === 'object' && doc.extractedPages === 2, JSON.stringify({ numbering: doc.pageMetadata && doc.pageMetadata.pageNumbering, pages: doc.extractedPages }));
+  app.R5.handleAction('run-scraper');
+  const ans = (app.state.data.provisions.normalRetirementAgeService || [])[0] || {};
+  check('16. pipeline: Section 3.01 citation page is 2', ans.citation && ans.citation.page === 2 && ans.citation.section === '3.01', JSON.stringify(ans.citation));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

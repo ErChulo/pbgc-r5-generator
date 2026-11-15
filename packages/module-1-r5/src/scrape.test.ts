@@ -760,6 +760,70 @@ describe('wording classes are distinct provisions, never collapsed (v0.9.0, P0-1
     const plain = scrape('3.1 Eligibility. All employees who have attained age 21 and who have completed one year of service with at least 1,000 Hours of Service are eligible to participate.');
     expect(plain.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
   });
+  it('eligibility keeps the hours condition when "of service" is left off (STILL_THERE P0)', () => {
+    // Regression: "with 1,000 hours" (bare) used to drop the hours
+    // condition — the hours reader required "hours of service". The
+    // value keeps all three conditions, in the established style:
+    // age 21, one year of eligibility service, 1,000 hours.
+    const r = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age twenty-one (21) and completing one (1) Year of Eligibility Service with 1,000 hours.');
+    expect(r.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    expect(r.provisions.eligibilityRequirements.normalized.logic).toBe('and');
+    expect(r.provisions.eligibilityRequirements.normalized.materialConditions).toEqual([
+      { kind: 'age', value: 21 },
+      { kind: 'service', years: 1 },
+      { kind: 'hours', value: 1000 },
+    ]);
+    // Hours before years, word-only numbers, no comma, "or more".
+    const reordered = scrape('3.1 Eligibility. Each Employee shall become eligible to participate after completing one thousand hours and attaining age twenty-one and completing one Year of Eligibility Service.');
+    expect(reordered.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    const digits = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing 1 Year of Eligibility Service with 1000 hours.');
+    expect(digits.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    const parens = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing one (1) Year of Eligibility Service with one thousand (1,000) hours.');
+    expect(parens.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    const orMore = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing one Year of Service with 1,000 or more hours.');
+    expect(orMore.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    const fifteen = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing one Year of Service with fifteen hundred hours.');
+    expect(fifteen.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,500 hrs)');
+    // OR between age and service still reads, with the hours joined by "and".
+    const or = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 or completing one (1) Year of Eligibility Service with 1,000 hours.');
+    expect(or.provisions.eligibilityRequirements.value).toBe('Age 21 OR 1 yr service; (1,000 hrs)');
+    expect(or.provisions.eligibilityRequirements.normalized.logic).toBe('mixed');
+    // Hours before age with OR: the connector is still read (OR is symmetric).
+    const hoursOr = scrape('3.1 Eligibility. Each Employee shall become eligible to participate after completing 1,000 hours or attaining age 21.');
+    expect(hoursOr.provisions.eligibilityRequirements.value).toBe('Age 21 OR (1,000 hrs)');
+    // A work schedule is not an hours threshold.
+    const sched = scrape('3.1 Eligibility. An Employee who is regularly scheduled to work 30 hours per week shall become eligible to participate after attaining age 21.');
+    expect(sched.provisions.eligibilityRequirements.value).toBe('Age 21');
+    // A condition that cannot be reconstructed is declined, never
+    // emitted as a partial value — and the decline reads AMBIGUOUS,
+    // not missing (v0.11.0, requirement 4): the sentence was found,
+    // its content conflicts, and the reviewer resolves it. The
+    // citation is the sentence itself; no value is picked.
+    const conflictHrs = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing one Year of Service with five (6) hours.');
+    expect(conflictHrs.provisions.eligibilityRequirements.status).toBe('ambiguous');
+    expect(conflictHrs.provisions.eligibilityRequirements.value).toBeNull();
+    expect(conflictHrs.provisions.eligibilityRequirements.note).toContain('hours word/digit disagreement');
+    expect(conflictHrs.provisions.eligibilityRequirements.citation.text).toContain('five (6) hours');
+    const conflictAge = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age twenty-one (22) and completing one Year of Service.');
+    expect(conflictAge.provisions.eligibilityRequirements.status).toBe('ambiguous');
+    expect(conflictAge.provisions.eligibilityRequirements.note).toContain('age word/digit disagreement');
+    const conflictYrs = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing five (6) Years of Service with 1,000 Hours of Service.');
+    expect(conflictYrs.provisions.eligibilityRequirements.status).toBe('ambiguous');
+    expect(conflictYrs.provisions.eligibilityRequirements.note).toContain('years-of-service word/digit disagreement');
+    const fragment = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing one Year of Service with one thousand five hundred hours.');
+    expect(fragment.provisions.eligibilityRequirements.status).toBe('ambiguous');
+    expect(fragment.provisions.eligibilityRequirements.note).toContain('hours phrase stated but not resolved');
+    // Mixed logic stated out of canonical order cannot be written as
+    // a flat canonical string without changing the grouping: declined.
+    const mixedOut = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 or completing 1,000 hours and completing one (1) Year of Eligibility Service.');
+    expect(mixedOut.provisions.eligibilityRequirements.status).toBe('ambiguous');
+    expect(mixedOut.provisions.eligibilityRequirements.note).toContain('mixed AND/OR grouping');
+    // A decline never outranks a resolved reading: a clean sentence
+    // elsewhere in the document still wins over a declined one.
+    const cleanWins = scrape('3.1 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing one Year of Service with five (6) hours. 3.2 Eligibility. An Employee shall become eligible to participate after attaining age 21 and completing one (1) Year of Eligibility Service with 1,000 hours.');
+    expect(cleanWins.provisions.eligibilityRequirements.status).toBe('present');
+    expect(cleanWins.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+  });
   it('voluntary EMPLOYER contributions are not voluntary EMPLOYEE contributions', () => {
     // "The Employer may contribute voluntarily" names the EMPLOYER's
     // contribution — a different provision, not evidence about
@@ -810,6 +874,30 @@ describe('wording classes are distinct provisions, never collapsed (v0.9.0, P0-1
     expect(readPercent('two and three-quarters percent')).toBe(2.75);
     expect(readPercent('seventy-five percent')).toBe(75);
     expect(matchPercent('fifty percent (50%) of the amount', 'of\\s+(?:the\\s+)?(?:amount|annuity)')).toBe(null);
+  });
+  it('hours reader: bare hours, word forms, schedules, conflicts (STILL_THERE P0)', () => {
+    // Bare "N hours" — the "of service" qualifier is routinely left
+    // off in eligibility sentences.
+    expect(hoursOfServiceNumber('with 1,000 hours')).toBe(1000);
+    expect(hoursOfServiceNumber('with 1000 hours')).toBe(1000);
+    expect(hoursOfServiceNumber('one thousand hours')).toBe(1000);
+    expect(hoursOfServiceNumber('one thousand (1,000) hours')).toBe(1000);
+    expect(hoursOfServiceNumber('fifteen hundred hours')).toBe(1500);
+    expect(hoursOfServiceNumber('1,000 or more hours')).toBe(1000);
+    expect(hoursOfServiceNumber('1,000 or more Hours of Service')).toBe(1000);
+    // A work schedule is not a threshold.
+    expect(hoursOfServiceNumber('40 hours per week')).toBe(null);
+    expect(hoursOfServiceNumber('thirty hours per week')).toBe(null);
+    expect(hoursOfServiceNumber('30 hours a week')).toBe(null);
+    // Word/digit disagreement is a conflict, never a pick.
+    expect(hoursOfServiceNumber('five (6) hours')).toBe(null);
+    expect(hoursOfServiceNumber('five (6) Hours of Service')).toBe(null);
+    // A longer written number is never read from its tail.
+    expect(hoursOfServiceNumber('one thousand five hundred hours')).toBe(null);
+    expect(yearsOfServiceValue('one thousand five hundred years of service')).toBe(null);
+    expect(yearsOfServiceValue('fifteen hundred years of service')).toBe(1500);
+    // A qualified reading wins over a bare schedule in the same sentence.
+    expect(hoursOfServiceNumber('40 hours per week and 1,000 Hours of Service')).toBe(1000);
   });
 });
 

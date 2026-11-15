@@ -13,6 +13,18 @@
 // footer stamp "Version as of 03/30/2023". Blank shell: header 11 rows,
 // rates 3 rows, provisions 78 rows, 31 package parts, landscape.
 //
+// Minor amendments (v0.11.0, P1): a document the ordering step put in
+// `footnoteDocuments` (ordering.js orderDocuments — the ONLY place
+// that classification is made) gets NO column: its provisions are
+// not rendered as a full column, and its footnote is written after
+// the shell's "Other relevant history of the plan could be placed
+// here." paragraph (the shell's own free-text history paragraph —
+// the permitted footnote block). The governing provisions stay in
+// their columns untouched. The footnote list arrives in
+// deps.footnoteDocuments (the app's state.reconciliation list) or
+// data.footnoteDocuments; this module never classifies a document
+// itself — with no list it fills every column, as before.
+//
 // Rules (see docs/TEMPLATE_FILL.md for the full contract):
 //   - Cell write: the runs in the cell's FIRST paragraph are replaced
 //     with the new text, keeping the first run's rPr; other paragraphs
@@ -165,6 +177,78 @@ function originalPlanEffectiveDateForDoc(data) {
   var v = pm ? pm.originalPlanEffectiveDate : null;
   if (v === null || v === undefined || v === '') return null;
   return v;
+}
+
+/* ---------------- minor-amendment footnotes (v0.11.0, P1) ---------------- */
+
+/** Footnote text for one minor amendment entry (rendering only — the
+ * classification that put the document in the footnote list lives in
+ * ordering.js; this function only turns the entry's own fields into
+ * text. A missing summary is stated, never invented. */
+function minorAmendmentFootnoteText(entry) {
+  if (!entry) return '';
+  var parts = ['Minor amendment: ' + (entry.documentName || 'Unnamed document')];
+  if (entry.effectiveDate) parts.push('effective ' + entry.effectiveDate);
+  if (entry.adoptionDate) parts.push('adopted ' + entry.adoptionDate);
+  var text = parts.join(', ') + '.';
+  if (entry.minorChangeSummary && String(entry.minorChangeSummary).trim() !== '') {
+    text += ' ' + String(entry.minorChangeSummary).trim();
+  } else {
+    text += ' No summary of the change recorded.';
+  }
+  if (entry.imageViewerDocumentNumbers && entry.imageViewerDocumentNumbers.length) {
+    text += ' (Image Viewer: ' + entry.imageViewerDocumentNumbers.join(', ') + ')';
+  }
+  return text;
+}
+
+/** The footnote list for this fill: deps.footnoteDocuments first
+ * (the app passes state.reconciliation.footnoteDocuments), else
+ * data.footnoteDocuments, else none. Never computed here. */
+function footnoteDocumentsFor(data, deps) {
+  if (deps && Array.isArray(deps.footnoteDocuments)) return deps.footnoteDocuments;
+  if (data && Array.isArray(data.footnoteDocuments)) return data.footnoteDocuments;
+  return [];
+}
+
+/** The data to fill, with footnote-only documents removed from the
+ * columns (matched by document name — the stable key, since ordering
+ * indices refer to the pre-reorder input order). Provision answers
+ * and same-marks are remapped to the kept columns, so a governing
+ * provision keeps its own value and citation in its own column and
+ * no column shifts. Returns { data, sameMarks, removed } — with no
+ * footnotes the input is returned unchanged. */
+function effectiveFillData(data, footnoteDocuments, sameMarks) {
+  if (!footnoteDocuments || !footnoteDocuments.length) return { data: data, sameMarks: sameMarks || {}, removed: [] };
+  var names = {};
+  footnoteDocuments.forEach(function (f) { if (f && f.documentName) names[String(f.documentName)] = true; });
+  var cols = data.documentColumns || [];
+  var keep = [];
+  var removed = [];
+  cols.forEach(function (c, i) {
+    if (c && names[String(c.documentName)]) removed.push(i);
+    else keep.push(i);
+  });
+  if (!keep.length) throw new Error('template fill: every document is a footnote-only minor amendment — no column to fill.');
+  var effCols = keep.map(function (i) { return cols[i]; });
+  var effProvisions = {};
+  Object.keys(data.provisions || {}).forEach(function (field) {
+    var list = data.provisions[field];
+    effProvisions[field] = Array.isArray(list) ? keep.map(function (i) { return list[i]; }) : list;
+  });
+  var effSame = {};
+  Object.keys(sameMarks || {}).forEach(function (key) {
+    var at = key.lastIndexOf(':');
+    if (at < 0) return;
+    var orig = parseInt(key.slice(at + 1), 10);
+    var pos = keep.indexOf(orig);
+    if (pos >= 0) effSame[key.slice(0, at) + ':' + pos] = sameMarks[key];
+  });
+  var eff = {};
+  Object.keys(data || {}).forEach(function (k) { eff[k] = data[k]; });
+  eff.documentColumns = effCols;
+  eff.provisions = effProvisions;
+  return { data: eff, sameMarks: effSame, removed: removed };
 }
 
 /* ---------------- small XML helpers (string surgery) ----------------
@@ -554,6 +638,14 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
   };
   if (!h.provisionRows) throw new Error('template fill: missing helper "provisionRows" — pass PROVISION_ROWS in deps.');
   sameMarks = sameMarks || {};
+  /* Footnote-only minor amendments (v0.11.0, P1): the ordering list
+     decides which documents are footnotes; this fill drops them from
+     the columns and renders their footnotes instead. Governing
+     provisions keep their columns, values, and citations. */
+  var footnotes = footnoteDocumentsFor(data, deps);
+  var eff = effectiveFillData(data, footnotes, sameMarks);
+  data = eff.data;
+  sameMarks = eff.sameMarks;
   var cols = data && data.documentColumns;
   if (!Array.isArray(cols) || !cols.length) throw new Error('template fill: no document columns — nothing to fill.');
   var tables = tfSplitBalanced(docXml, 'w:tbl');
@@ -563,10 +655,13 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
     return !tables.some(function (t) { return p.start >= t.start && p.end <= t.end; });
   });
   var origPara = null;
+  var historyPara = null;
   for (var i = 0; i < paras.length; i++) {
-    if (tfCellText(paras[i].xml).indexOf('Effective Date of Original Plan:') === 0) { origPara = paras[i]; break; }
+    if (tfCellText(paras[i].xml).indexOf('Effective Date of Original Plan:') === 0) { origPara = paras[i]; }
+    if (tfCellText(paras[i].xml).indexOf('Other relevant history of the plan could be placed here.') === 0) { historyPara = paras[i]; }
   }
   if (!origPara) throw new Error('template fill: "Effective Date of Original Plan:" paragraph not found — wrong shell?');
+  if (footnotes.length && !historyPara) throw new Error('template fill: minor-amendment footnotes need the "Other relevant history" paragraph — wrong shell?');
   var titlePara = paras[0];
   if (!titlePara || tfCellText(titlePara.xml) !== 'Plan Summary') throw new Error('template fill: title paragraph "Plan Summary" not found — wrong shell?');
   var blocks = h.blockDocuments(cols);
@@ -575,6 +670,15 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
   edits.push({ start: tables[1].start, end: tables[1].end, text: fillRatesTable(tables[1].xml, data, h), order: 0 });
   edits.push({ start: tables[2].start, end: tables[2].end, text: fillProvisionsTable(tables[2].xml, data, h, 0, sameMarks), order: 0 });
   edits.push({ start: origPara.start, end: origPara.end, text: tfFillOriginalPlanPara(origPara.xml, originalPlanEffectiveDateForDoc(data)), order: 0 });
+  if (footnotes.length) {
+    var footnoteParas = footnotes.map(function (f, n) {
+      var runs = tfSplitBalanced(historyPara.xml, 'w:r');
+      if (!runs.length) throw new Error('template fill: history paragraph has no run — wrong shell?');
+      return tfParaWithRuns(historyPara.xml,
+        [tfSetRunText(runs[0].xml, 'Footnote ' + (n + 1) + ' — ' + minorAmendmentFootnoteText(f))], true);
+    }).join('');
+    edits.push({ start: historyPara.end, end: historyPara.end, text: footnoteParas, order: 0 });
+  }
   for (var b = 1; b < blocks.length; b++) {
     var blockStart = b * 3;
     var cloneXml = tfStripParaIds(fillProvisionsTable(tables[2].xml, data, h, blockStart, sameMarks));
@@ -613,6 +717,8 @@ if (typeof module !== 'undefined' && module.exports) {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
     originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
+    minorAmendmentFootnoteText: minorAmendmentFootnoteText,
+    footnoteDocumentsFor: footnoteDocumentsFor, effectiveFillData: effectiveFillData,
     templateCellMap: templateCellMap, provisionRowCellMap: provisionRowCellMap,
     TEMPLATE_CELL_MAP: TEMPLATE_CELL_MAP, TEMPLATE_SHELL_SHA256: TEMPLATE_SHELL_SHA256,
   };
@@ -622,6 +728,8 @@ if (typeof globalThis !== 'undefined') {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
     originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
+    minorAmendmentFootnoteText: minorAmendmentFootnoteText,
+    footnoteDocumentsFor: footnoteDocumentsFor, effectiveFillData: effectiveFillData,
     templateCellMap: templateCellMap, provisionRowCellMap: provisionRowCellMap,
     TEMPLATE_CELL_MAP: TEMPLATE_CELL_MAP, TEMPLATE_SHELL_SHA256: TEMPLATE_SHELL_SHA256,
   };
