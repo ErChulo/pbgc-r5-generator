@@ -84,20 +84,37 @@ export interface NaBasis {
  * `naBasis` count on quoted supporting text, a builder
  * affirmative-evidence statement, or the reconciled evidence
  * statement in the note (the v1.4.0 contract in review.ts). A bare
- * audit line alone never counts. */
-export function hasDocumentedNaBasis(answer: { status?: string; naBasis?: NaBasis | null; normalized?: { affirmativeEvidence?: string | null } | null; sourceText?: string | null; operativeText?: string | null; citation?: { text?: string | null } | null; note?: string | null } | null | undefined): boolean {
+ * audit line alone never counts.
+ *
+ * Completeness (v0.10.0, defect 4): a search claims the WHOLE
+ * document was searched, so when the source document column is
+ * supplied a document-search basis — or a legacy basis with no
+ * structured naBasis — counts only when that column records
+ * `readComplete: true` (the reviewer confirmed the document was
+ * read in full and its type is correct). An explicit quoted
+ * sentence stands on its own and needs no confirmation. When no
+ * column is supplied the v0.9.0 basis-only rule applies: the caller
+ * cannot check a completeness it was not given. The final gate
+ * always supplies the column, so the gate is strict; a caller with
+ * no document at hand gets the basis check only. */
+export function hasDocumentedNaBasis(
+  answer: { status?: string; naBasis?: NaBasis | null; normalized?: { affirmativeEvidence?: string | null } | null; sourceText?: string | null; operativeText?: string | null; citation?: { text?: string | null } | null; note?: string | null } | null | undefined,
+  documentColumn?: DocumentColumn | null,
+): boolean {
   if (!answer || answer.status !== 'notApplicable') return false;
+  const columnSupplied = documentColumn !== null && documentColumn !== undefined;
+  const complete = !columnSupplied || documentColumn.readComplete === true;
   const b = answer.naBasis;
   if (b && typeof b.text === 'string' && b.text.trim() !== '') {
     if (b.kind === 'explicit') return true;
-    if (b.kind === 'documentSearch' && b.documentTypeEstablished) return true;
+    if (b.kind === 'documentSearch' && b.documentTypeEstablished) return complete;
     return false;
   }
-  if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return true;
-  if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return true;
-  if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return true;
-  if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return true;
-  if (typeof answer.note === 'string' && answer.note.trim() !== '') return true;
+  if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return complete;
+  if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return complete;
+  if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return complete;
+  if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return complete;
+  if (typeof answer.note === 'string' && answer.note.trim() !== '') return complete;
   return false;
 }
 
@@ -279,6 +296,16 @@ export interface DocumentColumn {
   /** Phase-in qualifying conditions, as text (v1.2.0). */
   phaseInNote: string | null;
   imageViewerDocumentNumbers: string[];
+  /** True only when the reviewer confirmed this document was read in
+   * full — the whole text extracted or pasted, all pages — and its
+   * listed type is correct (v0.10.0, defect 4). Absent or false means
+   * unconfirmed, never "complete by default": the file name alone
+   * never establishes it (the classifier guesses the type from the
+   * name, and a "full-document search" over a partly read document
+   * proves nothing). A document-search N/A from this document cannot
+   * reach final publication until this is true; an explicit quoted
+   * sentence needs no confirmation. Set in Review; never guessed. */
+  readComplete?: boolean;
   /** Per-date model (v1.4.0, defect D): adoption, effective, execution,
    * freeze, and termination dates kept apart, each with value, meaning,
    * source, and confirmation. Absent on pre-v1.4.0 columns. The flat

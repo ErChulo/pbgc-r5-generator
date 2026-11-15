@@ -1,4 +1,4 @@
-# R5 Generator — Office checklist (v0.9.0)
+# R5 Generator — Office checklist (v0.10.0)
 
 Print this sheet. Tick each step as you do it. Write the result.
 Use it for the first office test of one case.
@@ -36,7 +36,10 @@ File used: `r5-generator.html` (version __________)
 - [ ] **9. Review every material provision and source citation.**
   Check each value against its citation (document, section, page,
   supporting text). Do not approve a value you did not check.
-  Result: ____________________
+  For each document, tick **I read this document in full** in the
+  document editor (Review step). An N/A that rests on a document
+  search cannot reach final until you confirm you read that
+  document in full. Result: ____________________
 - [ ] **10. Correct unresolved or unsupported results.**
   Edit a wrong value. Reject a value with no support.
   A missing or ambiguous item needs your decision before the final.
@@ -56,7 +59,9 @@ File used: `r5-generator.html` (version __________)
 - [ ] **14. Test the final-publication gate.**
   Press **Generate final .docx**. The gate must block a case with
   missing, ambiguous, or unsupported items, and must pass a clean
-  case. Record what blocked it, if anything.
+  case. Try it with an N/A from a document you have not confirmed
+  read in full: the gate must refuse it, and must pass once you
+  tick the box. Record what blocked it, if anything.
   Result: ____________________
 - [ ] **15. Record the results.**
   Fill in the notes below. Save the audit log (Download step).
@@ -69,7 +74,8 @@ File used: `r5-generator.html` (version __________)
   a final document to draft.
 - **Final.** The document for the case file. The final gate must pass
   first: header complete, every pair reviewed, every citation
-  complete, every document date confirmed, imported rates fresh.
+  complete, every document date confirmed, every document that an
+  N/A rests on confirmed read in full, imported rates fresh.
   A missing or ambiguous item needs your explicit per-item approval
   to reach final. A citation defect still blocks final, even after
   approval.

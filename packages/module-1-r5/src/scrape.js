@@ -246,7 +246,7 @@ var NUMBER_TOKEN = '(?:\\d[\\d,]*(?:\\.\\d+)?|(?:one|two|three|four|five|six|sev
 // "N years of ... service" in a sentence is not necessarily the
 // kind the rule is about (Blond §4.02 lists credited-service years
 // and vesting-service years in one sentence).
-function yearsOfServiceValue(text, qualifier) {
+function yearsOfServiceMatch(text, qualifier) {
   var kind = qualifier
     ? '(?:' + qualifier + '\\s+)?service\\b'
     : '(?:eligibility\\s+|participation\\s+|credited\\s+|vesting\\s+|benefit\\s+)?service\\b';
@@ -255,22 +255,30 @@ function yearsOfServiceValue(text, qualifier) {
   if (!m) return null;
   var word = numWord(m[1]);
   var digits = m[2] !== undefined ? parseInt(m[2], 10) : null;
-  if (word === null) return digits;
+  if (word === null) return digits === null ? null : { value: digits, index: m.index, end: m.index + m[0].length };
   if (digits !== null && digits !== word) return null;
-  return word;
+  return { value: word, index: m.index, end: m.index + m[0].length };
+}
+function yearsOfServiceValue(text, qualifier) {
+  var m = yearsOfServiceMatch(text, qualifier);
+  return m ? m.value : null;
 }
 
 // Hours of Service as a number: "1,000 Hours", "one thousand (1,000)
 // Hours", "five hundred Hours". The PLURAL "Hours" is required: a
 // singular "one (1) Hour of Service" is a de minimis threshold, not
 // the crediting rule.
-function hoursOfServiceNumber(text) {
+function hoursOfServiceMatch(text) {
   var low = String(text || '').toLowerCase();
   var m = low.match(/\(?\s*([\d,]+)\s*\)?\s+hours of service/);
-  if (m) return parseFloat(m[1].replace(/,/g, ''));
+  if (m) return { value: parseFloat(m[1].replace(/,/g, '')), index: m.index, end: m.index + m[0].length };
   var w = low.match(new RegExp('(' + NUMBER_TOKEN + ')\\s+hours of service'));
-  if (w) { var n = numWord(w[1]); if (n !== null) return n; }
+  if (w) { var n = numWord(w[1]); if (n !== null) return { value: n, index: w.index, end: w.index + w[0].length }; }
   return null;
+}
+function hoursOfServiceNumber(text) {
+  var m = hoursOfServiceMatch(text);
+  return m ? m.value : null;
 }
 
 /* Does the text state a REDUCTION (as opposed to no reduction)?
@@ -331,23 +339,35 @@ function readPercent(text) {
 // affirmative evidence). hasDocumentedNaBasis is the gate helper:
 // true only for a sufficient basis. A bare audit line ("D1: no
 // provision") is never a basis.
-function hasDocumentedNaBasis(answer) {
+//
+// Completeness (v0.10.0, defect 4): a search claims the WHOLE document
+// was searched, so when the source document column is supplied
+// (optional second argument) a document-search basis — or a legacy
+// basis with no structured naBasis — counts only when that column
+// records `readComplete: true` (the reviewer confirmed the document
+// was read in full and its type is correct). An explicit quoted
+// sentence stands on its own and needs no confirmation. Without a
+// column the v0.9.0 basis-only rule applies; the final gate always
+// supplies the column. Mirrors types.ts hasDocumentedNaBasis.
+function hasDocumentedNaBasis(answer, documentColumn) {
   if (!answer || answer.status !== 'notApplicable') return false;
+  var columnSupplied = documentColumn !== null && documentColumn !== undefined;
+  var complete = !columnSupplied || documentColumn.readComplete === true;
   var b = answer.naBasis;
   if (b && typeof b.text === 'string' && b.text.trim() !== '') {
     if (b.kind === 'explicit') return true;
-    if (b.kind === 'documentSearch' && b.documentTypeEstablished) return true;
+    if (b.kind === 'documentSearch' && b.documentTypeEstablished) return complete;
     return false;
   }
   // Legacy / imported answers without naBasis: quoted supporting text,
   // a builder affirmative-evidence statement, or the reconciled
   // evidence statement in the note counts (the v1.4.0 contract in
   // review.ts). A bare audit line alone does not.
-  if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return true;
-  if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return true;
-  if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return true;
-  if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return true;
-  if (typeof answer.note === 'string' && answer.note.trim() !== '') return true;
+  if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return complete;
+  if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return complete;
+  if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return complete;
+  if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return complete;
+  if (typeof answer.note === 'string' && answer.note.trim() !== '') return complete;
   return false;
 }
 
@@ -479,7 +499,12 @@ function actuarialEquivalenceValue(text) {
 
 function ordinal(n) {
   n = parseInt(n, 10);
-  if (n === 1) return '1st'; if (n === 2) return '2nd'; if (n === 3) return '3rd';
+  var lastTwo = n % 100;
+  if (lastTwo >= 11 && lastTwo <= 13) return n + 'th';
+  var last = n % 10;
+  if (last === 1) return n + 'st';
+  if (last === 2) return n + 'nd';
+  if (last === 3) return n + 'rd';
   return n + 'th';
 }
 
@@ -490,6 +515,51 @@ var ORDINAL_WORDS = {
   nineteenth: 19, twentieth: 20, thirtieth: 30, fortieth: 40, fiftieth: 50,
   sixtieth: 60, seventieth: 70, eightieth: 80, ninetieth: 90, hundredth: 100,
 };
+
+// An ordinal token as a number: "fifth" -> 5, "5" -> 5, "twenty-first"
+// -> 21. A tens+units compound is tens + units ("twenty" is 20 via
+// "twentieth", "first" is 1); a bare ordinal word is looked up
+// directly. Returns null when the token is not an ordinal — never a
+// partial read: the "first" inside "twenty-first" is not 1.
+function ordinalWordValue(s) {
+  var t = String(s || '').toLowerCase().trim();
+  if (/^\d+$/.test(t)) return parseInt(t, 10);
+  if (ORDINAL_WORDS[t] !== undefined) return ORDINAL_WORDS[t];
+  var m = t.match(/^(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)$/);
+  if (m) {
+    var tens = ORDINAL_WORDS[m[1].replace(/y$/, 'ieth')];
+    var units = ORDINAL_WORDS[m[2]];
+    if (tens !== undefined && units !== undefined) return tens + units;
+  }
+  return null;
+}
+
+// Anniversary bases, as phrases in the words after "anniversary":
+// the EARLIEST phrase in the window is the basis, so "the fifth
+// anniversary of the Plan, or termination of employment if earlier"
+// reads as a plan anniversary, not an employment one, and "the fifth
+// anniversary of his participation in the Plan" reads as
+// participation, not the later "Plan". "Became / becoming a
+// Participant" names participation; a bare "Participant" does not —
+// "the Participant's Entry Date" is an entry date, not participation.
+var ANNIVERSARY_BASES = [
+  { re: /\bentry date\b/, basis: 'entry date' },
+  { re: /\bplan participation\b/, basis: 'participation' },
+  { re: /\bparticipation\b/, basis: 'participation' },
+  { re: /\bbec(?:ame|oming)\s+a\s+participant\b/, basis: 'participation' },
+  { re: /\bemployment\b/, basis: 'employment' },
+  { re: /\bservice\b/, basis: 'service' },
+  { re: /\bplan\b/, basis: 'plan' },
+];
+function anniversaryBasisAfter(low, from) {
+  var window = String(low || '').slice(from, from + 90);
+  var best = null;
+  ANNIVERSARY_BASES.forEach(function (c) {
+    var m = window.match(c.re);
+    if (m && (best === null || m.index < best.index)) best = { index: m.index, basis: c.basis };
+  });
+  return best ? best.basis : null;
+}
 
 // Word-form fraction: "one-fifteenth" -> {1,15}; "one-one-hundred-eightieth"
 // -> {1,180}; "one hundred eightieth" -> {1,180}; "one-half" -> {1,2}.
@@ -547,7 +617,13 @@ function conditionPhrases(text) {
 // Defect 1 — Normal Retirement Age alternatives. Parses "later of age
 // 65 or the fifth anniversary of participation", "the sixty-fifth
 // (65th) birthday or the tenth (10) anniversary of participation, if
-// later", "earlier of age 62 or 30 years of service". Returns
+// later", "earlier of age 62 or 30 years of service" — and the same
+// structure in any wording: the anniversary basis may follow any
+// intervening words ("his participation", "the date on which ... became
+// a Participant", "commencement of participation", "his Entry Date",
+// "the Plan"), the ordinal may be a compound ("twenty-first" is 21),
+// and the length alternative may be participation or employment, not
+// only service. Returns
 // {basis: 'laterOf'|'earlierOf'|'anyOf', alternatives: [{kind, ...}]}
 // or null when no alternative structure is present. A conjunctive
 // "age 65 and 5 years of service" is NOT alternatives — it has no
@@ -564,19 +640,47 @@ function parseRetirementAlternatives(text) {
   if (!basis) return null;
   var alternatives = [];
   function push(a) {
-    if (a && !alternatives.some(function (x) { return x.kind === a.kind && x.value === a.value; })) alternatives.push(a);
+    if (a && !alternatives.some(function (x) { return JSON.stringify(x) === JSON.stringify(a); })) alternatives.push(a);
   }
   var age = ageNumberFromValue(ageServiceValue({ lower: low, text: t }));
   if (age !== null) push({ kind: 'age', value: age, age: age });
-  var am = low.match(/(\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|fifteenth|twentieth|twenty-fifth|thirtieth)\s*(?:\(\s*\d+\s*\))?\s*(?:st|nd|rd|th)?\s*anniversary of\s+(participation|employment|plan participation|service)/);
-  if (am) {
-    var yrs = /^\d+$/.test(am[1]) ? parseInt(am[1], 10) : ORDINAL_WORDS[am[1]];
-    if (yrs !== undefined && yrs !== null) push({ kind: 'anniversary', value: yrs, years: yrs, basis: am[2].replace('plan participation', 'participation') });
+  // The anniversary alternative, in any wording: the ordinal may be
+  // digits ("5th"), a word ("fifth"), a parenthetical ("fifth (5th)"),
+  // or a tens+units compound ("twenty-first" — 21, never the "first"
+  // inside it: the compound alternative is tried before the bare
+  // ordinal words). The basis follows "anniversary of" after any
+  // intervening words ("his", "the date on which ... became a
+  // Participant", "commencement of") — the earliest basis phrase in
+  // the words after "anniversary" is the basis (see
+  // anniversaryBasisAfter). A word and parenthetical digits that
+  // disagree ("fifth (6th)") state no number: that alternative is
+  // skipped, never guessed. Every anniversary in the sentence is
+  // read, not just the first.
+  var ordinalAlt = Object.keys(ORDINAL_WORDS).join('|');
+  var annRe = new RegExp('(\\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ](?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|' + ordinalAlt + ')\\s*(?:\\(\\s*(\\d+)\\s*(?:st|nd|rd|th)?\\s*\\))?\\s*(?:st|nd|rd|th)?\\s*anniversary\\b', 'gi');
+  var am;
+  while ((am = annRe.exec(low)) !== null) {
+    var yrs = ordinalWordValue(am[1]);
+    var paren = am[2] !== undefined ? parseInt(am[2], 10) : null;
+    if (yrs === null) continue;
+    if (paren !== null && paren !== yrs) continue;
+    var annBasis = anniversaryBasisAfter(low, am.index + am[0].length);
+    if (!annBasis) continue;
+    push({ kind: 'anniversary', value: yrs, years: yrs, basis: annBasis });
   }
-  var sm = low.match(/(\d+|five|ten|fifteen|twenty|twenty-five|thirty)\s*(?:\(\s*\d+\s*\))?\s*(?:or more\s+)?years? of\s+(credited |vesting |benefit )?service/);
+  // The service-length alternative, in any number form and with any
+  // service kind — and with participation or employment in place of
+  // service ("10 years of participation" is a length-of-participation
+  // alternative, not a dropped one; it keeps its own kind, so it is
+  // never rendered as service).
+  var sm = low.match(new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*\\d+\\s*\\))?\\s*(?:or more\\s+)?years? of\\s+(?:(credited|vesting|benefit)\\s+)?(service|participation|employment)', 'i'));
   if (sm) {
     var sy = numWord(sm[1]);
-    if (sy !== null) push({ kind: 'service', value: sy, years: sy, serviceKind: (sm[2] || 'service').trim() });
+    if (sy !== null) {
+      if (sm[3] === 'participation') push({ kind: 'participation', value: sy, years: sy });
+      else if (sm[3] === 'employment') push({ kind: 'employment', value: sy, years: sy });
+      else push({ kind: 'service', value: sy, years: sy, serviceKind: (sm[2] || 'service').trim() });
+    }
   }
   if (!alternatives.length) return null;
   return { basis: basis, alternatives: alternatives };
@@ -585,6 +689,8 @@ function retirementAlternativesValue(p) {
   var parts = p.alternatives.map(function (a) {
     if (a.kind === 'age') return 'Age ' + a.age;
     if (a.kind === 'anniversary') return ordinal(a.years) + ' anniv. ' + a.basis;
+    if (a.kind === 'participation') return a.years + ' yrs participation';
+    if (a.kind === 'employment') return a.years + ' yrs employment';
     return a.years + ' yrs ' + (a.serviceKind === 'service' ? 'service' : a.serviceKind + ' svc');
   });
   var v = parts.join(' or ');
@@ -1058,7 +1164,30 @@ function parseEmployeeContributions(text, kind) {
   // ("voluntarily" is "voluntar" + "ily", not "voluntary" + a suffix —
   // a \bvoluntary\w* test misses it, and the same miss would let an
   // employer-contribution sentence through the guard below.)
-  if (/employer[^.]{0,40}?\b(mandator|voluntar)\w*/i.test(t) && !/\b(employees?|participants?)\b/i.test(t)) return null;
+  // Who makes the contribution — the ACTOR, not the mere presence of
+  // a word. The Employer as the actor ("The Employer may make
+  // voluntary contributions", "voluntary contributions by the
+  // Employer", "the Employer's voluntary contributions") is an
+  // employer contribution, never an employee contribution — even when
+  // the sentence also names the employees as beneficiaries ("on
+  // behalf of its employees"). The employee/participant as the actor
+  // ("Employees may make voluntary contributions", "Voluntary
+  // Contributions by Participants", "mandatory employee
+  // contributions") is an employee contribution. When both actors
+  // appear ("benefits derived from Employer contributions ...
+  // failure to make mandatory employee contributions"), the
+  // contribution itself is the employees', so the sentence proceeds.
+  // A sentence with neither actor named ("Voluntary contributions are
+  // permitted") proceeds on the noun phrase alone.
+  var employerActor =
+    /\bemployer\b[^.]{0,60}?\b(may|shall|will|contribute\w*|make\w*|elect\w*)\b[^.]{0,40}?\b(mandator|voluntar)\w*/i.test(t) ||
+    /\b(mandator|voluntar)\w*\s+(?:employee\s+|participant\s+)?contributions?\s+(?:by|from)\s+the\s+employer\b/i.test(t) ||
+    /\bemployer'?s?\s+(mandator|voluntar)\w*\s+contributions?\b/i.test(t);
+  var employeeActor =
+    /\b(employees?|participants?)\b[^.]{0,60}?\b(may|shall|are|were|can|must|elect\w*|contribut\w*|make\w*)\b/i.test(t) ||
+    /\b(mandator|voluntar)\w*\s+(employee|participant)\s+contributions?\b/i.test(t) ||
+    /\bcontributions?\s+by\s+(?:the\s+)?(employees?|participants?)\b/i.test(t);
+  if (employerActor && !employeeActor) return null;
   // An employer-contribution sentence that merely sits next to the words ("benefits derived from Employer contributions ... failure
   // to make mandatory employee contributions") is about the employee
   // contribution — the term above is the gate, not the word
@@ -1070,9 +1199,33 @@ function parseEmployeeContributions(text, kind) {
   var discontinued = /(discontinued|ceased|terminated|eliminated|no longer required|shall cease)/i.test(t);
   var discontinuedDate = discontinued ? parseDate(t) : null;
   var remainsAtDopt = /remain|still (?:held|in the plan)|retained|balances? (?:remain|are held)/i.test(t);
+  // A negation governs the contribution and flips the reading — it is
+  // never ignored. "Employees are not permitted to make voluntary
+  // contributions" is NO voluntary contribution, not permission: the
+  // old code had no negation test, so the permission-verb test in the
+  // voluntary rule matched "permitted" and reported a provision that
+  // does not exist. The negation patterns name the negated act
+  // (permit / allow / make / contribute / elect / require), never a
+  // bare "not": a LIMIT is not a negation — "may not exceed 10%"
+  // caps the contribution, it does not forbid it, so "exceed" and
+  // its kin are excluded. "Not required" forbids nothing about a
+  // voluntary contribution (it only says it is optional), so it
+  // counts only for mandatory contributions.
+  var negated =
+    /\bprohibit\w*\b[^.]{0,40}?\b(contribut\w*|making|payment)\b/i.test(t) ||
+    /\b(contribut\w*|making)\b[^.]{0,40}?\bprohibit\w*\b/i.test(t) ||
+    /\bnot\s+(permitted|allowed|authori[sz]ed)\b[^.]{0,30}?\b(to\s+)?(make|contribute|elect)\b/i.test(t) ||
+    /\b(does|do)\s+not\s+allow\b/i.test(t) ||
+    /\bnot\s+allow\w*\b/i.test(t) ||
+    /\b(may|shall|must|will)\s+not\s+(make|contribute|elect)\b/i.test(t) ||
+    /\bno\s+(employees?|participants?)\s+may\s+(make|contribute|elect)\b/i.test(t) ||
+    /\bno\b[^.]{0,40}?\b(permitted|allowed)\b/i.test(t) ||
+    /\bnever\s+(permitted|allowed|required)\b/i.test(t);
   var neverRequired = kind === 'mandatory'
-    ? /no contributions are required|no mandatory (employee |participant )?contributions?/i.test(t)
-    : /does not allow voluntary|no voluntary (employee |participant )?contributions?/i.test(t);
+    ? (/no contributions are required|no mandatory (employee |participant )?contributions?/i.test(t) ||
+      /\bnot\s+required\b[^.]{0,30}?\bto\s+(make|contribute)\b/i.test(t) ||
+      /\bshall\s+not\s+be\s+required\b/i.test(t) || negated)
+    : (/does not allow voluntary|no voluntary (employee |participant )?contributions?/i.test(t) || negated);
   return {
     kind: kind, rate: rate, discontinued: discontinued,
     discontinuedDate: discontinuedDate, remainsAtDopt: remainsAtDopt,
@@ -1253,18 +1406,33 @@ var RULES = [
     // An age introduced by "prior to the attainment of" is never the
     // eligibility threshold, so skip such sentences outright.
     if (/prior to (the )?attainment of age|before (attaining|attainment)/i.test(s.lower)) return null;
-    if (!/eligible to participate|attained age (21|twenty-one)|age 21 and|shall become a participant|become a participant/i.test(s.lower)) return null;
-    var age = null, yrs = null, hrs = null;
-    var m = s.lower.match(/age\s+(\d+|twenty-one)/);
-    if (m) age = numWord(m[1]);
-    // The years are read generally (v0.9.0): digits, a number-word
-    // with parenthetical digits, or a number-word alone, with any
-    // service qualifier — "one (1) Year of Eligibility Service" is
-    // one year of service, not just the age. All three conditions
-    // (age, years, hours) are kept: dropping any one of them changes
-    // who is eligible.
-    yrs = yearsOfServiceValue(s.lower);
-    hrs = hoursOfServiceNumber(s.lower);
+    if (!/eligible to participate|attain\w* age (21|twenty-one|twenty one)|age 21 (and|or)\b|eligible[^.]{0,50}?attain\w* age (?:21|twenty-one|twenty one)|shall become a participant|become a participant/i.test(s.lower)) return null;
+    // Each material condition, with its span in the sentence, so the
+    // connector between two conditions is read from the words between
+    // them: "and" vs "or" changes who is eligible, and the value must
+    // keep it — a summary that flattens OR into AND is a failure. The
+    // age is read generally (digits, a number-word, a compound:
+    // "twenty-one", "twenty one"); the years and hours come from the
+    // shared readers, with spans. All three conditions (age, years,
+    // hours) are kept: dropping any one of them changes who is
+    // eligible.
+    var age = null, ageSpan = null;
+    var ageAt = s.lower.match(/age\s+(?:of\s+)?/);
+    if (ageAt) {
+      var ageRest = s.lower.slice(ageAt.index + ageAt[0].length);
+      var ageNum = ageRest.match(new RegExp('^(' + NUMBER_TOKEN + ')'));
+      if (ageNum) {
+        var ageVal = numWord(ageNum[1]);
+        if (ageVal !== null) {
+          age = ageVal;
+          ageSpan = { start: ageAt.index + ageAt[0].length, end: ageAt.index + ageAt[0].length + ageNum[0].length };
+        }
+      }
+    }
+    var yrsM = yearsOfServiceMatch(s.lower);
+    var yrs = yrsM ? yrsM.value : null;
+    var hrsM = hoursOfServiceMatch(s.lower);
+    var hrs = hrsM ? hrsM.value : null;
     // Blond §3.01: eligible on first Entry Date after first Hour of Service.
     if (age === null && yrs === null && hrs === null && /first (earned an )?hour of service/i.test(s.lower)) return { value: '1 hr service' };
     // St. Rose §3.1(b): age 21 + a 12-month period of employment.
@@ -1274,11 +1442,42 @@ var RULES = [
       if (cm && age === null) { var n = firstNumber(cm.replace(/age/i, '')); if (n !== null) age = n; }
     }
     if (age === null && yrs === null && hrs === null) return null;
-    var parts = [];
-    if (age !== null) parts.push('Age ' + age);
-    if (yrs !== null) parts.push(yrs + ' yr service');
-    if (hrs !== null) parts.push('(' + hrs.toLocaleString('en-US') + ' hrs)');
-    return { value: parts.join('; ') };
+    // The conditions, in canonical order (age, years, hours), with the
+    // connector between each pair read from the words between their
+    // spans. An explicit "or" (or "and/or") makes the pair
+    // disjunctive; anything else is conjunctive — the "with at least
+    // 1,000 Hours" qualifier of a year of service is a conjunction,
+    // never an alternative. A condition with no span (the 12-month
+    // fallback above) joins with "and": no "or" was evidenced.
+    var conds = [];
+    if (age !== null) conds.push({ kind: 'age', value: age, label: 'Age ' + age, span: ageSpan });
+    if (yrs !== null) conds.push({ kind: 'service', years: yrs, label: yrs + ' yr service', span: yrsM ? { start: yrsM.index, end: yrsM.end } : null });
+    if (hrs !== null) conds.push({ kind: 'hours', value: hrs, label: '(' + hrs.toLocaleString('en-US') + ' hrs)', span: hrsM ? { start: hrsM.index, end: hrsM.end } : null });
+    function connectorBetween(a, b) {
+      if (!a.span || !b.span) return 'and';
+      var lo = a.span.end, hi = b.span.start;
+      if (hi <= lo) return 'and';
+      return /\bor\b/.test(s.lower.slice(lo, hi)) ? 'or' : 'and';
+    }
+    var connectors = [];
+    for (var ci = 1; ci < conds.length; ci++) connectors.push(connectorBetween(conds[ci - 1], conds[ci]));
+    var logic = connectors.length === 0 ? 'and'
+      : (connectors.every(function (c) { return c === 'and'; }) ? 'and'
+        : (connectors.every(function (c) { return c === 'or'; }) ? 'or' : 'mixed'));
+    var value = conds[0].label;
+    for (var vi = 1; vi < conds.length; vi++) value += (connectors[vi - 1] === 'or' ? ' OR ' : '; ') + conds[vi].label;
+    return {
+      value: value,
+      structured: {
+        logic: logic,
+        materialConditions: conds.map(function (c) {
+          return c.kind === 'age' ? { kind: 'age', value: c.value }
+            : (c.kind === 'service' ? { kind: 'service', years: c.years } : { kind: 'hours', value: c.value });
+        }),
+        connectors: connectors,
+        conditions: conditionPhrases(s.text),
+      },
+    };
   } },
   // 5 Participation date — the wording class is the provision (defect 2,
   // same as items 7 and 10): "coincident with", "next following" and
@@ -3506,6 +3705,8 @@ if (typeof module !== 'undefined' && module.exports) {
     sectionBlocks: sectionBlocks, vestingProseSchedule: vestingProseSchedule,
     hasDocumentedNaBasis: hasDocumentedNaBasis,
     yearsOfServiceValue: yearsOfServiceValue, hoursOfServiceNumber: hoursOfServiceNumber,
+    yearsOfServiceMatch: yearsOfServiceMatch, hoursOfServiceMatch: hoursOfServiceMatch,
+    ordinalWordValue: ordinalWordValue,
     matchPercent: matchPercent, readPercent: readPercent, hasReductionWord: hasReductionWord,
   };
 }
@@ -3527,6 +3728,8 @@ if (typeof globalThis !== 'undefined') {
     sectionBlocks: sectionBlocks, vestingProseSchedule: vestingProseSchedule,
     hasDocumentedNaBasis: hasDocumentedNaBasis,
     yearsOfServiceValue: yearsOfServiceValue, hoursOfServiceNumber: hoursOfServiceNumber,
+    yearsOfServiceMatch: yearsOfServiceMatch, hoursOfServiceMatch: hoursOfServiceMatch,
+    ordinalWordValue: ordinalWordValue,
     matchPercent: matchPercent, readPercent: readPercent, hasReductionWord: hasReductionWord,
   };
 }

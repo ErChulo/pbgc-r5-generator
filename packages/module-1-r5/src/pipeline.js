@@ -399,6 +399,18 @@
         return;
       }
       if (ext.status === 'notApplicable') {
+        // An unread document proves nothing about absence either: an
+        // N/A claimed for a document that was not read at all is
+        // downgraded to missing, like a bare claim with no evidence
+        // (v0.10.0, defect 4 — mirrors the notRead guard on the
+        // 'missing' branch below and the review.ts port).
+        if (ext.notRead) {
+          out.push(Object.assign({}, base, {
+            status: 'missing', value: null, lifecycle: 'missing',
+            note: 'This document was not read (no text extracted) — an N/A claim for an unread document proves nothing; treated as missing.',
+          }));
+          return;
+        }
         if (!hasAffirmativeAbsenceEvidence(ext)) {
           if (governing) {
             out.push({
@@ -608,20 +620,32 @@
   // answers without naBasis count a builder affirmative-evidence
   // statement, quoted supporting text, or the reconciled evidence
   // statement in the note (the v1.4.0 contract in review.ts).
-  function hasDocumentedNaBasis(answer, extraction) {
+  //
+  // Completeness (v0.10.0, defect 4): a search claims the WHOLE
+  // document was searched, so when the source document column is
+  // supplied (`documentColumn`, the third argument) a document-search
+  // basis — or a legacy basis with no structured naBasis — counts
+  // only when that column records `readComplete: true` (the reviewer
+  // confirmed the document was read in full and its type is correct).
+  // An explicit quoted sentence stands on its own. Without a column
+  // the v0.9.0 basis-only rule applies; the final gate always
+  // supplies the column. Mirrors types.ts hasDocumentedNaBasis.
+  function hasDocumentedNaBasis(answer, extraction, documentColumn) {
     if (!answer || answer.status !== 'notApplicable') return false;
+    var columnSupplied = documentColumn !== null && documentColumn !== undefined;
+    var complete = !columnSupplied || documentColumn.readComplete === true;
     var b = answer.naBasis;
     if (b && typeof b.text === 'string' && b.text.trim() !== '') {
       if (b.kind === 'explicit') return true;
-      if (b.kind === 'documentSearch' && b.documentTypeEstablished) return true;
+      if (b.kind === 'documentSearch' && b.documentTypeEstablished) return complete;
       return false;
     }
-    if (extraction && extraction.normalized && extraction.normalized.affirmativeEvidence) return true;
-    if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return true;
-    if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return true;
-    if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return true;
-    if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return true;
-    if (typeof answer.note === 'string' && answer.note.trim() !== '') return true;
+    if (extraction && extraction.normalized && extraction.normalized.affirmativeEvidence) return complete;
+    if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return complete;
+    if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return complete;
+    if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return complete;
+    if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return complete;
+    if (typeof answer.note === 'string' && answer.note.trim() !== '') return complete;
     return false;
   }
 

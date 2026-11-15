@@ -762,8 +762,13 @@ comes only from the plan's own NRA when exactly one age is evidenced.
   service period, no distinguishing qualifier) also decline as a
   conflict.
 - Blond page numbers are stream-order estimates (page tree hidden in
-  compressed object streams); St. Rose page numbers are real object
-  numbers.
+  compressed object streams). St. Rose page numbers come from the
+  file-order scan — the file has 71 /Type /Page objects but no
+  /Type /Pages node, so the tree cannot be walked — and are labelled
+  `pageNumbering: 'scan'`, verified false (v0.10.0, defect 5, gap B:
+  the v0.9.0 note here called them "real object numbers", which was
+  the same mislabelling). The numbers are unchanged; only the label
+  is honest now.
 - A missing value is safer than an incorrect value: when the source is
   insufficient the provision reads missing or ambiguous, never guessed.
 

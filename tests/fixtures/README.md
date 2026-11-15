@@ -1,6 +1,6 @@
-# Actuarial test fixtures — R5 Generator v0.9.0
+# Actuarial test fixtures — R5 Generator v0.10.0
 
-Twenty fictional defined-benefit plan documents, each a plain-text
+Twenty-five fictional defined-benefit plan documents, each a plain-text
 `.txt` file plus a hand-written `.expected.json` next to it.
 
 **Rule that makes this suite independent: expected answers are
@@ -44,6 +44,11 @@ copy error, not a coincidence. Amendments are named "Amendment No. 1
 | f18-amendment-silence-na | Amendment changing the formula to 1.25% ("one and one-quarter percent"), silent on cash balance and voluntary EEC — silence is never N/A |
 | f19-word-only-percents | Word-only percents: formula "two percent", QPSA "fifty percent", average comp highest 7 yrs / 84 ("eighty-four") |
 | f20-early-unreduced | Early retirement unreduced at age 60 + 30 yrs service — "unreduced" must not read as "reduced" (E02) |
+| f21-explicit-removal | Explicit removal sentence turns an early-unreduced provision N/A (E02 D2) |
+| f22-nra-participation-commencement | NRA "age 65 or 5th anniversary of participation, if later" — anniversary-basis reader, compound ordinals; participation "1st day of month coincident with eligibility" (defect 1) |
+| f23-eligibility-or | Eligibility "age 21 OR 1 yr service" — AND/OR connectors preserved, structured materialConditions (defect 2) |
+| f24-eec-negation | General EEC negation: "No voluntary contributions by Participants are permitted" + employer voluntary contributions — actor + negation, never read as employee contributions (defect 3) |
+| f25-na-completeness | Document-search N/A gate: the N/A stands at reconcile but the final gate refuses it until the source document is confirmed read in full (`naGate` list in the expected file; defect 4) |
 
 ## Expected-file format
 
@@ -90,3 +95,10 @@ v0.8.0 until the coordinator rebuilds). N/A counts on the fixtures
 v0.9.0 — the 55 removed are amendment silence (f08/f09/f18: 18 each,
 now missing, never N/A) and one related-term guard (f15, early
 unreduced). Present counts 123 → 132.
+
+## Result at v0.10.0
+
+**ALL GREEN — 98 TP / 0 FP / 0 abstentions; precision 1.000,
+recall 1.000; dates 55/55; citation text on true positives 98/98.**
+25 fixtures (21 baseline + f22–f25). Measured with
+`scripts/verify_actuarial.cjs` on the rebuilt v0.10.0 HTML.

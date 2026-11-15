@@ -149,4 +149,23 @@ describe('hasDocumentedNaBasis — ordering module twin (v0.9.0, P0-3)', () => {
     expect(hasDocumentedNaBasis({ status: 'notApplicable', value: 'N/A', audit: ['D1: no provision'] })).toBe(false);
     expect(hasDocumentedNaBasis({ status: 'present', value: 'Age 65' })).toBe(false);
   });
+  it('defect 4 (v0.10.0, gap A): a document-search basis needs the column confirmed read in full', () => {
+    const searched = { status: 'notApplicable', value: 'N/A', naBasis: { kind: 'documentSearch', text: 'D1: no provision — no cash-balance provision (full-document search — none found)', section: null, documentTypeEstablished: true } };
+    const explicit = { status: 'notApplicable', value: 'N/A', naBasis: { kind: 'explicit', text: 'The Plan is not a Cash Balance Plan.', section: '5.4', documentTypeEstablished: true } };
+    const legacy = { status: 'notApplicable', value: 'N/A', note: 'No cash-balance provision (full-document search).' };
+    // No column: the v0.9.0 basis-only rule.
+    expect(hasDocumentedNaBasis(searched)).toBe(true);
+    expect(hasDocumentedNaBasis(searched, undefined)).toBe(true);
+    // Column confirmed: passes. Column false or absent: blocked.
+    expect(hasDocumentedNaBasis(searched, { readComplete: true })).toBe(true);
+    expect(hasDocumentedNaBasis(searched, { readComplete: false })).toBe(false);
+    expect(hasDocumentedNaBasis(searched, {})).toBe(false);
+    // A legacy basis with no structured naBasis needs the same confirmation.
+    expect(hasDocumentedNaBasis(legacy, { readComplete: true })).toBe(true);
+    expect(hasDocumentedNaBasis(legacy, { readComplete: false })).toBe(false);
+    expect(hasDocumentedNaBasis(legacy, {})).toBe(false);
+    // An explicit quoted sentence stands on its own, column or not.
+    expect(hasDocumentedNaBasis(explicit, { readComplete: false })).toBe(true);
+    expect(hasDocumentedNaBasis(explicit, {})).toBe(true);
+  });
 });

@@ -419,4 +419,155 @@ describe('extractPdf — page-tree extraction (v0.9.0, P0-4)', () => {
     expect(found[0].raw.length).toBeGreaterThan(0);
     expect(found[1].raw.length).toBeGreaterThan(0);
   });
+
+  // --- Defect 5 (v0.10.0): indirect /Contents, indirect /Kids, inherited
+  // /Contents, and the scan fallback. Each case is a valid PDF structure
+  // the v0.9.0 extractor mishandles: the page map points at the wrong
+  // object (or at no object), so real pages are mis-numbered or the
+  // whole map is dropped and sequential numbers are invented instead.
+  it('an indirect /Contents array resolves to the page streams — one page, not two', () => {
+    // /Contents 6 0 R where object 6 is the array [4 0 R 5 0 R].
+    // v0.9.0 mapped stream 6 (not a stream at all), so neither real
+    // stream was covered and the one-page PDF came back as two
+    // stream-order pages.
+    const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Normal Retirement Age is age 65) Tj ET\n');
+    const s2 = Buffer.from('BT /F1 12 Tf 100 680 Tm (The Pension shall be equal to 1.5 percent of Average Monthly Compensation) Tj ET\n');
+    const pdf = assemblePdf([
+      '',
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>',
+      { dict: `<< /Length ${s1.length} >>`, data: s1 },
+      { dict: `<< /Length ${s2.length} >>`, data: s2 },
+      '[4 0 R 5 0 R]',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]);
+    const r = extractPdf(new Uint8Array(pdf));
+    expect(r.error).toBeNull();
+    expect(r.pages).toBe(1);
+    expect(r.pageNumbering).toBe('object');
+    expect(r.pageVerified).toBe(true);
+    expect(r.streamsWithText).toBe(2);
+    expect(r.pageTexts.length).toBe(1);
+    expect(r.pageTexts[0].page).toBe(1);
+    expect(r.pageTexts[0].verified).toBe(true);
+    expect(r.pageTexts[0].text).toContain('Normal Retirement Age is age 65');
+    expect(r.pageTexts[0].text).toContain('1.5 percent of Average Monthly Compensation');
+    expect((r.text.match(/1\.5 percent/g) || []).length).toBe(1);
+  });
+  it('mixed direct and indirect /Contents across pages, with an annotated page reference', () => {
+    // Page 1: /Contents 7 0 R, where object 7 is the array [4 0 R 5 0 R].
+    // Page 2: /Contents 8 0 R, a single indirect reference to a stream.
+    // Page 2's own text says it is on page 2 — it must map to page 2.
+    const p1a = Buffer.from('BT /F1 12 Tf 100 700 Tm (Page one, first stream: Normal Retirement Age is age 65) Tj ET\n');
+    const p1b = Buffer.from('BT /F1 12 Tf 100 680 Tm (Page one, second stream: the pension formula follows) Tj ET\n');
+    const p2 = Buffer.from('BT /F1 12 Tf 100 700 Tm (This text is on page 2: vesting schedule follows) Tj ET\n');
+    const pdf = assemblePdf([
+      '',
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 9 0 R >> >> >>',
+      { dict: `<< /Length ${p1a.length} >>`, data: p1a },
+      { dict: `<< /Length ${p1b.length} >>`, data: p1b },
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >> >>',
+      '[4 0 R 5 0 R]',
+      { dict: `<< /Length ${p2.length} >>`, data: p2 },
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]);
+    const r = extractPdf(new Uint8Array(pdf));
+    expect(r.error).toBeNull();
+    expect(r.pages).toBe(2);
+    expect(r.pageNumbering).toBe('object');
+    expect(r.pageTexts.map((p) => p.page)).toEqual([1, 2]);
+    expect(r.pageTexts[0].text).toContain('Page one, first stream');
+    expect(r.pageTexts[0].text).toContain('Page one, second stream');
+    expect(r.pageTexts[1].page).toBe(2);
+    expect(r.pageTexts[1].text).toContain('This text is on page 2');
+    expect((r.text.match(/Page one, first stream/g) || []).length).toBe(1);
+  });
+  it('an indirect /Kids array follows the tree order, not the file order', () => {
+    // /Kids 9 0 R where object 9 is [6 0 R 3 0 R]: the second page's
+    // object comes first in the file, but the tree says it is page 2.
+    // v0.9.0 could not read the indirect /Kids at all, fell back to
+    // the file-order scan, and numbered the pages backwards.
+    const a = Buffer.from('BT /F1 12 Tf 100 700 Tm (First page in the tree: Normal Retirement Age is age 65) Tj ET\n');
+    const b = Buffer.from('BT /F1 12 Tf 100 700 Tm (Second page in the tree: vesting schedule follows) Tj ET\n');
+    const pdf = assemblePdf([
+      '',
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids 9 0 R /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      { dict: `<< /Length ${b.length} >>`, data: b },
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      { dict: `<< /Length ${a.length} >>`, data: a },
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '[6 0 R 3 0 R]',
+    ]);
+    const r = extractPdf(new Uint8Array(pdf));
+    expect(r.error).toBeNull();
+    expect(r.pages).toBe(2);
+    expect(r.pageNumbering).toBe('object');
+    expect(r.pageTexts[0].page).toBe(1);
+    expect(r.pageTexts[0].text).toContain('First page in the tree');
+    expect(r.pageTexts[1].page).toBe(2);
+    expect(r.pageTexts[1].text).toContain('Second page in the tree');
+  });
+  it('a /Contents inherited from the /Pages node maps the page', () => {
+    // The /Page object carries no /Contents of its own; the parent
+    // /Pages node does. Per the PDF spec /Contents is inheritable.
+    // v0.9.0 mapped no stream to the page and fell back to
+    // stream-order numbering.
+    const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Normal Retirement Age is age 65) Tj ET\n');
+    const pdf = assemblePdf([
+      '',
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+      { dict: `<< /Length ${s1.length} >>`, data: s1 },
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]);
+    const r = extractPdf(new Uint8Array(pdf));
+    expect(r.error).toBeNull();
+    expect(r.pages).toBe(1);
+    expect(r.pageNumbering).toBe('object');
+    expect(r.pageTexts.length).toBe(1);
+    expect(r.pageTexts[0].page).toBe(1);
+    expect(r.pageTexts[0].verified).toBe(true);
+    expect(r.pageTexts[0].text).toContain('Normal Retirement Age is age 65');
+  });
+  it('the scan fallback survives a blank page with no /Contents — and never presents its numbers as verified', () => {
+    // The /Pages node lists a /Kids object that is not in the file, so
+    // the tree cannot be walked and the file-order scan is the only
+    // map. Page 2 is blank (no /Contents) and page 1's /Contents is
+    // an indirect array. v0.9.0 returned null for the whole map on
+    // the blank page, and the text page fell back to stream-order
+    // numbering.
+    // REGRESSION (v0.10.0, defect 5): v0.10.0 first labelled this
+    // scan-built map pageNumbering 'object' with verified true — a
+    // file-order estimate presented as a tree-verified page number.
+    // The numbers are still assigned from the scan (best estimate,
+    // in file order) and the text is intact, but the result says
+    // 'scan' with verified false, so no citation trusts them.
+    const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Normal Retirement Age is age 65) Tj ET\n');
+    const pdf = assemblePdf([
+      '',
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [9 0 R] /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+      '[7 0 R]',
+      { dict: `<< /Length ${s1.length} >>`, data: s1 },
+    ]);
+    const r = extractPdf(new Uint8Array(pdf));
+    expect(r.error).toBeNull();
+    expect(r.pages).toBe(2);
+    expect(r.pageNumbering).toBe('scan');
+    expect(r.pageVerified).toBe(false);
+    expect(r.pageTexts.length).toBe(1);
+    expect(r.pageTexts[0].page).toBe(1);
+    expect(r.pageTexts[0].verified).toBe(false);
+    expect(r.pageTexts[0].text).toContain('Normal Retirement Age is age 65');
+  });
 });

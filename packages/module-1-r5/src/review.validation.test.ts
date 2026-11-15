@@ -37,6 +37,13 @@ import {
   reopenDraft,
 } from './generate';
 import { mergePartialR5Json, validatePartialAnswer } from './flexImport.js';
+import {
+  reconcileProvision as reconcileProvisionJs,
+  reconcileAllProvisions,
+  runPipeline,
+} from './pipeline.js';
+import './scrape.js'; // Registers the scraper (R5Scrape) for runPipeline.
+import * as fs from 'fs';
 
 const DOC1 = 'Riverbend Manufacturing Pension Plan (full plan document)';
 const DOC2 = 'Amendment No. 1 — Freeze of Benefit Accruals';
@@ -670,5 +677,163 @@ describe('schema v1.4.0 — backward compatibility', () => {
     expect(norm.documentColumns[0].dates).toBeUndefined();
     expect(norm.documentStatus).toBeUndefined();
     expect(norm.provisions.accrualFactor[1].value).toBe('2.0% per yr benefit svc');
+  });
+});
+
+describe('defect 4 (v0.10.0) — an N/A needs a complete document, not just a basis', () => {
+  // Root cause: v0.9.0 requires a documented naBasis, but the basis
+  // for a document search rests on `documentTypeEstablished`, which
+  // the filename classifier asserts from the file name alone
+  // ("plan" in the name → "full plan document") and no reviewer ever
+  // confirms. A "full-document search" over a document that was only
+  // partly read — or never read at all — therefore passes the final
+  // gate as long as the name says "plan". The gate now requires
+  // confirmed completeness too: a document-search N/A (or a legacy
+  // N/A with no structured basis) reaches final only when the source
+  // document column records `readComplete: true`. An explicit quoted
+  // sentence stands on its own and needs no confirmation. When no
+  // document column is supplied at all the v0.9.0 basis-only rule
+  // still applies (the caller cannot check completeness it was not
+  // given) — the real gate always supplies the column.
+  const NA_FIELD = 'cashBalanceInitialBalance';
+
+  function naColumn(readComplete?: boolean) {
+    const col = { ...DEMO_R5_JSON.documentColumns[0] };
+    if (readComplete === undefined) delete (col as Record<string, unknown>).readComplete;
+    else (col as Record<string, unknown>).readComplete = readComplete;
+    return col;
+  }
+
+  it('final gate blocks a document-search N/A from a document not confirmed complete', () => {
+    const data = completeDemo();
+    const { decisions, approvalSource } = approveDemo(data);
+    // The demo columns are confirmed complete, so the demo publishes.
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(true);
+    // Un-confirm D1: every D1 document-search N/A must now block.
+    data.documentColumns[0] = naColumn(false);
+    expect(pairReadyForFinal(data.provisions[NA_FIELD][0], 'approved', 'explicit', data.documentColumns[0])).toBe(false);
+    const blocked = finalBlockers(data, decisions, { approvalSource });
+    expect(blocked.find((b) => b.key === `${NA_FIELD}:0`)?.reason).toContain('complete');
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(false);
+    // Unconfirmed (flag absent) blocks exactly like false — fail closed.
+    data.documentColumns[0] = naColumn(undefined);
+    expect(pairReadyForFinal(data.provisions[NA_FIELD][0], 'approved', 'explicit', data.documentColumns[0])).toBe(false);
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(false);
+    // Confirming it again clears the block.
+    data.documentColumns[0] = naColumn(true);
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(true);
+  });
+
+  it('an explicit-sentence N/A needs no completeness confirmation', () => {
+    const data = completeDemo();
+    const answer: ProvisionAnswer = {
+      status: 'notApplicable',
+      value: 'N/A',
+      citation: { document: DOC1, page: 3, section: '5.4', imageViewerDocumentNumber: null, text: 'The Plan is not a Cash Balance Plan.', effectiveDate: '2011-01-01' },
+      note: null,
+      audit: ['D1 §5.4 p3'],
+      naBasis: { kind: 'explicit', text: 'The Plan is not a Cash Balance Plan.', section: '5.4', documentTypeEstablished: true },
+    };
+    expect(pairReadyForFinal(answer, 'approved', 'explicit', naColumn(false))).toBe(true);
+    expect(pairReadyForFinal(answer, 'approved', 'explicit', naColumn(undefined))).toBe(true);
+  });
+
+  it('no document column supplied keeps the v0.9.0 basis-only rule', () => {
+    const data = completeDemo();
+    const searched = data.provisions[NA_FIELD][0];
+    expect(searched.naBasis?.kind).toBe('documentSearch');
+    expect(pairReadyForFinal(searched, 'approved', 'explicit', null)).toBe(true);
+    expect(pairReadyForFinal(searched, 'approved', 'explicit', undefined)).toBe(true);
+    const unestablished: ProvisionAnswer = {
+      ...searched,
+      naBasis: { kind: 'documentSearch', text: 'D1: no provision — none found', section: null, documentTypeEstablished: false },
+    };
+    expect(pairReadyForFinal(unestablished, 'approved', 'explicit', null)).toBe(false);
+  });
+
+  it('review.ts reconcile carries naBasis through; a carried-forward N/A keeps it', () => {
+    const naBasis = {
+      kind: 'documentSearch',
+      text: 'No cash-balance provision (full-document search).',
+      section: null,
+      documentTypeEstablished: true,
+    } as const;
+    const out = reconcileProvision('cashBalanceInitialBalance', [
+      ext('cashBalanceInitialBalance', 0, {
+        status: 'notApplicable',
+        value: 'N/A',
+        normalized: { operativeRule: null, conditions: [], affirmativeEvidence: 'No cash-balance provision (full-document search).' },
+        operativeText: null,
+        sourceText: null,
+        naBasis: { ...naBasis },
+      }),
+      ext('cashBalanceInitialBalance', 1, { status: 'missing', value: null, normalized: null, operativeText: null, sourceText: null, citation: null }),
+    ]);
+    expect(out[0].status).toBe('notApplicable');
+    expect(out[0].naBasis).toEqual(naBasis);
+    expect(out[1].status).toBe('notApplicable');
+    expect(out[1].lifecycle).toBe('notApplicable');
+    expect(out[1].naBasis).toEqual(naBasis);
+    // The gate can now see the basis from the reconciled answer alone.
+    expect(pairReadyForFinal(out[1], 'approved', 'explicit', naColumn(true))).toBe(true);
+    expect(pairReadyForFinal(out[1], 'approved', 'explicit', naColumn(false))).toBe(false);
+  });
+
+  it('an N/A claimed for an unread document reconciles to missing (both ports)', () => {
+    const unread: PerDocumentExtraction = ext('cashBalanceInitialBalance', 0, {
+      status: 'notApplicable',
+      value: 'N/A',
+      normalized: { operativeRule: null, conditions: [], affirmativeEvidence: 'No cash-balance provision (full-document search).' },
+      operativeText: null,
+      sourceText: null,
+      naBasis: { kind: 'documentSearch', text: 'No cash-balance provision (full-document search).', section: null, documentTypeEstablished: true },
+      notRead: true,
+    });
+    const ts = reconcileProvision('cashBalanceInitialBalance', [unread]);
+    expect(ts[0].status).toBe('missing');
+    expect(ts[0].note).toContain('not read');
+    const js = reconcileProvisionJs('cashBalanceInitialBalance', [JSON.parse(JSON.stringify(unread))]);
+    expect(js[0].status).toBe('missing');
+    expect(js[0].note).toContain('not read');
+  });
+
+  it('f25 fixture: N/A from an incomplete document is blocked at final; from a complete one it passes', () => {
+    const dir = new URL('../../../tests/fixtures/', import.meta.url);
+    const text = fs.readFileSync(new URL('f25-na-completeness.txt', dir), 'utf8');
+    const expected = JSON.parse(fs.readFileSync(new URL('f25-na-completeness.expected.json', dir), 'utf8'));
+    const run = runPipeline(text, {
+      documentName: expected.documentName,
+      docIndex: 0,
+      kind: 'text',
+      documentType: expected.documentType,
+      effectiveDate: '2011-01-01',
+    });
+    // The hand-written present expectations hold on the fragment.
+    for (const [field, want] of Object.entries(expected.expected as Record<string, { status: string; value: string }>)) {
+      const rec = run.records.find((r) => r.field === field);
+      expect(rec?.status).toBe(want.status);
+      if (want.status === 'present') expect(rec?.value).toBe(want.value);
+    }
+    // Every naGate field is claimed N/A by a document search the
+    // scraper records as established (the file name says "plan") —
+    // the claim stands at reconcile, but the FINAL gate must refuse
+    // it until the document is confirmed complete, and pass it once
+    // it is. That is the defect-4 regression.
+    const incomplete = { documentName: expected.documentName, documentType: expected.documentType, effectiveDate: '2011-01-01', adoptionDate: '2010-03-15', phaseInPercent: null, phaseInAmount: null, phaseInNote: null, imageViewerDocumentNumbers: [], readComplete: false };
+    const complete = { ...incomplete, readComplete: true };
+    const rec = reconcileAllProvisions(
+      (expected.naGate as Array<{ field: string }>).map((g) => g.field),
+      [run.records],
+      [incomplete],
+      {},
+    );
+    for (const gate of expected.naGate as Array<{ field: string; scraperStatus: string; basisKind: string; documentTypeEstablished: boolean; finalReadyWhenIncomplete: boolean; finalReadyWhenComplete: boolean }>) {
+      const answer = rec.provisions[gate.field]?.[0];
+      expect(answer?.status).toBe(gate.scraperStatus);
+      expect(answer?.naBasis?.kind).toBe(gate.basisKind);
+      expect(answer?.naBasis?.documentTypeEstablished).toBe(gate.documentTypeEstablished);
+      expect(pairReadyForFinal(answer, 'approved', 'explicit', incomplete)).toBe(gate.finalReadyWhenIncomplete);
+      expect(pairReadyForFinal(answer, 'approved', 'explicit', complete)).toBe(gate.finalReadyWhenComplete);
+    }
   });
 });

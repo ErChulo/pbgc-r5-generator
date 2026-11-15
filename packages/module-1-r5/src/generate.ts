@@ -464,8 +464,14 @@ function pairBlockerReason(
 ): string {
   if (!answer) return 'No answer for this document — needs review.';
   if (answer.status === 'notApplicable' && decision === 'rejected') return 'N/A rejected — needs review.';
-  if (answer.status === 'notApplicable' && !hasDocumentedNaBasis(answer)) {
-    return 'N/A has no documented basis — say what shows the plan has no such provision.';
+  if (answer.status === 'notApplicable' && !hasDocumentedNaBasis(answer, documentColumn)) {
+    // Basis or completeness: a documented basis over a document never
+    // confirmed read in full is a different block from no basis at
+    // all — the reviewer confirms the document, not the wording.
+    // (v0.10.0, defect 4.)
+    return hasDocumentedNaBasis(answer)
+      ? 'Document not confirmed as read in full — confirm the document is complete before this N/A can stand.'
+      : 'N/A has no documented basis — say what shows the plan has no such provision.';
   }
   if (decision !== 'approved') {
     if (answer.status === 'missing') return 'Missing — needs explicit review.';

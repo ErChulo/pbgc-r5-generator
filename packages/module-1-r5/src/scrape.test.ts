@@ -5,7 +5,7 @@
 // No real plan identity is in this file.
 import { describe, it, expect } from 'vitest';
 import nlp from 'compromise';
-import { scrapePlanText, minimise, parseDate, vestingTableValue, vestingTablesIn, hasDocumentedNaBasis, yearsOfServiceValue, hoursOfServiceNumber, matchPercent, readPercent, hasReductionWord } from './scrape.js';
+import { scrapePlanText, minimise, parseDate, vestingTableValue, vestingTablesIn, hasDocumentedNaBasis, yearsOfServiceValue, hoursOfServiceNumber, matchPercent, readPercent, hasReductionWord, parseRetirementAlternatives, ordinalWordValue } from './scrape.js';
 
 const DOC_NAME = 'Riverbend Manufacturing Pension Plan (full plan document)';
 
@@ -883,6 +883,18 @@ describe('N/A classification needs a documented basis (v0.9.0, P0-3)', () => {
     expect(hasDocumentedNaBasis({ status: 'present', value: 'Age 65' })).toBe(false);
     expect(hasDocumentedNaBasis(null)).toBe(false);
   });
+  it('hasDocumentedNaBasis: defect 4 (v0.10.0, gap A) — a document-search basis needs the column confirmed read in full', () => {
+    const searched = { status: 'notApplicable', value: 'N/A', naBasis: { kind: 'documentSearch', text: 'D1: no provision — none found (full-document search)', section: null, documentTypeEstablished: true } };
+    const explicit = { status: 'notApplicable', value: 'N/A', naBasis: { kind: 'explicit', text: 'The Plan is not a Cash Balance Plan.', section: '5.4', documentTypeEstablished: true } };
+    const legacy = { status: 'notApplicable', value: 'N/A', normalized: { affirmativeEvidence: 'No cash-balance formula in §5.' } };
+    expect(hasDocumentedNaBasis(searched)).toBe(true);
+    expect(hasDocumentedNaBasis(searched, { readComplete: true })).toBe(true);
+    expect(hasDocumentedNaBasis(searched, { readComplete: false })).toBe(false);
+    expect(hasDocumentedNaBasis(searched, {})).toBe(false);
+    expect(hasDocumentedNaBasis(legacy, { readComplete: true })).toBe(true);
+    expect(hasDocumentedNaBasis(legacy, { readComplete: false })).toBe(false);
+    expect(hasDocumentedNaBasis(explicit, { readComplete: false })).toBe(true);
+  });
 });
 
 describe('early unreduced is not read as reduced (v0.9.0, E02)', () => {
@@ -987,5 +999,191 @@ describe('recall regressions on the sample plans (v0.9.0, integration)', () => {
     // unreduced early retirement benefit.
     const u = scrape('20.06 Top-Heavy. Further, no reduction in vested benefits may occur in the event the Plan\u2019s status as Top-Heavy changes for any Plan Year.', { documentType: 'full plan document' });
     expect(u.provisions.earlyUnreducedAgeService.status).toBe('notApplicable');
+  });
+});
+
+// v0.10.0 defect 1 — Normal Retirement Age: preserve ALL alternatives.
+// v0.9.0 fixed later-of alternatives generally, but the anniversary
+// reader only accepted "anniversary of <basis>" with the basis word
+// immediately after "of": any intervening words ("his", "the date on
+// which ... became a Participant", "commencement of") dropped the
+// second alternative, "Entry Date" and "the Plan" were not bases at
+// all, and a compound ordinal ("twenty-first") was misread as "first"
+// — a wrong number, not a missing one.
+describe('v0.10.0 defect 1: NRA alternatives — every wording of the second alternative', () => {
+  function scrape(text: string, opts: Record<string, unknown> = {}) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp, ...opts });
+  }
+  it('the task example: "fifth anniversary of participation commencement" keeps both alternatives', () => {
+    const r = scrape('Section 3.1 Normal Retirement Age. Normal Retirement Age means the later of age 65 or the fifth anniversary of participation commencement.');
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('Age 65 or 5th anniv. participation, if later');
+    expect(a.normalized.basis).toBe('laterOf');
+    expect(a.normalized.alternatives).toEqual([
+      { kind: 'age', value: 65, age: 65 },
+      { kind: 'anniversary', value: 5, years: 5, basis: 'participation' },
+    ]);
+  });
+  it('"fifth anniversary of the date on which the Participant first became a Participant" is a participation anniversary', () => {
+    const r = scrape('Section 3.1 Normal Retirement Age. Normal Retirement Age means the later of age 65 or the fifth anniversary of the date on which the Participant first became a Participant.');
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('Age 65 or 5th anniv. participation, if later');
+    expect(a.normalized.alternatives[1]).toEqual({ kind: 'anniversary', value: 5, years: 5, basis: 'participation' });
+  });
+  it('"tenth anniversary of his Entry Date" is an entry-date anniversary, not a dropped alternative', () => {
+    const r = scrape('Section 3.1 Normal Retirement Age. Normal Retirement Age shall be the later of age 65 or the tenth anniversary of his Entry Date.');
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('Age 65 or 10th anniv. entry date, if later');
+    expect(a.normalized.alternatives[1]).toEqual({ kind: 'anniversary', value: 10, years: 10, basis: 'entry date' });
+  });
+  it('"fifth anniversary of his participation in the Plan" keeps the alternative', () => {
+    const r = scrape('Section 3.1 Normal Retirement Age. Normal Retirement Age means the later of age 65 or the fifth anniversary of his participation in the Plan.');
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.value).toBe('Age 65 or 5th anniv. participation, if later');
+    expect(a.normalized.alternatives[1].basis).toBe('participation');
+  });
+  it('"fifth anniversary of the commencement of his participation" keeps the alternative', () => {
+    const r = scrape('Section 3.1 Normal Retirement Age. Normal Retirement Age means the later of age 65 or the fifth anniversary of the commencement of his participation.');
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.value).toBe('Age 65 or 5th anniv. participation, if later');
+  });
+  it('"tenth anniversary of the Plan" is a plan anniversary', () => {
+    const r = scrape('Section 3.1 Normal Retirement Age. Normal Retirement Age means the later of age 65 or the tenth anniversary of the Plan.');
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.value).toBe('Age 65 or 10th anniv. plan, if later');
+    expect(a.normalized.alternatives[1]).toEqual({ kind: 'anniversary', value: 10, years: 10, basis: 'plan' });
+  });
+  it('"twenty-first anniversary" is 21, never 1st', () => {
+    const r = scrape('Section 3.1 Normal Retirement Age. Normal Retirement Age means the later of age 65 or the twenty-first anniversary of participation.');
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.value).toBe('Age 65 or 21st anniv. participation, if later');
+    expect(a.normalized.alternatives[1].years).toBe(21);
+  });
+  it('"10 years of participation" is a participation alternative, not a dropped one', () => {
+    const r = scrape('Section 3.1 Normal Retirement Age. Normal Retirement Age means the later of age 65 or 10 years of participation.');
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.value).toBe('Age 65 or 10 yrs participation, if later');
+    expect(a.normalized.alternatives[1]).toEqual({ kind: 'participation', value: 10, years: 10 });
+  });
+  it('ordinal words: compounds are tens + units, and a word/digit disagreement states no number', () => {
+    expect(ordinalWordValue('fifth')).toBe(5);
+    expect(ordinalWordValue('twenty-first')).toBe(21);
+    expect(ordinalWordValue('twenty first')).toBe(21);
+    expect(ordinalWordValue('5')).toBe(5);
+    expect(ordinalWordValue('first')).toBe(1);
+    expect(ordinalWordValue('banana')).toBeNull();
+    const conflict = parseRetirementAlternatives('Normal Retirement Age means the later of age 65 or the fifth (6th) anniversary of participation.');
+    expect(conflict.alternatives).toHaveLength(1);
+    expect(conflict.alternatives[0]).toEqual({ kind: 'age', value: 65, age: 65 });
+  });
+});
+
+// v0.10.0 defect 2 — Eligibility: extract every material condition and
+// preserve AND/OR logic. The old rule joined all conditions with "; ",
+// which reads as AND: a plan where age 21 OR one year of service
+// suffices was reported as if both were required.
+describe('v0.10.0 defect 2: eligibility keeps AND/OR logic', () => {
+  function scrape(text: string, opts: Record<string, unknown> = {}) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp, ...opts });
+  }
+  it('OR: age 21 OR one year of service is not "age 21 AND one year"', () => {
+    const r = scrape('Section 2.1 Eligibility. Each Employee shall become a Participant after attaining age 21 or completing one (1) Year of Eligibility Service.');
+    const a = r.provisions.eligibilityRequirements;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('Age 21 OR 1 yr service');
+    expect(a.normalized.logic).toBe('or');
+    expect(a.normalized.materialConditions).toEqual([
+      { kind: 'age', value: 21 },
+      { kind: 'service', years: 1 },
+    ]);
+  });
+  it('AND in words: age twenty-one and one year with one thousand hours keeps all three', () => {
+    const r = scrape('Section 2.1 Eligibility. Each Employee shall be eligible to participate after attaining age twenty-one and completing one Year of Eligibility Service with at least one thousand Hours of Service.');
+    const a = r.provisions.eligibilityRequirements;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    expect(a.normalized.logic).toBe('and');
+  });
+  it('OR with hours: age 21 OR 1,000 hours', () => {
+    const r = scrape('Section 2.1 Eligibility. An Employee shall become a Participant upon attaining age 21 or completing 1,000 Hours of Service in a Plan Year.');
+    const a = r.provisions.eligibilityRequirements;
+    expect(a.value).toBe('Age 21 OR (1,000 hrs)');
+    expect(a.normalized.logic).toBe('or');
+  });
+  it('mixed: age AND years OR hours keeps both connectors as written', () => {
+    const r = scrape('Section 2.1 Eligibility. Each Employee shall be eligible to participate after attaining age 21 and completing one Year of Eligibility Service or completing 1,000 Hours of Service.');
+    const a = r.provisions.eligibilityRequirements;
+    expect(a.value).toBe('Age 21; 1 yr service OR (1,000 hrs)');
+    expect(a.normalized.logic).toBe('mixed');
+    expect(a.normalized.connectors).toEqual(['and', 'or']);
+  });
+  it('"eligible upon attaining age 21" and the space-form "age twenty one" are read', () => {
+    const r = scrape('Section 2.1 Eligibility. An Employee shall be eligible upon attaining age twenty one and completing one Year of Eligibility Service.');
+    expect(r.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service');
+    const r2 = scrape('Section 2.1 Eligibility. An Employee shall be eligible upon attaining age 21 or completing 1,000 Hours of Service in a Plan Year.');
+    expect(r2.provisions.eligibilityRequirements.value).toBe('Age 21 OR (1,000 hrs)');
+  });
+});
+
+// v0.10.0 defect 3 — Employee contributions: a negation flips the
+// reading, never ignored. "Employees are not permitted to make
+// voluntary contributions" was read as permission ("Voluntary EEC per
+// plan") because the permission-verb test matched "permitted" and no
+// negation test existed. Employer contributions naming employees as
+// beneficiaries ("on behalf of its employees") were read as employee
+// contributions because the employer guard only looked for the ABSENCE
+// of the word "employees".
+describe('v0.10.0 defect 3: EEC negation flips the reading; employer is not employee', () => {
+  function scrape(text: string, opts: Record<string, unknown> = {}) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp, ...opts });
+  }
+  it('"not permitted to make voluntary contributions" is NO voluntary EEC, never permission', () => {
+    const r = scrape('Section 9.01 Voluntary Contributions. Employees are not permitted to make voluntary contributions to the Plan.');
+    const v = r.provisions.voluntaryEEC;
+    expect(v.status).toBe('present');
+    expect(v.value).toBe('No voluntary EEC');
+    expect(v.normalized.neverRequired).toBe(true);
+  });
+  it('"prohibited from making voluntary contributions" is NO voluntary EEC', () => {
+    const r = scrape('Section 9.01 Voluntary Contributions. Employees are prohibited from making voluntary contributions to the Plan.');
+    expect(r.provisions.voluntaryEEC.status).toBe('present');
+    expect(r.provisions.voluntaryEEC.value).toBe('No voluntary EEC');
+  });
+  it('"Voluntary contributions are prohibited" is NO voluntary EEC', () => {
+    const r = scrape('Section 9.01 Voluntary Contributions. Voluntary contributions are prohibited under the Plan.');
+    expect(r.provisions.voluntaryEEC.status).toBe('present');
+    expect(r.provisions.voluntaryEEC.value).toBe('No voluntary EEC');
+  });
+  it('"No employee may make voluntary contributions" is NO voluntary EEC, never permission', () => {
+    const r = scrape('Section 9.01 Voluntary Contributions. No employee may make voluntary contributions to the Plan.');
+    expect(r.provisions.voluntaryEEC.status).toBe('present');
+    expect(r.provisions.voluntaryEEC.value).toBe('No voluntary EEC');
+  });
+  it('"not required to make mandatory contributions" is N/A for mandatory EEC', () => {
+    const r = scrape('Section 8.01 Mandatory Contributions. Employees are not required to make mandatory employee contributions to the Plan.');
+    expect(r.provisions.mandatoryEECContributions.status).toBe('notApplicable');
+    expect(r.provisions.mandatoryEECContributions.value).toBe('N/A');
+  });
+  it('"shall not be required to make mandatory contributions" is N/A for mandatory EEC', () => {
+    const r = scrape('Section 8.01 Mandatory Contributions. Employees shall not be required to make mandatory contributions to the Plan.');
+    expect(r.provisions.mandatoryEECContributions.status).toBe('notApplicable');
+  });
+  it('employer voluntary contributions "on behalf of its employees" are not employee contributions', () => {
+    const r = scrape('Section 8.01 Employer Contributions. The Employer may make voluntary contributions to the Plan on behalf of its employees.');
+    expect(r.provisions.voluntaryEEC.status).not.toBe('present');
+    expect(r.provisions.voluntaryEEC.value).toBeNull();
+  });
+  it('a cap is not a prohibition: "may not exceed 10%" stays missing, never "No voluntary EEC"', () => {
+    const r = scrape('Section 9.01 Voluntary Contributions. Voluntary contributions may not exceed 10 percent of Compensation.');
+    expect(r.provisions.voluntaryEEC.status).toBe('missing');
+    expect(r.provisions.voluntaryEEC.value).toBeNull();
+  });
+  it('positive control: employee voluntary contributions at a word percent are still read', () => {
+    const r = scrape('Section 9.01 Voluntary Contributions. Employees may make voluntary contributions to the Plan up to five percent of Compensation.');
+    expect(r.provisions.voluntaryEEC.status).toBe('present');
+    expect(r.provisions.voluntaryEEC.value).toBe('Voluntary EEC 5% of comp');
   });
 });

@@ -423,10 +423,37 @@ function pdfPageMap(latin) {
     while ((m = re.exec(s)) !== null) out.push(parseInt(m[1], 10));
     return out;
   }
+  // Resolve a /Contents or /Kids value to the stream / page object
+  // numbers it names. The value is a direct array "[4 0 R 5 0 R]", a
+  // direct stream ref "4 0 R", or an indirect ref "6 0 R" to an object
+  // that is itself an array of refs — the last case is the one v0.9.0
+  // missed: it mapped the array object itself as if it were a stream,
+  // so a valid one-page PDF with two text streams came back as two
+  // pages, stream-order, unverified (v0.10.0, defect 5). Generation
+  // numbers other than 0 are not expected in these files; the
+  // regexes here take only "0 R".
+  function resolveRefs(value) {
+    if (!value) return [];
+    if (/^\s*\[/.test(value)) return refsIn(value);
+    var single = /(\d+)\s+0\s+R/.exec(value);
+    if (!single) return [];
+    var num = parseInt(single[1], 10);
+    var body = bodies[num];
+    if (!body) return [num];
+    // The object body starts "N 0 obj" — the value follows the header.
+    var after = body.replace(/^\s*\d+\s+0\s+obj\s*/, '');
+    if (/^\[/.test(after)) return refsIn(after);
+    return [num];
+  }
   function contentsRefs(body) {
     var cm = /\/Contents\s*(\[[^\]]*\]|\d+\s+0\s+R)/.exec(body);
     if (!cm) return [];
-    return refsIn(cm[1]);
+    return resolveRefs(cm[1]);
+  }
+  function kidsRefs(body) {
+    var km = /\/Kids\s*(\[[^\]]*\]|\d+\s+0\s+R)/.exec(body);
+    if (!km) return [];
+    return resolveRefs(km[1]);
   }
   // The /Pages node: the one the Catalog points at, else any /Type /Pages.
   var pagesRef = null, num;
@@ -443,20 +470,27 @@ function pdfPageMap(latin) {
   }
   if (pagesRef !== null) {
     var pageOfObj = {}, pageCount = 0, seen = {};
-    (function walk(ref) {
+    (function walk(ref, inheritedContents) {
       if (seen[ref]) return; seen[ref] = true;
       var body = bodies[ref];
       if (!body) return;
       if (/\/Type\s*\/Page(?![A-Za-z])/.test(body)) {
         pageCount++;
-        contentsRefs(body).forEach(function (c) { pageOfObj[c] = pageCount; });
+        // /Contents is inheritable (PDF 1.7, Table 3.25): a page with
+        // none of its own uses the nearest ancestor /Pages node's.
+        var refs = contentsRefs(body);
+        if (!refs.length) refs = inheritedContents || [];
+        refs.forEach(function (c) { pageOfObj[c] = pageCount; });
         return;
       }
       if (/\/Type\s*\/Pages(?![A-Za-z])/.test(body)) {
-        var km = /\/Kids\s*\[([^\]]*)\]/.exec(body);
-        if (km) refsIn(km[1]).forEach(walk);
+        // This node's own /Contents, if any, is what its pages
+        // inherit when they have none of their own.
+        var own = contentsRefs(body);
+        var inherited = own.length ? own : (inheritedContents || []);
+        kidsRefs(body).forEach(function (k) { walk(k, inherited); });
       }
-    })(pagesRef);
+    })(pagesRef, []);
     if (pageCount) return { pageOfObj: pageOfObj, pageCount: pageCount, via: 'tree' };
   }
   // Fallback: /Type /Page objects in file order (the v0.8.0 behavior).
@@ -479,11 +513,12 @@ function pdfPageMap(latin) {
     var endObj = latin.indexOf('endobj', m.index);
     if (endObj < 0 || endObj - objStart > 20000) return null;
     var body = latin.slice(objStart, endObj);
-    var cm = /\/Contents\s*(\[[^\]]*\]|\d+\s+0\s+R)/.exec(body);
-    if (!cm) return null;
-    var refs = cm[1].match(/(\d+)\s+0\s+R/g) || [];
-    if (!refs.length) return null;
-    refs.forEach(function (r) { pageOfObj2[parseInt(r, 10)] = pageCount2; });
+    // A page with no /Contents is a blank page: it still counts as a
+    // page, but maps no stream. Failing the whole map here used to
+    // lose every other page's numbering with it (v0.10.0, defect 5).
+    // /Contents is resolved the same way as in the tree walk above,
+    // so an indirect array maps its streams, not the array object.
+    contentsRefs(body).forEach(function (c) { pageOfObj2[c] = pageCount2; });
   }
   if (!pageCount2) return null;
   return { pageOfObj: pageOfObj2, pageCount: pageCount2, via: 'scan' };
@@ -622,17 +657,24 @@ function extractPdf(bytes) {
       });
       streamTexts.push({ obj: fs.obj, lines: streamLines });
     });
-    // Assign pages. Object numbering when the page map covers every text
-    // stream; otherwise stream-order numbering (1, 2, 3, … in file order).
-    // When the page map is missing AND the file uses compressed object
-    // streams, no page number is reliable: every page is 'unknown'
-    // (page null) and the result says so, so a reviewer must verify
-    // the page by hand instead of trusting an inferred number.
-    var allMapped = !!pageMap && streamTexts.every(function (st) { return st.obj !== null && pageMap.pageOfObj[st.obj] !== undefined; });
-    var pageNumbering = allMapped ? 'object' : (!pageMap && compressedStructure ? 'unknown' : 'stream-order');
+    // Assign pages. Object numbering when the page TREE covers every
+    // text stream; otherwise stream-order numbering (1, 2, 3, … in file
+    // order). When the page map is missing AND the file uses compressed
+    // object streams, no page number is reliable: every page is
+    // 'unknown' (page null) and the result says so, so a reviewer must
+    // verify the page by hand instead of trusting an inferred number.
+    // The file-order scan fallback (pdfPageMap via 'scan') is NOT
+    // object numbering: it maps streams to pages in file order, which
+    // is an estimate, so it gets its own value, 'scan', and verified
+    // false — never presented as a verified page number (v0.10.0,
+    // defect 5). Only the tree verifies a number.
+    var mapped = !!pageMap && streamTexts.every(function (st) { return st.obj !== null && pageMap.pageOfObj[st.obj] !== undefined; });
+    var treeMapped = mapped && pageMap.via === 'tree';
+    var scanMapped = mapped && pageMap.via === 'scan';
+    var pageNumbering = treeMapped ? 'object' : (scanMapped ? 'scan' : (!pageMap && compressedStructure ? 'unknown' : 'stream-order'));
     var pageLines = {}, pageOrder = [];
     streamTexts.forEach(function (st, i) {
-      var pg = pageNumbering === 'object' ? pageMap.pageOfObj[st.obj] : (pageNumbering === 'unknown' ? null : (i + 1));
+      var pg = (pageNumbering === 'object' || pageNumbering === 'scan') ? pageMap.pageOfObj[st.obj] : (pageNumbering === 'unknown' ? null : (i + 1));
       var key = pg === null ? 'unknown' : pg;
       if (!pageLines[key]) { pageLines[key] = []; pageOrder.push(key); }
       if (pageLines[key].length) pageLines[key].push('');

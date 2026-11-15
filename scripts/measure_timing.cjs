@@ -1,4 +1,4 @@
-/* Full performance report for the R5 generator (v0.9.0), run through the
+/* Full performance report for the R5 generator, run through the
  * built HTML's own code. Saved in the repo so the numbers can be
  * re-measured after any rebuild:
  *   node scripts/measure_timing.cjs
@@ -22,7 +22,7 @@
  *
  * Node timings on this VM, not browser timings: the app runs the same
  * code in the browser, so treat these as relative, not absolute. The
- * office browser is NOT measurable here — docs/PERFORMANCE_v0.9.0.md
+ * office browser is NOT measurable here — docs/PERFORMANCE_v<version>.md
  * records it as OFFICE VERIFICATION REQUIRED, with instructions.
  *
  * Reference measurements (previous independent Word-generation
@@ -31,7 +31,9 @@
  * the reference for the same doc count is investigated and the cause
  * recorded in the report.
  *
- * This harness writes docs/PERFORMANCE_v0.9.0.md and prints a summary.
+ * This harness writes docs/PERFORMANCE_v<built version>.md and prints a summary.
+ * (v0.10.0 fix: the filename used to be hardcoded to v0.9.0, so a run
+ * overwrote the v0.9.0 report with new numbers under the old title.)
  * It does NOT modify pipeline.js or scrape.js — it only times their
  * separate module calls.
  */
@@ -43,6 +45,11 @@ const zlib = require('zlib');
 const ROOT = path.join(__dirname, '..');
 const FIXTURES = path.join(ROOT, 'tests', 'fixtures');
 const html = fs.readFileSync(path.join(ROOT, 'r5-generator.html'), 'utf8');
+// Output file follows the built HTML's own version (v0.10.0 fix: the name
+// was hardcoded to v0.9.0, so a run overwrote the v0.9.0 report).
+const versionMatch = /R5_PRODUCT_VERSION = '([0-9.]+)'/.exec(html);
+const PRODUCT_VERSION = versionMatch ? versionMatch[1] : '0.9.0';
+const PERF_DOC = 'PERFORMANCE_v' + PRODUCT_VERSION + '.md';
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 /* ---- minimal DOM stubs (verify_contribution.cjs shape) ---- */
@@ -438,7 +445,7 @@ function row(label, st) {
   return '| ' + label + ' | ' + sec(st.median) + ' | ' + sec(st.min) + ' | ' + sec(st.max) + ' |';
 }
 const today = new Date().toISOString().slice(0, 10);
-let md = '# R5 Generator — Performance report v0.9.0 (' + today + ')\n\n';
+let md = '# R5 Generator — Performance report v' + PRODUCT_VERSION + ' (' + today + ')\n\n';
 md += 'Measured with `node scripts/measure_timing.cjs` through the built HTML\u2019s own code '
   + '(Node ' + process.version + ', this VM). All times are in **seconds** and are '
   + 'median / minimum / maximum of repeated runs. **Computer time only — human review time '
@@ -524,6 +531,6 @@ md += '## What is not measured\n\n';
 md += '- Human review time (reading provisions, checking citations, approving items).\n';
 md += '- Microsoft Word opening time for the generated .docx (office test).\n';
 md += '- The office workstation hardware (these numbers are from this VM).\n';
-fs.writeFileSync(path.join(ROOT, 'docs', 'PERFORMANCE_v0.9.0.md'), md);
-console.log('\nWrote docs/PERFORMANCE_v0.9.0.md');
+fs.writeFileSync(path.join(ROOT, 'docs', PERF_DOC), md);
+console.log('\nWrote docs/' + PERF_DOC);
 console.log(regressions.length ? 'REGRESSIONS: ' + regressions.join('; ') : 'No regression vs reference measurements.');

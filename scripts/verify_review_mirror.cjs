@@ -23,6 +23,9 @@
  *     date conflict and on stale rates, passes a clean synthetic case
  *  9. rates invalidation: a header edit clears stale imported rates and
  *     re-opens the document to draft; fresh rates are left alone
+ * 10. defect 4 GUI wiring (v0.10.0, gap A): the strict readComplete gate
+ *     lives in the built HTML's own final gate, and the reviewer sets
+ *     readComplete in the Review document editor (checkbox + Save).
  */
 const fs = require('fs');
 const vm = require('vm');
@@ -72,6 +75,15 @@ function tagValueFromMain(attr, val) {
   }
   return '';
 }
+/* Value of one opening tag: an <input> carries value="..."; a
+   <select> carries the selected <option>; a <textarea> carries its
+   inner text. (Select/textarea inner content is read from the page,
+   as tagValueFromMain does — the opening tag alone does not hold it.) */
+function tagValue(tag, attr, val) {
+  if (/^<select/i.test(tag) || /^<textarea/i.test(tag)) return tagValueFromMain(attr, val);
+  const vm2 = /value="([^"]*)"/.exec(tag);
+  return vm2 ? unesc(vm2[1]) : '';
+}
 const qsaCache = {};
 function qsaCached(selector) {
   const m = /^\[data-([a-z0-9-]+)(?:="([^"]*)")?\]$/.exec(selector);
@@ -79,22 +91,38 @@ function qsaCached(selector) {
   const attr = m[1];
   const mainHtml = (els.main && els.main._html) || '';
   const out = [];
-  const re = new RegExp('data-' + attr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '="([^"]*)"', 'g');
+  /* Match the whole opening tag, not just the attribute: two inputs
+     can share one data-doc value (the document editor's nine fields
+     all carry data-doc="0"), and each needs its own stub element
+     with its own value and attributes — the old key (attr + value)
+     collapsed them into one element, so the Save-document handler
+     could never be driven through this stub. */
+  const re = new RegExp('<[^>]*data-' + attr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '="([^"]*)"[^>]*>', 'g');
   let mm;
+  const seen = {};
   while ((mm = re.exec(mainHtml)) !== null) {
     if (m[2] !== undefined && mm[1] !== m[2]) continue;
-    const key = attr + '\0' + mm[1];
+    const val = mm[1];
+    const nth = (seen[val] = (seen[val] || 0) + 1) - 1;
+    const key = attr + '\0' + val + '\0' + nth;
     if (!qsaCache[key]) {
-      const val = mm[1];
       const el = makeEl('qsa-' + attr + '-' + Object.keys(qsaCache).length);
+      el._tag = mm[0];
       let override = null;
       Object.defineProperty(el, 'value', {
-        get() { return override !== null ? override : tagValueFromMain(attr, val); },
+        get() { return override !== null ? override : tagValue(el._tag, attr, val); },
         set(v) { override = v; },
         configurable: true,
       });
-      el.getAttribute = function (n) { return n === 'data-' + attr ? val : null; };
+      el.getAttribute = function (n) {
+        const r = new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '="([^"]*)"').exec(el._tag || '');
+        return r ? unesc(r[1]) : null;
+      };
       qsaCache[key] = el;
+    } else {
+      /* The tag may have changed since the last render (a new value,
+         a checked box): keep the stub's tag current. */
+      qsaCache[key]._tag = mm[0];
     }
     out.push(qsaCache[key]);
   }
@@ -156,7 +184,7 @@ const state = ctx.state;
 /* 1. review functions exposed */
 ['classifyDocumentDates', 'applyClassifiedDates', 'citationIssues',
  'citationVerificationRequired', 'citationVerificationMessage',
- 'isMateriallyUnresolved', 'pairReadyForFinal', 'finalBlockers',
+ 'isMateriallyUnresolved', 'pairReadyForFinal', 'naBasisSupported', 'finalBlockers',
  'canPublishFinal', 'publishFinal', 'dateNeedsConfirmation',
  'ratesInputsFor', 'checkRatesFreshness', 'dataHasRates',
  'invalidateStaleRates', 'buildGeneratedDocx'].forEach((fn) => {
@@ -444,6 +472,98 @@ check('rates: ratesInfo cleared', state.ratesInfo === null);
 check('rates: ratesError set', typeof state.ratesError === 'string' && state.ratesError.length > 0);
 check('rates: generated cleared', state.generated === null || state.generated === undefined);
 check('rates: document re-opened to draft', state.data.documentStatus === 'draft');
+
+/* 10. defect 4 GUI wiring (v0.10.0, gap A). The strict readComplete
+   gate must live in the built HTML's own final gate — not only in the
+   TS pairReadyForFinal — and the reviewer must be able to set
+   readComplete in Review. The demo's cashBalanceInitialBalance D1
+   answer is a document-search N/A, so it is the probe pair. */
+R5.handleAction('demo');
+R5.ITEM_QUESTIONS.forEach((q) => {
+  (state.data.provisions[q.field] || []).forEach((a, di) => {
+    if (!a) return;
+    const key = q.field + ':' + di;
+    if (a.status === 'present' || a.status === 'ambiguous') {
+      const ed = Object.assign({}, a, {
+        citation: {
+          document: state.data.documentColumns[di].documentName,
+          section: '5.1', page: 9,
+          text: 'Synthetic supporting text for the harness.',
+          effectiveDate: state.data.documentColumns[di].effectiveDate,
+        },
+      });
+      state.edited[key] = ed;
+    }
+    state.decisions[key] = 'approved';
+    state.approvalSource[key] = 'explicit';
+  });
+});
+const naKey10 = 'cashBalanceInitialBalance:0';
+const naAnswer10 = () => ctx.provisions().cashBalanceInitialBalance[0];
+check('readComplete: demo D1 is confirmed complete',
+  state.data.documentColumns[0].readComplete === true,
+  JSON.stringify(state.data.documentColumns[0].readComplete));
+check('readComplete: document-search N/A passes with the column confirmed',
+  R5.pairReadyForFinal(naAnswer10(), 'approved', 'explicit', state.data.documentColumns[0]) === true);
+check('readComplete: naBasisSupported with the column confirmed',
+  R5.naBasisSupported(naAnswer10(), state.data.documentColumns[0]) === true);
+/* Un-confirm D1: the same pair must now block, with the completeness
+   reason — not the no-basis reason. */
+state.data.documentColumns[0] = Object.assign({}, state.data.documentColumns[0], { readComplete: false });
+check('readComplete: document-search N/A blocked when the document is not confirmed',
+  R5.pairReadyForFinal(naAnswer10(), 'approved', 'explicit', state.data.documentColumns[0]) === false);
+check('readComplete: naBasisSupported refuses without the confirmation',
+  R5.naBasisSupported(naAnswer10(), state.data.documentColumns[0]) === false);
+check('readComplete: naBasisSupported without a column keeps the basis-only rule',
+  R5.naBasisSupported(naAnswer10()) === true);
+const effData10 = Object.assign({}, state.data, { provisions: ctx.provisions() });
+const blocked10 = R5.finalBlockers(effData10, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType);
+check('readComplete: final gate blocks on the unconfirmed document',
+  blocked10.some((b) => b.key === naKey10 && /complete/.test(b.reason)),
+  blocked10.filter((b) => b.key === naKey10).map((b) => b.reason).join(' | '));
+check('readComplete: canPublishFinal is false on the unconfirmed document',
+  R5.canPublishFinal(effData10, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType) === false);
+check('readComplete: publishFinal refuses the unconfirmed document',
+  R5.publishFinal(effData10, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType).ok === false);
+/* The Review control: one read-in-full checkbox per document column. */
+ctx.render();
+const readBoxes = qsaCached('[data-doc-field="readComplete"]');
+check('readComplete: Review renders one read-in-full checkbox per document',
+  readBoxes.length === state.data.documentColumns.length, 'got ' + readBoxes.length);
+/* The Save-document handler reads the editor inputs through
+   [data-doc="N"], so the box the test ticks must be the stub element
+   THAT selector returns — the [data-doc-field] query returns different
+   stub objects for the same checkbox. */
+const doc0Inputs = qsaCached('[data-doc="0"]');
+const box0 = doc0Inputs.find((el) => el.getAttribute('data-doc-field') === 'readComplete');
+check('readComplete: D1 box found among the D1 editor inputs', !!box0);
+check('readComplete: D1 box starts unticked', box0 && box0.checked === false);
+/* The reviewer ticks the D1 box and saves the document — the control
+   itself must record the confirmation and re-open to draft. */
+state.data.documentStatus = 'final';
+const saveDoc0 = qsaCached('[data-save-doc="0"]')[0];
+check('readComplete: Save document button renders for D1', !!saveDoc0);
+if (saveDoc0 && box0) {
+  box0.checked = true;
+  fireClick(saveDoc0);
+  check('readComplete: saving the document records the confirmation',
+    state.data.documentColumns[0].readComplete === true,
+    JSON.stringify(state.data.documentColumns[0].readComplete));
+  check('readComplete: confirmation is in the audit record',
+    state.docEdits.some((e) => e.docIndex === 0 && e.changes.some((c) => c.field === 'readComplete' && c.to === true)),
+    JSON.stringify(state.docEdits));
+  check('readComplete: document re-opened to draft', state.data.documentStatus === 'draft');
+}
+const effData10b = Object.assign({}, state.data, { provisions: ctx.provisions() });
+check('readComplete: final gate passes once the document is confirmed',
+  R5.finalBlockers(effData10b, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType).length === 0,
+  R5.finalBlockers(effData10b, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType).map((b) => b.key + ': ' + b.reason).join(' | '));
+check('readComplete: canPublishFinal is true once confirmed',
+  R5.canPublishFinal(effData10b, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType) === true);
+R5.handleAction('generate-final');
+check('readComplete: generate-final produces the final document',
+  state.data.documentStatus === 'final' && !!state.generated,
+  'status=' + state.data.documentStatus + ' blockers=' + JSON.stringify(state.finalBlockers));
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

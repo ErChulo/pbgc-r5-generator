@@ -28,12 +28,17 @@ Arial — no font is downloaded). Double-click it to open it; it works offline.
 6. Import fictional plan documents.
 7. Confirm document dates and chronological order (oldest is D1).
 8. Run extraction.
-9. Review every material provision and source citation.
+9. Review every material provision and source citation. For each
+   document, tick **I read this document in full** in the document
+   editor — an N/A that rests on a document search cannot reach
+   final until you confirm you read that document in full.
 10. Correct unresolved or unsupported results.
 11. Generate a draft R5.
 12. Open the DOCX in Microsoft Word.
 13. Check its content and layout.
-14. Test the final-publication gate.
+14. Test the final-publication gate. Try it with an N/A from a
+    document you have not confirmed read in full: the gate must
+    refuse it, and must pass once you tick the box.
 15. Record the results.
 
 **Draft and Final.** A draft is a working document. Generate it any
@@ -291,6 +296,30 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.10.0 — Final corrective actions (2026-11-15): six defects from
+the latest main at audited v0.9.0. (1) NRA anniversary-basis reading
+("age 65 or 5th anniversary of participation, if later") reads the
+later-of alternative, never a bare 65. (2) Eligibility keeps AND/OR
+("age 21 OR 1 yr service" never collapses to AND) with structured
+material conditions. (3) Employee-contribution types are told apart
+by who pays — "not permitted to make voluntary contributions" is
+never read as permission. (4) An N/A now needs a document confirmed
+read in full: each document in Review has an "I read this document
+in full" box, and the final gate refuses a document-search N/A from
+a document you have not confirmed. (5) PDF page numbers from the
+file-order scan are labelled "scan", never verified — only the page
+tree verifies a number. (St. Rose's file has no page tree, so its
+numbers are now honestly "scan".) (6) The file carries a
+Content-Security-Policy (`connect-src 'none'`): it makes no network
+connection. Two label gaps are fixed (header source picker, rates
+paste box). Release classification: OFFICE ACCEPTANCE CANDIDATE —
+AUTOMATED GATES PASSED; OFFICE VERIFICATION REQUIRED. Verified:
+542 tests pass; actuarial suite 98/98 (25 fixtures), precision
+1.000, recall 1.000; E2E 442/442, E2E docx 300/300; recall St. Rose
+39/15/7/0, Blond 41/19/1/0. Still open: office test (Edge file://
+load, DOCX in Word, final gate on a real case), merge registry,
+SPARR-invalidation scope, minor-amendment footnote path. Full
+detail: `docs/RELEASE_NOTES_v0.10.0.md`.
 v0.9.0 — Final remediation and office acceptance (2026-11-15):
 P0-1 extraction (NRA later-of alternatives kept, participation
 wording classes kept distinct, 3-condition eligibility, voluntary

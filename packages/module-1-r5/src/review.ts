@@ -236,7 +236,13 @@ function auditFromExtraction(ext: PerDocumentExtraction): string[] {
  *   'missing' with a note saying why. An evidenced N/A that ends a
  *   governing rule (the provision was removed) supersedes the earlier
  *   rule; an evidenced N/A with no governing rule starts a carried
- *   N/A, so later silent amendments carry the N/A forward too.
+ *   N/A, so later silent amendments carry the N/A forward too. The
+ *   answer keeps the extraction's `naBasis` (v0.10.0, defect 4), and
+ *   a carried-forward N/A keeps the governing claim's basis, so the
+ *   final gate can check the basis from the answer alone. An N/A
+ *   claimed for a document that was not read at all (`notRead`) is
+ *   downgraded to missing the same way: an unread document proves
+ *   nothing about absence.
  * - 'ambiguous' stays ambiguous, lifecycle 'missing' (this document
  *   contributes no established rule), and never changes the governing
  *   rule. Ambiguity is within one document only.
@@ -258,10 +264,16 @@ export function reconcileProvision(
     citation: ProvisionAnswer['citation'];
   } | null = null;
   // The governing "no such provision" claim, when the plan has none.
+  // Its naBasis travels with it: a carried-forward N/A keeps the
+  // basis the governing document's claim was made on, so the final
+  // gate can check it from the answer alone (v0.10.0, defect 4 —
+  // the port in pipeline.js already carried it; this port dropped
+  // it and leaned on the note fallback instead).
   let governingNA: {
     documentIndex: number;
     document: string;
     citation: ProvisionAnswer['citation'];
+    naBasis: ProvisionAnswer['naBasis'];
   } | null = null;
 
   // When a later document replaces the governing rule — or the
@@ -283,6 +295,7 @@ export function reconcileProvision(
       citation: citationFromExtraction(ext),
       note: null,
       audit: auditFromExtraction(ext),
+      naBasis: ext.naBasis ?? null,
     };
 
     if (ext.status === 'present') {
@@ -325,6 +338,21 @@ export function reconcileProvision(
     }
 
     if (ext.status === 'notApplicable') {
+      // An unread document proves nothing about absence either: an
+      // N/A claimed for a document that was not read at all is
+      // downgraded to missing, like a bare claim with no evidence
+      // (v0.10.0, defect 4 — mirrors the notRead guard on the
+      // 'missing' branch below and the pipeline.js port).
+      if (ext.notRead) {
+        out.push({
+          ...base,
+          status: 'missing',
+          value: null,
+          lifecycle: 'missing',
+          note: 'This document was not read (no text extracted) — an N/A claim for an unread document proves nothing; treated as missing.',
+        });
+        continue;
+      }
       if (!hasAffirmativeAbsenceEvidence(ext)) {
         // Silence, or a bare claim, is not proof the plan has no such
         // provision. With a governing rule the claim is ignored and
@@ -357,6 +385,7 @@ export function reconcileProvision(
             note: 'N/A claimed without affirmative evidence — carried forward from the governing document instead.',
             audit: auditFromExtraction(ext),
             lifecycle: 'notApplicable',
+            naBasis: governingNA.naBasis ?? null,
             carriedForward: cf,
           });
         } else {
@@ -374,7 +403,7 @@ export function reconcileProvision(
       if (governing) markEarlierUnchangedSuperseded();
       governing = null;
       if (!governingNA) {
-        governingNA = { documentIndex: ext.documentIndex, document: docName, citation: base.citation };
+        governingNA = { documentIndex: ext.documentIndex, document: docName, citation: base.citation, naBasis: ext.naBasis ?? null };
       }
       out.push({ ...base, value: 'N/A', lifecycle: 'notApplicable' });
       continue;
@@ -426,6 +455,7 @@ export function reconcileProvision(
           note: `Carried forward: no such provision in the governing document; this document is silent.`,
           audit: auditFromExtraction(ext),
           lifecycle: 'notApplicable',
+          naBasis: governingNA.naBasis ?? null,
           carriedForward: cf,
         });
         continue;
@@ -631,17 +661,20 @@ export function applyAnswerEdit(
  * must be fixed by an edit. A page-unknown citation blocks final
  * until the reviewer verifies it (citationVerified) or an edit
  * supplies the page. An N/A pair is ready only with a documented
- * basis — an unsupported N/A never reaches the final document, even
- * when it was never rejected (mirror of the HTML pairReadyForFinal,
- * v0.9.0 P0-2). */
+ * basis AND — for a document search, or a legacy basis with no
+ * structured naBasis — a source document confirmed read in full
+ * (v0.10.0, defect 4: `documentColumn.readComplete`). An explicit
+ * quoted sentence needs no confirmation. When no column is supplied
+ * the v0.9.0 basis-only rule applies; the final gate always supplies
+ * the column (see generate.ts finalBlockers). */
 export function pairReadyForFinal(
   answer: ProvisionAnswer | undefined,
   decision: ReviewDecision | undefined,
   source: ApprovalSource | undefined,
-  documentColumn?: DocumentColumn,
+  documentColumn?: DocumentColumn | null,
 ): boolean {
   if (!answer) return false;
-  if (answer.status === 'notApplicable' && decision !== 'rejected') return hasDocumentedNaBasis(answer);
+  if (answer.status === 'notApplicable' && decision !== 'rejected') return hasDocumentedNaBasis(answer, documentColumn);
   if (decision !== 'approved') return false;
   if (
     (answer.status === 'present' || answer.status === 'ambiguous') &&

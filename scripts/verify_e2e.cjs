@@ -113,6 +113,15 @@ function boot() {
     }
     return '';
   }
+  /* Value of one opening tag: an <input> carries value="..."; a
+     <select> carries the selected <option>; a <textarea> carries its
+     inner text. (Select/textarea inner content is read from the page,
+     as tagValueFromMain does — the opening tag alone does not hold it.) */
+  function tagValue(tag, attr, val) {
+    if (/^<select/i.test(tag) || /^<textarea/i.test(tag)) return tagValueFromMain(attr, val);
+    const vm2 = /value="([^"]*)"/.exec(tag);
+    return vm2 ? unesc(vm2[1]) : '';
+  }
   const qsaCache = {};
   function qsaCached(selector) {
     const m = /^\[data-([a-z0-9-]+)(?:="([^"]*)")?\]$/.exec(selector);
@@ -120,22 +129,38 @@ function boot() {
     const attr = m[1];
     const mainHtml = (els.main && els.main._html) || '';
     const out = [];
-    const re = new RegExp('data-' + attr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '="([^"]*)"', 'g');
+    /* Match the whole opening tag, not just the attribute: two inputs
+       can share one data-doc value (the document editor's nine fields
+       all carry data-doc="0"), and each needs its own stub element
+       with its own value and attributes — the old key (attr + value)
+       collapsed them into one element, so the Save-document handler
+       could never be driven through this stub. */
+    const re = new RegExp('<[^>]*data-' + attr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '="([^"]*)"[^>]*>', 'g');
     let mm;
+    const seen = {};
     while ((mm = re.exec(mainHtml)) !== null) {
       if (m[2] !== undefined && mm[1] !== m[2]) continue;
-      const key = attr + '\0' + mm[1];
+      const val = mm[1];
+      const nth = (seen[val] = (seen[val] || 0) + 1) - 1;
+      const key = attr + '\0' + val + '\0' + nth;
       if (!qsaCache[key]) {
-        const val = mm[1];
         const el = makeEl('qsa-' + attr + '-' + Object.keys(qsaCache).length);
+        el._tag = mm[0];
         let override = null;
         Object.defineProperty(el, 'value', {
-          get() { return override !== null ? override : tagValueFromMain(attr, val); },
+          get() { return override !== null ? override : tagValue(el._tag, attr, val); },
           set(v) { override = v; },
           configurable: true,
         });
-        el.getAttribute = function (n) { return n === 'data-' + attr ? val : null; };
+        el.getAttribute = function (n) {
+          const r = new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '="([^"]*)"').exec(el._tag || '');
+          return r ? unesc(r[1]) : null;
+        };
         qsaCache[key] = el;
+      } else {
+        /* The tag may have changed since the last render (a new value,
+           a checked box): keep the stub's tag current. */
+        qsaCache[key]._tag = mm[0];
       }
       out.push(qsaCache[key]);
     }
@@ -403,6 +428,30 @@ function repairMissingSections(app, cfg) {
   (cfg.docs || []).forEach((d, i) => repairCitationSection(app, cfg.id, 'adoptionDate', i, 'Preamble'));
   (cfg.sectionRepairs || []).forEach((r) => repairCitationSection(app, cfg.id, r.field, r.doc || 0, r.section));
 }
+/* The reviewer confirms each document as read in full (v0.10.0,
+ * defect 4): a document-search N/A cannot reach final until its
+ * source document is confirmed. The harness drives the real Review
+ * control — tick the read-in-full box, save the document — the way a
+ * reviewer does. Only cases that must reach final confirm; blocked
+ * cases keep their blockers. */
+function confirmDocumentsRead(app, caseId) {
+  const { state, qsaCached, fireClick } = app;
+  (state.data.documentColumns || []).forEach((col, di) => {
+    if (col.readComplete === true) return;
+    const inputs = qsaCached('[data-doc="' + di + '"]');
+    const box = inputs.find((el) => el.getAttribute('data-doc-field') === 'readComplete');
+    check(caseId + ' review: read-in-full box renders for D' + (di + 1), !!box);
+    if (!box) return;
+    box.checked = true;
+    const saveBtn = (qsaCached('[data-save-doc="' + di + '"]') || [])[0];
+    check(caseId + ' review: Save document button renders for D' + (di + 1), !!saveBtn);
+    if (!saveBtn) return;
+    fireClick(saveBtn);
+    check(caseId + ' review: D' + (di + 1) + ' confirmed read in full',
+      state.data.documentColumns[di].readComplete === true,
+      JSON.stringify(state.data.documentColumns[di].readComplete));
+  });
+}
 function saveGenerated(app, id, kind) {
   const bytes = blobBytes(app.state.generated);
   if (!bytes) return null;
@@ -591,6 +640,7 @@ function standardFlow(app, cfg) {
   // first (the adoption date lives in each document's preamble);
   // blocked cases keep their blockers and are not repaired.
   if (cfg.expectFinal === 'pass') repairMissingSections(app, cfg);
+  if (cfg.expectFinal === 'pass') confirmDocumentsRead(app, cfg.id);
   approveAllPairs(app);
   const verified = verifyAllCitations(app);
   if (cfg.expectVerified !== undefined) check(cfg.id + ' review: citations verified ' + cfg.expectVerified, verified === cfg.expectVerified, 'got ' + verified);
@@ -939,6 +989,7 @@ function runE05() {
   setHeader(app, 'Cedar Falls Tool Pension Plan', '91000005', '2025-06-30');
   repairCitationSection(app, 'E05', 'adoptionDate', 0, 'Preamble');
   approveAllPairs(app);
+  confirmDocumentsRead(app, 'E05');
   R5.handleAction('generate-final');
   check('E05 final before verification: blocked', state.data.documentStatus !== 'final' && state.finalBlockers.length > 0,
     'status=' + state.data.documentStatus);
@@ -983,6 +1034,7 @@ function runE06() {
   setHeader(app, 'Cedar Falls Tool Pension Plan', '91000006', '2025-06-30');
   repairCitationSection(app, 'E06', 'adoptionDate', 0, 'Preamble');
   approveAllPairs(app);
+  confirmDocumentsRead(app, 'E06');
   verifyAllCitations(app);
   check('E06 review: nothing still needs review', remainingPairs(app).length === 0,
     'remaining: ' + remainingPairs(app).slice(0, 5).join(', '));
@@ -1003,6 +1055,7 @@ function runE16() {
   setHeader(app, 'Cedar Falls Tool Pension Plan', '91000016', '2025-06-30');
   repairCitationSection(app, 'E16', 'adoptionDate', 0, 'Preamble');
   approveAllPairs(app);
+  confirmDocumentsRead(app, 'E16');
   verifyAllCitations(app);
   R5.handleAction('generate-final');
   check('E16 setup: document is final', state.data.documentStatus === 'final');
@@ -1043,6 +1096,7 @@ function runE17() {
   setHeader(app, 'Cedar Falls Tool Pension Plan', '91000017', '2025-06-30');
   repairCitationSection(app, 'E17', 'adoptionDate', 0, 'Preamble');
   approveAllPairs(app);
+  confirmDocumentsRead(app, 'E17');
   verifyAllCitations(app);
   R5.handleAction('generate-final');
   check('E17 setup: document is final', state.data.documentStatus === 'final');

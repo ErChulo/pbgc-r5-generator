@@ -458,6 +458,10 @@
        "number",
        "null"
       ]
+     },
+     "readComplete": {
+      "description": "True only when the reviewer confirmed this document was read in full — the whole text extracted or pasted, all pages — and its listed type is correct (v0.10.0, defect 4). Absent or false means unconfirmed, never complete by default: the file name alone never establishes it. A document-search N/A from this document cannot reach final publication until this is true.",
+      "type": "boolean"
      }
     },
     "required": [

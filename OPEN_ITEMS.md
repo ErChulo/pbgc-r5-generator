@@ -913,3 +913,93 @@ file://, DOCX in Word, final gate on a real case, office timings);
 merge registry; SPARR-invalidation scope; minor-amendment footnote
 unreachable from the app; early-service rendering differs by section.
 No production readiness declared.
+
+**Final corrective actions — BUILT 2026-11-15 (v0.10.0, schema v1.5.0,
+unchanged):** six defects from the latest main at audited v0.9.0.
+- **Defect 1 — NRA alternatives.** The anniversary-basis reader is
+  generalized (`ordinalWordValue`, compound ordinals, basis phrases):
+  "age 65 or 5th anniversary of participation, if later" reads as the
+  later-of alternative, never as a bare 65. Fixture f22. Changed:
+  `scrape.js`, `scrape.test.ts`.
+- **Defect 2 — eligibility conditions.** Every eligibility condition
+  is extracted (age 21, 1 yr service, 1,000 hrs) and the AND/OR
+  connectors are preserved with structured `materialConditions` —
+  "age 21 OR 1 yr service" is never collapsed to AND. Fixture f23.
+  Changed: `scrape.js`, `scrape.test.ts`.
+- **Defect 3 — employee contributions.** Employee-contribution types
+  are distinguished by actor with a general negation test: "not
+  permitted to make voluntary contributions" is never read as
+  permission, and voluntary employer contributions are never read as
+  employee contributions. Fixture f24. Changed: `scrape.js`,
+  `scrape.test.ts`.
+- **Defect 4 — N/A needs a complete document, not just a basis.**
+  A document-search N/A (or a legacy N/A with no structured basis)
+  reaches final only when the source document column records
+  `readComplete: true` (schema already carries the optional flag;
+  the TS gate `pairReadyForFinal`/`finalBlockers` in `review.ts` /
+  `generate.ts` supplies the column). An explicit quoted sentence
+  stands on its own; no column supplied keeps the v0.9.0 basis-only
+  rule; an N/A claimed for an unread document reconciles to missing.
+  Fixture f25. **Integrator gap A (GUI wiring, closed by the
+  coordinator):** the strict gate lived only in the TS path — the
+  built HTML's `naBasisSupported(answer)` took no column and the
+  Review had no way to set `readComplete`. Now the HTML's
+  `naBasisSupported(answer, documentColumn)` passes the column to
+  every delegate (scrape.js / ordering.js twins, which gained the
+  same optional column param for parity, and the pipeline fallback),
+  `pairReadyForFinal` / `pairBlockerReason` pass it through with a
+  distinct "not confirmed as read in full" reason, and Review has a
+  per-document "I read this document in full" checkbox in the
+  document editor, saved with the document and recorded in the audit
+  log (`state.docEdits`). The HTML demo's three columns now carry
+  `readComplete: true` (Part 2 set it only in `demo.ts`; the HTML's
+  own `DEMO_R5_JSON` copy lacked it, which the review-mirror
+  harness caught). Proved through the built HTML's own code:
+  `verify_review_mirror.cjs` §10 (19 checks) and the E2E suite,
+  which drives the control for every final-bound case
+  (`confirmDocumentsRead`). Changed: `types.ts`, `review.ts`,
+  `generate.ts`, `scrape.js`, `ordering.js`, `pipeline.js`,
+  `r5-generator.html` (gate + control + demo), `review.validation.test.ts`,
+  `ordering.test.ts`, `scrape.test.ts`, `verify_review_mirror.cjs`,
+  `verify_e2e.cjs`.
+- **Defect 5 — PDF page numbers.** Indirect `/Contents` and `/Kids`
+  resolution, inherited `/Contents`, and the scan fallback surviving
+  blank pages (a blank page no longer loses the whole map). **Gap B
+  (closed by the coordinator):** `extractPdf` labelled scan-fallback
+  results `verified: true` (`pageNumbering === 'object'` whenever
+  every text stream mapped, regardless of `via: 'scan'`). Scan-built
+  maps now report `pageNumbering: 'scan'` with `verified` /
+  `pageVerified` false — only the page tree verifies a number.
+  **Correction this exposed:** the v0.9.0 audit's "St. Rose 71 pages
+  object/verified" was the same mislabelling — the St. Rose file has
+  71 `/Type /Page` objects but NO `/Type /Pages` node, so its map
+  comes from the scan; it is now honestly `scan`, verified false.
+  Numbers, text (139,466 chars), and recall are unchanged.
+  `verify_pdf_pages.cjs` check 13 and the `extract.test.ts` blank-page
+  test now assert the corrected expectation. Changed: `extract.js`,
+  `extract.test.ts`, `verify_pdf_pages.cjs`,
+  `docs/SCRAPER_PATTERNS.md`.
+- **Defect 6 — CSP + accessibility + performance.** CSP meta
+  `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'">`
+  at line 6 of the built HTML's static head; 2 real label gaps fixed
+  (`headerSourceSelect` aria-label, `#ratesPaste` aria-label);
+  `scripts/verify_a11y.cjs` (10 checks, including 2 new CSP checks);
+  `docs/PERFORMANCE_v0.10.0.md`. The a11y fixes live in the app-code
+  region the build preserves byte-for-byte, and the coordinator
+  verified they survive the rebuild.
+Verified by the coordinator on the built HTML: 542 tests pass;
+actuarial 98/98 (25 fixtures), precision/recall 1.000, dates 55/55;
+E2E 442/442, E2E docx 300/300; review mirror 109/109; PDF pages
+56/56; reconciliation 47/47; template fill 35/35 + 46/46 docx;
+missing items 60/60 + 15/15 docx; rates 37/37; contribution 65/65;
+placement counts 59/177/354/708 with 0 failures, 2,156 docx checks;
+a11y 10/10; recall St. Rose 39/15/7/0, Blond 41/19/1/0; build
+byte-identical on rebuild twice (SHA-256
+`9945fec3faadaeb5de022a058d07805640e759fdafd2d9414c9841e8477ac5c8`,
+1,253,930 bytes, 0 fetch, v0.10.0). Release classification: OFFICE
+ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION
+REQUIRED. Still open: office test (Edge file://, DOCX in Word, final
+gate on a real case, office timings); merge registry;
+SPARR-invalidation scope; minor-amendment footnote unreachable from
+the app; early-service rendering differs by section. No production
+readiness declared.

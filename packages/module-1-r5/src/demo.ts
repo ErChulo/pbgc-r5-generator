@@ -125,6 +125,10 @@ export const DEMO_R5_JSON: R5Json = {
       phaseInAmount: 80,
       phaseInNote: 'qualifying service only',
       imageViewerDocumentNumbers: ['SYN-DOC-001'],
+      // The demo documents are complete by construction (hand-written
+      // fixture), so their document-search N/A answers pass the
+      // v0.10.0 completeness gate (defect 4).
+      readComplete: true,
     },
     {
       documentName: DOC2,
@@ -135,6 +139,7 @@ export const DEMO_R5_JSON: R5Json = {
       phaseInAmount: null,
       phaseInNote: null,
       imageViewerDocumentNumbers: ['SYN-DOC-002'],
+      readComplete: true,
     },
     {
       documentName: DOC3,
@@ -145,6 +150,7 @@ export const DEMO_R5_JSON: R5Json = {
       phaseInAmount: 50,
       phaseInNote: null,
       imageViewerDocumentNumbers: ['SYN-DOC-003'],
+      readComplete: true,
     },
   ],
   // v1.1.0: one answer per document column, in documentColumns order.

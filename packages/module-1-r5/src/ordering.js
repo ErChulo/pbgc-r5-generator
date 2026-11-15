@@ -86,20 +86,30 @@
    * answers without `naBasis` count on quoted supporting text, a
    * builder affirmative-evidence statement, or the reconciled
    * evidence statement in the note (the v1.4.0 contract in
-   * review.ts). A bare audit line alone never counts. */
-  function hasDocumentedNaBasis(answer) {
+   * review.ts). A bare audit line alone never counts.
+   *
+   * Completeness (v0.10.0, defect 4): when the source document
+   * column is supplied (optional second argument) a document-search
+   * basis — or a legacy basis with no structured naBasis — counts
+   * only when that column records `readComplete: true`. An explicit
+   * quoted sentence stands on its own. Without a column the v0.9.0
+   * basis-only rule applies; the final gate always supplies the
+   * column. Mirrors types.ts hasDocumentedNaBasis. */
+  function hasDocumentedNaBasis(answer, documentColumn) {
     if (!answer || answer.status !== 'notApplicable') return false;
+    var columnSupplied = documentColumn !== null && documentColumn !== undefined;
+    var complete = !columnSupplied || documentColumn.readComplete === true;
     var b = answer.naBasis;
     if (b && typeof b.text === 'string' && b.text.trim() !== '') {
       if (b.kind === 'explicit') return true;
-      if (b.kind === 'documentSearch' && b.documentTypeEstablished) return true;
+      if (b.kind === 'documentSearch' && b.documentTypeEstablished) return complete;
       return false;
     }
-    if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return true;
-    if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return true;
-    if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return true;
-    if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return true;
-    if (typeof answer.note === 'string' && answer.note.trim() !== '') return true;
+    if (answer.normalized && typeof answer.normalized.affirmativeEvidence === 'string' && answer.normalized.affirmativeEvidence.trim() !== '') return complete;
+    if (typeof answer.sourceText === 'string' && answer.sourceText.trim() !== '') return complete;
+    if (typeof answer.operativeText === 'string' && answer.operativeText.trim() !== '') return complete;
+    if (answer.citation && typeof answer.citation.text === 'string' && answer.citation.text.trim() !== '') return complete;
+    if (typeof answer.note === 'string' && answer.note.trim() !== '') return complete;
     return false;
   }
 

@@ -1,4 +1,4 @@
-/* PDF page acceptance harness (v0.9.0, P0-4) — runs the extractor from
+/* PDF page acceptance harness (v0.10.0, P0-4 + defect 5) — runs the extractor from
  * the BUILT single HTML file's own code (r5-generator.html, or the path
  * in argv[2]) on hand-built PDF fixtures. No real plan identity: every
  * fixture is assembled here from invented text.
@@ -21,6 +21,22 @@
  *  7. findPdfStreams finds each stream once, by object
  *  8. the two sample PDFs still extract (St. Rose: 71 real pages;
  *     Blond: text intact, pages unknown) when the files are present
+ *  9. (v0.10.0, defect 5) /Contents as an indirect reference to an
+ *     array of stream references -> the array resolves, one page,
+ *     object numbering (the v0.9.0 bug: the array object itself was
+ *     mapped as if it were a stream, so a one-page PDF came back
+ *     as two stream-order pages)
+ * 10. (v0.10.0, defect 5) multi-page with mixed direct/indirect
+ *     /Contents: page 1 via an indirect array, page 2 via a single
+ *     indirect stream reference; page 2's own text ("page 2") maps
+ *     to page 2
+ * 11. (v0.10.0, defect 5) /Kids as an indirect reference to an array
+ *     -> the tree order wins over the file order of the page objects
+ * 12. (v0.10.0, defect 5) /Contents inherited from the /Pages node
+ *     (a page with none of its own) maps the page, verified
+ * 13. (v0.10.0, defect 5) the scan fallback survives a blank page
+ *     with no /Contents: the blank page counts, the text page keeps
+ *     its number (the v0.9.0 bug: one blank page dropped the whole map)
  */
 const fs = require('fs');
 const vm = require('vm');
@@ -228,16 +244,131 @@ function count(text, sub) { return (text.match(new RegExp(sub.replace(/[.*+?^${}
   check('7. findPdfStreams: exactly 2 streams, objects 4 and 5', found.length === 2 && JSON.stringify(found.map((f) => f.obj)) === '[4,5]', 'found=' + found.length);
 }
 
-/* 8. sample PDFs still extract (when present on this machine) */
+/* 9. indirect /Contents array (v0.10.0, defect 5) */
+{
+  const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Normal Retirement Age is age 65) Tj ET\n');
+  const s2 = Buffer.from('BT /F1 12 Tf 100 680 Tm (The Pension shall be equal to 1.5 percent of Average Monthly Compensation) Tj ET\n');
+  const r = X.extractPdf(pdfOf([
+    '',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>',
+    { dict: `<< /Length ${s1.length} >>`, data: s1 },
+    { dict: `<< /Length ${s2.length} >>`, data: s2 },
+    '[4 0 R 5 0 R]',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]));
+  check('9. indirect /Contents array: no error', r.error === null, r.error);
+  check('9. indirect /Contents array: exactly ONE page', r.pages === 1, 'pages=' + r.pages);
+  check('9. indirect /Contents array: pageNumbering object', r.pageNumbering === 'object', r.pageNumbering);
+  check('9. indirect /Contents array: page verified', r.pageTexts[0] && r.pageTexts[0].verified === true);
+  check('9. indirect /Contents array: no duplicated text', count(r.text, '1.5 percent') === 1 && count(r.text, 'Normal Retirement Age is age 65') === 1, JSON.stringify(r.text));
+}
+
+/* 10. mixed direct/indirect /Contents, annotated page reference (v0.10.0, defect 5) */
+{
+  const p1a = Buffer.from('BT /F1 12 Tf 100 700 Tm (Page one, first stream: Normal Retirement Age is age 65) Tj ET\n');
+  const p1b = Buffer.from('BT /F1 12 Tf 100 680 Tm (Page one, second stream: the pension formula follows) Tj ET\n');
+  const p2 = Buffer.from('BT /F1 12 Tf 100 700 Tm (This text is on page 2: vesting schedule follows) Tj ET\n');
+  const r = X.extractPdf(pdfOf([
+    '',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 9 0 R >> >> >>',
+    { dict: `<< /Length ${p1a.length} >>`, data: p1a },
+    { dict: `<< /Length ${p1b.length} >>`, data: p1b },
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 8 0 R /Resources << /Font << /F1 9 0 R >> >> >>',
+    '[4 0 R 5 0 R]',
+    { dict: `<< /Length ${p2.length} >>`, data: p2 },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]));
+  check('10. mixed /Contents: 2 pages', r.pages === 2, 'pages=' + r.pages);
+  check('10. mixed /Contents: pageNumbering object', r.pageNumbering === 'object', r.pageNumbering);
+  check('10. mixed /Contents: page numbers 1,2', JSON.stringify(r.pageTexts.map((p) => p.page)) === '[1,2]');
+  check('10. mixed /Contents: page 1 holds both its streams', r.pageTexts[0].text.includes('Page one, first stream') && r.pageTexts[0].text.includes('Page one, second stream'));
+  check('10. mixed /Contents: "page 2" text maps to page 2', r.pageTexts[1].text.includes('This text is on page 2') && r.pageTexts[1].page === 2);
+  check('10. mixed /Contents: no stream text duplicated', count(r.text, 'Page one, first stream') === 1);
+}
+
+/* 11. indirect /Kids array (v0.10.0, defect 5) */
+{
+  const a = Buffer.from('BT /F1 12 Tf 100 700 Tm (First page in the tree: Normal Retirement Age is age 65) Tj ET\n');
+  const b = Buffer.from('BT /F1 12 Tf 100 700 Tm (Second page in the tree: vesting schedule follows) Tj ET\n');
+  const r = X.extractPdf(pdfOf([
+    '',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids 9 0 R /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    { dict: `<< /Length ${b.length} >>`, data: b },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    { dict: `<< /Length ${a.length} >>`, data: a },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '[6 0 R 3 0 R]',
+  ]));
+  check('11. indirect /Kids: first page is the first Kid, not the first object', r.pageTexts[0].page === 1 && r.pageTexts[0].text.includes('First page in the tree'), JSON.stringify(r.pageTexts.map((p) => p.text)));
+  check('11. indirect /Kids: second page is the second Kid', r.pageTexts[1].page === 2 && r.pageTexts[1].text.includes('Second page in the tree'));
+}
+
+/* 12. inherited /Contents from the /Pages node (v0.10.0, defect 5) */
+{
+  const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Normal Retirement Age is age 65) Tj ET\n');
+  const r = X.extractPdf(pdfOf([
+    '',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+    { dict: `<< /Length ${s1.length} >>`, data: s1 },
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]));
+  check('12. inherited /Contents: 1 page', r.pages === 1, 'pages=' + r.pages);
+  check('12. inherited /Contents: pageNumbering object', r.pageNumbering === 'object', r.pageNumbering);
+  check('12. inherited /Contents: page verified', r.pageTexts[0] && r.pageTexts[0].page === 1 && r.pageTexts[0].verified === true);
+  check('12. inherited /Contents: text intact', r.pageTexts[0] && r.pageTexts[0].text.includes('Normal Retirement Age is age 65'));
+}
+
+/* 13. scan fallback survives a blank page (v0.10.0, defect 5) — and
+ * never presents its numbers as verified. REGRESSION (gap B): the
+ * first v0.10.0 build labelled this scan-built map pageNumbering
+ * 'object' with verified true. The numbers are a file-order estimate,
+ * so the result says 'scan' with verified false. */
+{
+  const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Normal Retirement Age is age 65) Tj ET\n');
+  const r = X.extractPdf(pdfOf([
+    '',
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [9 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+    '[7 0 R]',
+    { dict: `<< /Length ${s1.length} >>`, data: s1 },
+  ]));
+  check('13. scan fallback blank page: 2 pages', r.pages === 2, 'pages=' + r.pages);
+  check('13. scan fallback blank page: pageNumbering scan', r.pageNumbering === 'scan', r.pageNumbering);
+  check('13. scan fallback blank page: pageVerified false', r.pageVerified === false, 'pageVerified=' + r.pageVerified);
+  check('13. scan fallback blank page: text page NOT verified', r.pageTexts[0] && r.pageTexts[0].page === 1 && r.pageTexts[0].verified === false, JSON.stringify(r.pageTexts[0]));
+  check('13. scan fallback blank page: text intact', r.pageTexts[0] && r.pageTexts[0].text.includes('Normal Retirement Age is age 65'));
+}
+
+/* 8. sample PDFs still extract (when present on this machine).
+ * St. Rose: the file has 71 /Type /Page objects but NO /Type /Pages
+ * node at all, so the page tree cannot be walked and the map comes
+ * from the file-order scan — pageNumbering 'scan', verified false
+ * (v0.10.0, defect 5, gap B). The v0.9.0 audit called these pages
+ * "object/verified"; that was the same mislabelling this fix
+ * corrects — the numbers are a file-order estimate, and the text
+ * (139,466 chars) and recall are unchanged. */
 for (const [label, file, want] of [
-  ['St. Rose', '/home/hatch/workspace/user/files/1985_Plan_Document.pdf', { pages: 71, numbering: 'object' }],
-  ['Blond', '/home/hatch/workspace/user/files/Blond-2006-plan.pdf', { pages: null, numbering: 'unknown' }],
+  ['St. Rose', '/home/hatch/workspace/user/files/1985_Plan_Document.pdf', { pages: 71, numbering: 'scan', verified: false }],
+  ['Blond', '/home/hatch/workspace/user/files/Blond-2006-plan.pdf', { pages: null, numbering: 'unknown', verified: false }],
 ]) {
   if (!fs.existsSync(file)) { console.log('SKIP  ' + label + ' (file not present)'); continue; }
   const r = X.extractPdf(new Uint8Array(fs.readFileSync(file)));
   check('8. ' + label + ': no extraction error', r.error === null, r.error);
   check('8. ' + label + ': pages ' + want.pages, r.pages === want.pages, 'pages=' + r.pages);
   check('8. ' + label + ': pageNumbering ' + want.numbering, r.pageNumbering === want.numbering, r.pageNumbering);
+  check('8. ' + label + ': pageVerified ' + want.verified, r.pageVerified === want.verified, 'pageVerified=' + r.pageVerified);
   check('8. ' + label + ': text intact (' + r.chars + ' chars)', r.chars > 100000, 'chars=' + r.chars);
 }
 
