@@ -1,4 +1,4 @@
-# Open items — R5 Generator (v0.7.1 single-file build)
+# Open items — R5 Generator (v0.8.0 single-file build)
 
 These are known gaps. They are recorded, not resolved by guessing.
 
@@ -695,7 +695,7 @@ documents the placement rule in its header comment.
   screen on the next `loadData` — download the audit log before
   reloading if the merge record matters.
 
-## 15. External audit, 2026-11-14 — v0.5.0, commit 31a2b7b (Phase 1 BUILT 2026-11-14 — v0.6.0; Phases 2–4 OPEN)
+## 15. External audit, 2026-11-14 — v0.5.0, commit 31a2b7b (Phase 1 BUILT 2026-11-14 — v0.6.0; Phases 2–3 BUILT 2026-11-15 — v0.8.0; Phase 4 OPEN)
 
 An external source-code and business-rule audit was received in the
 v2 chat on 2026-11-14. Verdict: functional foundation, NOT recommended
@@ -782,9 +782,75 @@ effectiveDate 2000-01-01 default removed (unknown dates are null).
 Verified: 218 tests pass; `scripts/verify_template_fill.cjs` (35
 checks) + `scripts/verify_template_fill_docx.py` (46 checks);
 missing-items and rates harnesses still pass on the fill API.
-Phases 2–4 are not started.
+
+**Phase 2 — BUILT 2026-11-15 (v0.8.0, schema v1.4.0):**
+citations, temporal provisions, N/A vs not-found, stop fabricated
+dates — see `docs/REVIEW_VALIDATION.md` defects A–D and
+`docs/SCRAPER_PATTERNS.md` "v0.8.0 — structured extraction
+pipeline + 8 extraction defects". Real page citations (`extract.js`
+`pdfPageMap`: St. Rose 71 pages, object numbering; Blond 106
+pages, stream-order numbering — stated, never fabricated);
+citation-text gap fixed (8 present provisions had `citation.text =
+null` — block rules now return `sourceText`; `cleanText` no longer
+merges a sentence-final period with the next section number;
+sections compare numerically, 4.02 = 4.2 — `verifyCitations` is `[]`
+on both sample plans); N/A only on affirmative evidence
+(amendment silence is never N/A); structured extraction pipeline
+(`pipeline.js`, new build region; condition extraction, value
+normalization, reconciliation keys, citation verification, human
+review queue); the 8 extraction defects fixed (NRA conditions, NRD
+wording, formula/SSF, early-adjustment fractions, service kinds,
+average compensation, QPSA %, employee contributions). Verified:
+422 tests pass; actuarial suite `tests/fixtures/` +
+`scripts/verify_actuarial.cjs` — precision 1.000, recall 1.000
+(59/59), 0 FP, 0 abstentions, dates 34/34, citation text 59/59;
+recall on the sample plans unchanged (St. Rose 39/15/7/0, Blond
+41/19/1/0).
+
+**Phase 3 — BUILT 2026-11-15 (v0.8.0):** approval controls
+(stale rates, safe merge, block unresolved finals) — see
+`docs/REVIEW_VALIDATION.md` defects A–D and
+`scripts/verify_review_mirror.cjs` (77 checks). Safe bulk approve
+(only present pairs with a complete citation; skips with reasons;
+never overwrites a reject; `approvalSource` recorded); editing a
+pair resets its approval and re-opens a final document to draft;
+draft vs final with `publishFinal` blocking missing/ambiguous
+pairs, citation defects, date conflicts, and stale rates; rates
+inputs recorded on import and invalidated on header edits
+(`invalidateStaleRates`); per-date classification (one date per
+role, first date never effective, unlabelled dates listed, never
+assigned). Verified: 422 tests pass; review-mirror harness 77/77;
+all earlier harnesses still pass (template-fill 35 + 46,
+missing-items 60 + 15, rates 37, contribution 60).
+
+**Still open after Phases 2–3 (v0.8.0):**
+- **Phase 4 — NOT STARTED:** no CI workflow (`.github/workflows`
+  does not exist); office Word test — **DOCX-in-Word
+  compatibility is OFFICE TEST REQUIRED, not claimed**; real
+  file:// Edge load not verified; no measured runtime benchmark on
+  the office workstation (Node timings on this VM only:
+  `scripts/measure_timing.cjs` — St. Rose scraper 3,218 ms, Blond
+  scraper 5,612 ms, generation ~175–204 ms; see
+  `docs/RELEASE_NOTES_v0.8.0.md`).
+- **Merge registry — NOT BUILT:** a new full JSON import still
+  replaces existing case data and review state; no source registry
+  or conflict-aware merge (audit P1, `docs/REVIEW_VALIDATION.md`
+  §C "Open: source registry / conflict-aware merge"). The Phase 1
+  correction order above needs the user's call before building it.
+- **SPARR-invalidation scope (open question):**
+  `invalidateStaleRates` clears the cover-page rates only, not
+  `planMetadata.sparr` — `dataHasRates` does not count sparr
+  alone. Whether a calculator-derived SPARR should also be cleared
+  on invalidation is undecided.
+- **Residual parser gaps (found by the actuarial suite, not
+  fixed):** eligibility years with parenthetical digits or a
+  service qualifier ("one (1) Year of Eligibility Service" reads
+  only the age); percents written only in words with no
+  parenthetical digits; the early-service kind rendering differs
+  by section (sentence rule "10 yrs service" vs §4.02 block "10
+  yrs vesting svc" for the same words).
 
 **What this does NOT change:** the app remains a development-test
 tool with synthetic documents. The audit's "not for production"
-verdict matches that status. Phase 1 is built; Phases 2–4 have not
-started — the order above needs the user's call before building them.
+verdict matches that status. Phases 1–3 are built; Phase 4 has not
+started — the order above needs the user's call before building it.

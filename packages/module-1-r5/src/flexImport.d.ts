@@ -56,6 +56,9 @@ export interface PartialMergeResult {
   data: R5Json | null;
   filled: PartialMergeFilled[];
   ignored: PartialMergeIgnored[];
+  /** Filled answers whose citation page is unknown (v1.4.0, defect B):
+   * verification required before final approval. */
+  verificationNeeded: Array<{ field: string; docIndex: number; reason: string }>;
   columnUpdates: PartialMergeColumnUpdate[];
   errors: string[];
   report: string[];

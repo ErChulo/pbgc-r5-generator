@@ -1,4 +1,4 @@
-/* E2E harness for the v0.7.1 WorkProductContribution export, run through
+/* E2E harness for the v0.8.0 WorkProductContribution export, run through
  * the HTML's own code. Saved in the repo so the export can be re-verified
  * after any rebuild:
  *   node scripts/verify_contribution.cjs
@@ -29,12 +29,15 @@
  *     scraper (not pdftotext): 61 provision findings, 7 missing, package
  *     validates
  *
- * The harness drives the app's own handlers (demo / approve-all /
+ * The harness drives the app's own handlers (demo / per-item Approve /
  * generate / download-contribution / run-scraper) inside a vm, with the
  * same DOM stubs as verify_template_fill.cjs plus a querySelectorAll
  * that reads the rendered Review HTML (so syncHeaderInputs sees the real
- * header values and the Review edit buttons can be clicked).
- */
+ * header values and the Review edit buttons can be clicked). "Approve
+ * all" is the SAFE bulk approval since v0.8.0 — it approves only present
+ * pairs with a complete citation, and the demo / scraper data here has
+ * no citation text — so the harness approves each pair explicitly, the
+ * way a reviewer must, via the per-item Approve buttons. */
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
@@ -127,6 +130,18 @@ function fireClick(el) {
   const fns = listeners[el.id + ':click'] || [];
   if (!fns.length) throw new Error('no click listener on ' + el.id);
   fns[0]();
+}
+/* Approve every (item, document) pair by explicit per-item review:
+   click each row's Approve button. A bulk "Approve all" cannot do this
+   since v0.8.0 — it approves only present pairs with a complete
+   citation, and the demo / scraper data here has no citation text, so
+   those pairs need the reviewer's explicit look, one by one. */
+function approveAllExplicitly() {
+  const btns = qsaCached('[data-decide]').filter((el) => {
+    const v = el.getAttribute('data-decide') || '';
+    return v.endsWith('|approved');
+  });
+  btns.forEach((el) => fireClick(el));
 }
 function makeEl(id) {
   const el = {
@@ -245,7 +260,7 @@ async function republishLog(pkg) {
   // log (open issues) behind the package and to check the snapshot pin.
   const log = C.publishR5Findings({
     data: ctx.state.data, decisions: ctx.state.decisions, sameMarks: ctx.state.sameMarks,
-    productVersion: '0.7.1', publishedBy: 'system', producedAt: pkg.producedAt,
+    productVersion: '0.8.0', publishedBy: 'system', producedAt: pkg.producedAt,
   });
   const snapshotId = await C.computeSourceSnapshotId(
     C.canonicalContributionInput(ctx.state.data, ctx.state.decisions, ctx.state.sameMarks));
@@ -259,14 +274,14 @@ async function republishLog(pkg) {
 
     /* ---- demo case ---- */
     R5.handleAction('demo');
-    R5.handleAction('approve-all');
+    approveAllExplicitly();
     R5.handleAction('to-generate');
     R5.handleAction('generate');
     check('demo generates (state.generated set)', !!ctx.state.generated);
     check('Step 5 shows the contribution button', (els.main._html || '').includes('data-action="download-contribution"'));
     const pkg = await downloadContribution();
     check('demo contribution parses as JSON with protocolVersion 0.1.0', pkg.protocolVersion === '0.1.0');
-    check('demo contribution: productId R5, productVersion 0.7.1', pkg.productId === 'R5' && pkg.productVersion === '0.7.1');
+    check('demo contribution: productId R5, productVersion 0.8.0', pkg.productId === 'R5' && pkg.productVersion === '0.8.0');
     check('demo contribution: caseId 98765400', pkg.caseId === '98765400');
     check('demo contribution: calculationRunId null', pkg.calculationRunId === null);
     check('demo contribution: fragments []', Array.isArray(pkg.fragments) && pkg.fragments.length === 0);
@@ -373,7 +388,7 @@ async function republishLog(pkg) {
     // the actuary's entry. The dates are demo leftovers with no recorded
     // source — they must stay unrecorded (non-blocking), never guessed.
     ctx.state.data.headerSources = { planName: 'Actuary entry', caseNumber: 'Actuary entry' };
-    R5.handleAction('approve-all');
+    approveAllExplicitly();
     R5.handleAction('to-generate');
     R5.handleAction('generate');
     check('St. Rose generates (state.generated set)', !!ctx.state.generated);

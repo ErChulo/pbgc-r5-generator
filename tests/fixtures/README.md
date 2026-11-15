@@ -1,0 +1,75 @@
+# Actuarial test fixtures — R5 Generator v0.8.0
+
+Fifteen fictional defined-benefit plan documents, each a plain-text
+`.txt` file plus a hand-written `.expected.json` next to it.
+
+**Rule that makes this suite independent: expected answers are
+written BY HAND from the fixture text. Never generate them with the
+extraction algorithm.** The harness
+(`scripts/verify_actuarial.cjs`) runs the built HTML's own code
+(`R5Scrape.scrapePlanText` + `R5.classifyDocumentDates`) against
+every fixture and measures precision and recall separately,
+reporting false positives, false negatives, and abstentions.
+Missing/ambiguous counts as **abstention, never as a wrong
+answer** — a missing value is safer than an incorrect value.
+
+## The plan
+
+All fixtures use one fictional plan, the "Harborview Manufacturing
+Pension Plan", so a value carried from one fixture to another is a
+copy error, not a coincidence. Amendments are named "Amendment No. 1
+/ 2 to the Harborview Manufacturing Pension Plan".
+
+## Fixtures
+
+| File | What it tests |
+| --- | --- |
+| f01-normal-65 | Baseline: NRA 65, 1.5% formula, 5-yr cliff, highest 5 / 60, 6% employer contribution, QJSA 50% |
+| f02-normal-67 | Adversarial: NRA **67** vs the 65 in f01 — the scraper must not read 65 |
+| f03-early-180 | Early reduction **1/180** per month, 10-yr service |
+| f04-early-120 | Early reduction **1/120** per month — must never be confused with 1/180 |
+| f05-employer-vs-employee | Employer 8% contribution + "No voluntary contributions by Participants are permitted" — employer money must never read as employee contributions |
+| f06-qjsa-qpsa | QJSA 75% vs QPSA **50%** — the percents must never be swapped |
+| f07-adoption-vs-effective | Adoption 2011-03-15 vs effective 2011-01-01, plus a bare board-meeting date that must stay unlabelled |
+| f08-amendment-silence | Formula amended to 1.25%, nothing about termination — `dates.termination` must stay null |
+| f09-amendment-termination | Express termination, terminated effective 2021-12-31 |
+| f10-paraphrase-same | Identical provisions in different words (same 1.5% formula + 5-yr cliff, restructured sentence) |
+| f11-similar-words-different | Different provisions in similar words (NRA 65 vs early 55; vesting 1,000 hrs vs benefit 2,000 hrs) |
+| f12-graded-vesting-prose | Graded vesting as prose (20% at 3 yrs … 100% at 7 yrs) |
+| f13-average-comp-3 | Average comp, highest 3 yrs / 36 |
+| f14-top-heavy | Top-heavy minimum + 2-yr cliff vesting + lump sum with spousal consent |
+| f15-disability-freeze | Disability benefit + accruals frozen 2006-08-01 |
+
+## Expected-file format
+
+Each `.expected.json` has:
+- `present`: `{field: value}` — values in the scraper's documented
+  output style (as seen on the St. Rose / Blond sample plans), STE
+  100 minimal strings. Value comparison normalizes **wording only**,
+  never numbers (month→mo, year→yr, percent→%, ×→x, and so on — see
+  the harness). Numbers, percents, ages, and fractions are never
+  normalized equal.
+- `absent`: `[field]` — fields that must NOT be present (e.g.
+  `mandatoryEECContributions` in f05, `dates.termination` in f08).
+- `dates`: `{role: "YYYY-MM-DD" | null}` — the document-date
+  classifier's expected result per role.
+
+## What a failure means
+
+- **False positive**: the scraper returned a wrong value or a
+  hallucinated one. Fix the scraper.
+- **Abstention**: the scraper returned missing/ambiguous for an
+  expected-present field. If the fixture text evidences the field
+  and the text is in a documented drafting pattern, fix the
+  scraper; if the text is outside every documented pattern, say so
+  and record it as a residual gap — do not weaken the expectation
+  to match the scraper.
+- **Do not conceal a failed test by changing an expected answer.**
+  An expected answer changes only when the fixture text itself
+  changed or the original expectation was not what the text says.
+  Either way, say so in the commit/release note.
+
+## Result at v0.8.0
+
+**ALL GREEN — 59 TP / 0 FP / 0 abstentions; precision 1.000,
+recall 1.000; dates 34/34; citation text on true positives 59/59.**

@@ -2,6 +2,7 @@ import Ajv, { type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
 import schema from '../../../schema/r5.schema.json';
 import { normalizeR5Json } from './types';
+import type { DocumentColumn, ProvisionAnswer, R5Json } from './types';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
 addFormats(ajv);
@@ -38,4 +39,219 @@ export function parseAndValidateR5Json(
   const result = validateR5Json(data);
   if (!result.valid) return { data: null, errors: result.errors };
   return { data: normalizeR5Json(data), errors: [] };
+}
+
+// ---------------------------------------------------------------------------
+// Defect B — citation enforcement.
+// ---------------------------------------------------------------------------
+
+export interface CitationIssue {
+  code: string;
+  message: string;
+}
+
+const PAGE_UNKNOWN_MESSAGE = 'Citation page unknown — verification required.';
+
+/** Citation checks for one present or ambiguous answer (defect B).
+ * Every present provision must have a source document, a plan
+ * section, a source page number, extracted supporting text, and
+ * effective-date applicability. Page numbers are never invented: a
+ * null page is reported as an issue, not filled in. A page-unknown
+ * issue is cleared when the reviewer has verified the citation
+ * against the source document (citationVerified); a missing document,
+ * section, supporting text, or effective date must be fixed by an
+ * edit. notApplicable and missing answers carry no citation
+ * requirement. The effective date comes from the citation first, then
+ * the document column's effective date. */
+export function citationIssues(
+  answer: ProvisionAnswer | undefined,
+  documentColumn?: DocumentColumn | null,
+): CitationIssue[] {
+  if (!answer) return [{ code: 'citation-missing', message: 'No answer for this document.' }];
+  if (answer.status !== 'present' && answer.status !== 'ambiguous') return [];
+  const c = answer.citation;
+  if (!c) return [{ code: 'citation-missing', message: 'Present provision has no citation.' }];
+  const issues: CitationIssue[] = [];
+  if (!c.document) {
+    issues.push({ code: 'citation-document-missing', message: 'Citation has no source document.' });
+  }
+  if (!c.section) {
+    issues.push({ code: 'citation-section-missing', message: 'Citation has no plan section.' });
+  }
+  if ((c.page === null || c.page === undefined || c.page === '') && !answer.citationVerified) {
+    issues.push({ code: 'citation-page-unknown', message: PAGE_UNKNOWN_MESSAGE });
+  }
+  if (!c.text || String(c.text).trim() === '') {
+    issues.push({ code: 'citation-text-missing', message: 'Citation has no supporting text.' });
+  }
+  const effDate = c.effectiveDate ?? documentColumn?.effectiveDate ?? null;
+  if (!effDate) {
+    issues.push({
+      code: 'citation-effective-date-unknown',
+      message: 'Effective-date applicability unknown — no date on the citation or the document.',
+    });
+  }
+  return issues;
+}
+
+/** The distinct "citation verification required" state (defect B):
+ * a present or ambiguous answer whose citation page is unknown and
+ * which no reviewer has verified yet. It blocks final publication
+ * until the page is supplied by an edit or the reviewer checks the
+ * document and marks the citation verified. */
+export function citationVerificationRequired(answer: ProvisionAnswer | undefined): boolean {
+  if (!answer) return false;
+  if (answer.status !== 'present' && answer.status !== 'ambiguous') return false;
+  const page = answer.citation?.page;
+  return (page === null || page === undefined || page === '') && !answer.citationVerified;
+}
+
+export interface CitationCheckEntry {
+  field: string;
+  docIndex: number;
+  key: string;
+  issues: CitationIssue[];
+}
+
+/** Every present / ambiguous pair in the data with a citation issue.
+ * Empty means every citable answer is fully cited. */
+export function validateCitations(data: R5Json): CitationCheckEntry[] {
+  const out: CitationCheckEntry[] = [];
+  const cols = data.documentColumns ?? [];
+  for (const [field, answers] of Object.entries(data.provisions ?? {})) {
+    (answers ?? []).forEach((answer, docIndex) => {
+      const issues = citationIssues(answer, cols[docIndex]);
+      if (issues.length > 0) {
+        out.push({ field, docIndex, key: `${field}:${docIndex}`, issues });
+      }
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Defect C (audit P0) — imported rates go stale when a calculation
+// input changes afterwards. The inputs a rate depends on are the ones
+// the calculator round-trip pre-fills (docs/RATES_PROVENANCE.md):
+// DOPT (lookup date = first day of the month after DOPT), the plan
+// anniversary, the NOIT / NOD dates (TID), and the termination type.
+// Stability (M) and lookback (1) are fixed. The app records these
+// inputs when rates are imported (RatesRecord); any later change
+// invalidates the rates.
+// ---------------------------------------------------------------------------
+
+/** The calculation inputs a set of imported rates depends on. */
+export interface RatesInputs {
+  dopt: string | null;
+  planAnniversary: string | number | null;
+  noitDate: string | null;
+  nodDate: string | null;
+  terminationType: string | null;
+}
+
+/** The inputs the imported rates were calculated under, recorded at
+ * import time. The HTML mirror stores this in state.ratesInfo.inputs;
+ * without it, freshness cannot be checked and rates are unverifiable. */
+export interface RatesRecord {
+  inputs: RatesInputs;
+  readAt?: string | null;
+  source?: string | null;
+}
+
+const RATES_INPUT_LABELS: Record<keyof RatesInputs, string> = {
+  dopt: 'DOPT',
+  planAnniversary: 'plan anniversary',
+  noitDate: 'NOIT date',
+  nodDate: 'NOD date',
+  terminationType: 'termination type',
+};
+
+/** The calculation inputs for the data as it stands now. */
+export function ratesInputsFor(data: R5Json, terminationType: string | null = null): RatesInputs {
+  const ann = data.provisions?.planAnniversary?.[0];
+  return {
+    dopt: data.coverPage?.dopt ?? null,
+    planAnniversary: ann && ann.status === 'present' ? ann.value : null,
+    noitDate: data.coverPage?.noitDate ?? null,
+    nodDate: data.coverPage?.nodDate ?? null,
+    terminationType,
+  };
+}
+
+/** Plain labels of the inputs that differ between two input sets. */
+export function ratesInputsChanged(a: RatesInputs, b: RatesInputs): string[] {
+  const changed: string[] = [];
+  (Object.keys(RATES_INPUT_LABELS) as Array<keyof RatesInputs>).forEach((k) => {
+    if (String(a[k] ?? '') !== String(b[k] ?? '')) changed.push(RATES_INPUT_LABELS[k]);
+  });
+  return changed;
+}
+
+export interface RatesFreshness {
+  fresh: boolean;
+  changedInputs: string[];
+  current: RatesInputs;
+  recorded: RatesInputs | null;
+}
+
+/** Check imported rates against the current inputs. Without a record
+ * the rates are unverifiable (fresh: false, changedInputs names the
+ * missing record) — fail closed, never assume unchanged inputs. */
+export function checkRatesFreshness(
+  data: R5Json,
+  record: RatesRecord | null | undefined,
+  terminationType: string | null = null,
+): RatesFreshness {
+  const current = ratesInputsFor(data, terminationType);
+  if (!record || !record.inputs) {
+    return { fresh: false, changedInputs: ['rates record missing'], current, recorded: null };
+  }
+  const changed = ratesInputsChanged(current, record.inputs);
+  return { fresh: changed.length === 0, changedInputs: changed, current, recorded: record.inputs };
+}
+
+/** Invalidate imported rates whose inputs changed (defect C, audit
+ * P0). Returns the data with every rate and its provenance cleared
+ * when stale, plus whether anything was cleared and what changed.
+ * When nothing is stale — or when the data carries no rates at all —
+ * the data is returned unchanged. Clearing also re-opens the document
+ * to draft. */
+export function invalidateStaleRates(
+  data: R5Json,
+  record: RatesRecord | null | undefined,
+  terminationType: string | null = null,
+): { data: R5Json; stale: boolean; changedInputs: string[] } {
+  if (!dataHasRates(data)) return { data, stale: false, changedInputs: [] };
+  const check = checkRatesFreshness(data, record, terminationType);
+  if (check.fresh) return { data, stale: false, changedInputs: [] };
+  const coverPage = {
+    ...data.coverPage,
+    pbgcLumpSumImmediateRate: null,
+    pbgcLumpSumDeferralRate: null,
+    pbgcAnnuityRate: null,
+    pbgcLumpSumSegments: null,
+    pbgcAnnuitySchedule: null,
+    rateProvenance: null,
+  };
+  return {
+    data: { ...data, coverPage, documentStatus: 'draft' },
+    stale: true,
+    changedInputs: check.changedInputs,
+  };
+}
+
+/** True when the data carries any imported rate (value, segment /
+ * schedule array, or provenance). With no rates there is nothing to
+ * go stale. */
+export function dataHasRates(data: R5Json): boolean {
+  const c = data.coverPage;
+  if (!c) return false;
+  return (
+    (c.pbgcLumpSumImmediateRate !== null && c.pbgcLumpSumImmediateRate !== undefined) ||
+    (c.pbgcLumpSumDeferralRate !== null && c.pbgcLumpSumDeferralRate !== undefined) ||
+    (c.pbgcAnnuityRate !== null && c.pbgcAnnuityRate !== undefined) ||
+    (Array.isArray(c.pbgcLumpSumSegments) && c.pbgcLumpSumSegments.length > 0) ||
+    (Array.isArray(c.pbgcAnnuitySchedule) && c.pbgcAnnuitySchedule.length > 0) ||
+    c.rateProvenance !== null
+  );
 }

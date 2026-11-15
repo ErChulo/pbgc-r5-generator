@@ -115,6 +115,7 @@ function cleanText(t) {
     .replace(/0£/g, 'of')
     .replace(/\bNOH-CONTRACT\b/g, 'NON-CONTRACT')
     .replace(/\{(\d)/g, '($1')
+    .replace(/\{\s*(\d)/g, '($1')
     .replace(/\(\s+/g, '(').replace(/\s+\)/g, ')')
     .replace(/\bCanpensation/g, 'Compensation')
     .replace(/\bCammi ttee/g, 'Committee')
@@ -126,9 +127,15 @@ function cleanText(t) {
     // OCR splits section numbers ("3 . 4", "2 .1") and dates ("2/ 6/04")
     // with spaces around the separator; rejoin them so headings and
     // table rows parse. A space around a dot between two digits in plan
-    // text is a broken number, never a sentence boundary.
-    .replace(/(\d)\s*\.\s*(\d)/g, '$1.$2')
-    .replace(/(\d)\/\s+(\d)/g, '$1/$2')
+    // text is a broken number, never a sentence boundary. The rejoin is
+    // SAME-LINE only ([ \t], never \s): a sentence-final period at the
+    // end of a line ("... as provided in Section 4.03.\n4.02 Early
+    // Retirement: ...") must NOT merge with the next line's section
+    // number — that glued "4.03.4.02" used to become a phantom section
+    // label, so the §4.02 sentences carried no usable section and the
+    // block rule's citation had no supporting text (v0.8.0).
+    .replace(/(\d)[ \t]*\.[ \t]*(\d)/g, '$1.$2')
+    .replace(/(\d)\/[ \t]+(\d)/g, '$1/$2')
     .replace(/^(\s*\d+\.\d+)\s+(\d)(\s+")/gm, '$1$2$3')
     .replace(/([a-z])-\s*\n\s*([a-z])/g, '$1$2')
     .replace(/([a-z])- ([a-z])/g, '$1$2')
@@ -168,8 +175,8 @@ function headingSection(line) {
   return null;
 }
 
-function makeSentence(text, section, sectionText, idx) {
-  return { text: text, lower: text.toLowerCase(), section: section || null, sectionText: sectionText || '', index: idx };
+function makeSentence(text, section, sectionText, idx, page) {
+  return { text: text, lower: text.toLowerCase(), section: section || null, sectionText: sectionText || '', index: idx, page: (page === undefined || page === null) ? null : page };
 }
 
 // --- STE 100 minimiser: strip filler from a free-text extraction -------
@@ -267,9 +274,11 @@ function hoursValue(sent) {
 // First-day-of-month start rule reader: "first day of the (calendar)
 // month coincident/coinciding with (or next following) X" / "first day
 // of the month (next) following X" / "first day of the month coincident
-// with X". Returns 'after' for the coincident-or-next-following and
-// following forms (the established rendering "1st day of month after
-// ..."), 'coincident' only for a bare coincident-with rule, or null.
+// with X". Returns {cls, phrase} or null — the three wording classes
+// are DIFFERENT provisions (defect 2) and are never collapsed into one
+// value: 'coincidentOrNextFollowing', 'nextFollowing', 'coincident'.
+// phrase is the wording as written in the source (whitespace
+// normalised), so the classification is verifiable against the quote.
 // "coincident" and "coinciding" are both accepted (Blond §1.38 uses
 // "coincident"), and so is "calendar month".
 function firstDayRuleKind(text) {
@@ -282,11 +291,12 @@ function firstDayRuleKind(text) {
     .replace(/\bfirst of day the (calendar )?month\b/i, 'first day of the month')
     .replace(/\bfirst of the (calendar )?month\b/i, 'first day of the month')
     .replace(/\b1st day of the (calendar )?month\b/i, 'first day of the month');
-  if (/first day of the (?:calendar )?month\s+coincid\w+\s+with\s+or\s+next\s+following/i.test(t)) return 'after';
-  if (/first day of the (?:calendar )?month\s+(?:coincid\w+\s+with\s+or\s+)?next\s+following/i.test(t)) return 'after';
-  if (/first day of the (?:calendar )?month\s+following/i.test(t)) return 'after';
-  if (/first day of the (?:calendar )?month\s+coincid\w+\s+with/i.test(t)) return 'coincident';
-  return null;
+  var m = t.match(/first day of the (?:calendar )?month\s+(coincid\w+\s+with\s+or\s+next\s+following|coincid\w+\s+with|next\s+following|following)/i);
+  if (!m) return null;
+  var wording = m[1].toLowerCase().replace(/\s+/g, ' ');
+  if (/or\s+next\s+following/.test(wording)) return { cls: 'coincidentOrNextFollowing', phrase: 'first day of the month ' + wording };
+  if (/coincid/.test(wording)) return { cls: 'coincident', phrase: 'first day of the month ' + wording };
+  return { cls: 'nextFollowing', phrase: 'first day of the month ' + wording };
 }
 
 // Age (digits) carried by a sentence's age reading, e.g. "Age 65; 5 yrs
@@ -318,6 +328,613 @@ function actuarialEquivalenceValue(text) {
   }
   if (/mortality table/i.test(t)) return 'Actuarial equiv.; plan mortality + rate';
   return null;
+}
+
+// --- structured parsers (v0.8.0 pipeline) ---------------------------------
+// These parsers are the single source of truth for the structured
+// (normalized) reading of a provision: the sentence/block rules use
+// them to build the STE value, and pipeline.js reuses them to build
+// the output-contract `normalized` object. They parse GENERAL pattern
+// classes, never one plan's wording, and return null when the source
+// does not support a reading — a missing value is safer than an
+// incorrect one. Fractions are kept as exact numerator/denominator
+// pairs (1/180 is never rounded to a decimal); numbers are numbers,
+// dates are ISO, percentages are numbers.
+
+function ordinal(n) {
+  n = parseInt(n, 10);
+  if (n === 1) return '1st'; if (n === 2) return '2nd'; if (n === 3) return '3rd';
+  return n + 'th';
+}
+
+var ORDINAL_WORDS = {
+  first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7,
+  eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12, thirteenth: 13,
+  fourteenth: 14, fifteenth: 15, sixteenth: 16, seventeenth: 17, eighteenth: 18,
+  nineteenth: 19, twentieth: 20, thirtieth: 30, fortieth: 40, fiftieth: 50,
+  sixtieth: 60, seventieth: 70, eightieth: 80, ninetieth: 90, hundredth: 100,
+};
+
+// Word-form fraction: "one-fifteenth" -> {1,15}; "one-one-hundred-eightieth"
+// -> {1,180}; "one hundred eightieth" -> {1,180}; "one-half" -> {1,2}.
+// Digit fractions ("1/180") are parsed by the callers, not here.
+function wordFraction(s) {
+  var t = String(s || '').toLowerCase().replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t === 'one half') return { numerator: 1, denominator: 2 };
+  var parts = t.split(' ');
+  if (parts.length < 2) return null;
+  var num = numWord(parts[0]);
+  if (num === null) return null;
+  var rest = parts.slice(1);
+  var denom = 0, i = 0;
+  if (rest.length >= 3 && numWord(rest[0]) !== null && rest[1] === 'hundred') {
+    denom = numWord(rest[0]) * 100; i = 2;
+  } else if (rest.length >= 2 && rest[0] === 'hundred') {
+    denom = 100; i = 1;
+  }
+  var ord = ORDINAL_WORDS[rest[i]];
+  if (ord === undefined) return null;
+  denom += ord;
+  if (denom <= 0) return null;
+  return { numerator: num, denominator: denom };
+}
+
+// Condition clauses, verbatim from the source: "later of age 65 or the
+// fifth anniversary of participation", "if the participant terminates
+// before age 55", "provided that he has completed 5 years of service".
+// Only clause openers that state a condition are read; a bare "after"
+// or "before" in other wording is not a condition. Each clause is cut
+// at the sentence end (or 160 chars) and returned as written.
+function conditionPhrases(text) {
+  var t = flat(String(text || ''));
+  var out = [];
+  var res = [
+    /\blater of\b[^.]{1,160}/gi, /\bearlier of\b[^.]{1,160}/gi,
+    /\bif\b[^.]{1,140}/gi, /\bprovided (?:that )?[^.]{1,140}/gi,
+    /\bwhile\b[^.]{1,90}/gi, /\bunless\b[^.]{1,90}/gi,
+    /\bupon\b[^.]{1,90}/gi, /\bsubject to\b[^.]{1,90}/gi,
+    /\bfor (?:participants|employees) who\b[^.]{1,120}/gi,
+    /\bin the event (?:that |of )?[^.]{1,110}/gi,
+    /\bexcept (?:that |for |if )?[^.]{1,90}/gi,
+    /\bon or after\b[^.]{1,90}/gi, /\bwithin\b[^.]{1,90}/gi,
+  ];
+  res.forEach(function (re) {
+    var m;
+    while ((m = re.exec(t)) !== null) {
+      var c = m[0].replace(/\s+/g, ' ').trim().replace(/[,;]$/, '');
+      if (c.length > 8 && out.indexOf(c) < 0 && out.length < 8) out.push(c);
+    }
+  });
+  return out;
+}
+
+// Defect 1 — Normal Retirement Age alternatives. Parses "later of age
+// 65 or the fifth anniversary of participation", "the sixty-fifth
+// (65th) birthday or the tenth (10) anniversary of participation, if
+// later", "earlier of age 62 or 30 years of service". Returns
+// {basis: 'laterOf'|'earlierOf'|'anyOf', alternatives: [{kind, ...}]}
+// or null when no alternative structure is present. A conjunctive
+// "age 65 and 5 years of service" is NOT alternatives — it has no
+// "or" / "later of" marker and falls through to ageServiceValue.
+function parseRetirementAlternatives(text) {
+  var t = flat(String(text || ''));
+  var low = t.toLowerCase();
+  var basis = null;
+  if (/later of\b/.test(low)) basis = 'laterOf';
+  else if (/earlier of\b/.test(low)) basis = 'earlierOf';
+  else if (/\bif later\b/.test(low)) basis = 'laterOf';
+  else if (/\bif earlier\b/.test(low)) basis = 'earlierOf';
+  else if (/\bor\b/.test(low)) basis = 'anyOf';
+  if (!basis) return null;
+  var alternatives = [];
+  function push(a) {
+    if (a && !alternatives.some(function (x) { return x.kind === a.kind && x.value === a.value; })) alternatives.push(a);
+  }
+  var age = ageNumberFromValue(ageServiceValue({ lower: low, text: t }));
+  if (age !== null) push({ kind: 'age', value: age, age: age });
+  var am = low.match(/(\d+|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|fifteenth|twentieth|twenty-fifth|thirtieth)\s*(?:\(\s*\d+\s*\))?\s*(?:st|nd|rd|th)?\s*anniversary of\s+(participation|employment|plan participation|service)/);
+  if (am) {
+    var yrs = /^\d+$/.test(am[1]) ? parseInt(am[1], 10) : ORDINAL_WORDS[am[1]];
+    if (yrs !== undefined && yrs !== null) push({ kind: 'anniversary', value: yrs, years: yrs, basis: am[2].replace('plan participation', 'participation') });
+  }
+  var sm = low.match(/(\d+|five|ten|fifteen|twenty|twenty-five|thirty)\s*(?:\(\s*\d+\s*\))?\s*(?:or more\s+)?years? of\s+(credited |vesting |benefit )?service/);
+  if (sm) {
+    var sy = numWord(sm[1]);
+    if (sy !== null) push({ kind: 'service', value: sy, years: sy, serviceKind: (sm[2] || 'service').trim() });
+  }
+  if (!alternatives.length) return null;
+  return { basis: basis, alternatives: alternatives };
+}
+function retirementAlternativesValue(p) {
+  var parts = p.alternatives.map(function (a) {
+    if (a.kind === 'age') return 'Age ' + a.age;
+    if (a.kind === 'anniversary') return ordinal(a.years) + ' anniv. ' + a.basis;
+    return a.years + ' yrs ' + (a.serviceKind === 'service' ? 'service' : a.serviceKind + ' svc');
+  });
+  var v = parts.join(' or ');
+  if (p.basis === 'laterOf') v += ', if later';
+  else if (p.basis === 'earlierOf') v += ', if earlier';
+  return v;
+}
+
+// Defect 3 — complete benefit formula. Parses percent tiers ("1% of
+// average compensation up to covered compensation plus 1.65% of
+// average compensation in excess of covered compensation"), the
+// service multiplier, service caps, divisors, the SSF vs accrual
+// factor distinction (rules §D: SSF numerator is the service the
+// participant WOULD have accrued at NRD over a set denominator;
+// AF numerator is total service over service-at-NRD), and the PIA
+// offset. Returns null when no percent-of-compensation tier is found.
+function parseBenefitFormula(text) {
+  var t = flat(String(text || ''));
+  var low = t.toLowerCase();
+  var tiers = [];
+  var tierRe = /(?:\(\s*)?(\d+(?:\.\d+)?)\s*(?:%|percent)\)?\s+of\s+(?:the\s+|his\s+|her\s+)?(average\s+(?:monthly\s+)?compensation|final\s+average\s+compensation|career\s+average\s+compensation|average\s+compensation|compensation)/gi;
+  var m, matches = [];
+  while ((m = tierRe.exec(t)) !== null) matches.push({ m: m, index: m.index });
+  if (!matches.length) return null;
+  matches.forEach(function (hit, i) {
+    var end = i + 1 < matches.length ? matches[i + 1].index : Math.min(t.length, hit.index + hit.m[0].length + 90);
+    var tail = t.slice(hit.index + hit.m[0].length, end).toLowerCase();
+    var qualifier = null;
+    // A tier qualifier is a COMPENSATION basis ("up to covered
+    // compensation", "in excess of covered compensation") — never a
+    // service cap ("up to 30 years" is the service maximum, read
+    // below, not a tier qualifier).
+    var q = tail.match(/up to\s+([^,;.]{1,40}?compensation)/);
+    if (q) qualifier = { kind: 'upTo', basis: q[1].trim().replace(/\s+/g, ' ') };
+    else { q = tail.match(/in excess of\s+([^,;.]{1,40}?compensation)/); if (q) qualifier = { kind: 'inExcessOf', basis: q[1].trim().replace(/\s+/g, ' ') }; }
+    if (!qualifier) { q = tail.match(/below\s+([^,;.]{1,40}?compensation)/); if (q) qualifier = { kind: 'below', basis: q[1].trim().replace(/\s+/g, ' ') }; }
+    // A service-period qualifier ("for each of the first 15 years",
+    // "for each year thereafter") distinguishes tiers by service, not
+    // by compensation basis.
+    var servicePeriod = null;
+    var sp = tail.match(/for (?:each of )?(?:the )?(first|next)\s+(\d+|five|ten|fifteen|twenty)\s+years?/);
+    if (sp) servicePeriod = { type: sp[1], years: numWord(sp[2]) };
+    else if (/\bthereafter\b/.test(tail)) servicePeriod = { type: 'thereafter', years: null };
+    var base = hit.m[2].toLowerCase();
+    tiers.push({
+      percent: parseFloat(hit.m[1]),
+      compensationBase: /final average/.test(base) ? 'finalAvgComp' : (/career average/.test(base) ? 'careerAvgComp' : (/average/.test(base) ? 'avgComp' : 'comp')),
+      qualifier: qualifier,
+      servicePeriod: servicePeriod,
+    });
+  });
+  // Two tiers that differ only in percent — same compensation basis
+  // and same service period, no distinguishing qualifier — are not a
+  // tiered formula; they are two conflicting statements. Return null
+  // so the sentence rules surface the conflict as ambiguous.
+  var seenSig = {};
+  for (var ti = 0; ti < tiers.length; ti++) {
+    var sig = JSON.stringify([tiers[ti].qualifier, tiers[ti].servicePeriod]);
+    if (seenSig[sig] !== undefined && seenSig[sig] !== tiers[ti].percent) return null;
+    seenSig[sig] = tiers[ti].percent;
+  }
+  var service = null;
+  var sm = low.match(/multiplied by\s+(?:the\s+|his\s+|her\s+)?(?:years? of\s+)?((benefit|credited)\s+)?service/);
+  if (sm) service = { kind: (sm[2] || 'benefit').trim(), basis: 'multipliedBy' };
+  else {
+    sm = low.match(/per year of\s+((benefit|credited)\s+)?service/);
+    if (sm) service = { kind: (sm[2] || 'benefit').trim(), basis: 'perYear' };
+  }
+  var serviceMaxYears = null;
+  var cm = low.match(/(?:up to|maximum of|not (?:to )?exceed(?:ing)?)\s+(\d+|thirty|twenty-five|twenty)\s*(?:\(\s*\d+\s*\))?\s*years?/);
+  if (cm) serviceMaxYears = numWord(cm[1]);
+  var divisor = null;
+  var dm = low.match(/divided by\s+(\d+|thirty|twenty)/);
+  if (dm) divisor = numWord(dm[1]);
+  var ssf = null;
+  if (/short service factor/i.test(t)) {
+    var sd = low.match(/short service factor[^.]{0,120}?divided by\s+(\d+|twenty|thirty)/) ||
+      low.match(/short service factor[^.]{0,120}?denominator (?:is|=)\s+(\d+|twenty|thirty)/);
+    ssf = { stated: true, numerator: 'serviceAtNRD', denominator: sd ? numWord(sd[1]) : null };
+  } else {
+    var sn = low.match(/service (?:he|the participant|a participant) would have (?:accrued|completed|earned)[^.]{0,80}?normal retirement date/);
+    if (sn) {
+      var sdn = low.match(/denominator (?:is|=)\s+(\d+|twenty|thirty)/) || low.match(/divided by\s+(\d+|twenty|thirty)/);
+      ssf = { stated: false, numerator: 'serviceAtNRD', denominator: sdn ? numWord(sdn[1]) : null };
+    }
+  }
+  var accrualFactor = null;
+  if (/accrual factor/i.test(t)) accrualFactor = { stated: true, numerator: 'totalService', denominator: 'serviceAtNRD' };
+  var piaOffset = null;
+  var pm = low.match(/(less|reduced by|offset by|minus)\s+(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:the\s+)?(primary insurance amount|pia)/);
+  if (pm) piaOffset = { percent: parseFloat(pm[2]), basis: 'PIA' };
+  else if (/pia offset|primary insurance amount/i.test(t)) piaOffset = { percent: null, basis: 'PIA' };
+  return {
+    tiers: tiers, service: service, serviceMaxYears: serviceMaxYears,
+    divisor: divisor, ssf: ssf, accrualFactor: accrualFactor, piaOffset: piaOffset,
+    conditions: conditionPhrases(t),
+  };
+}
+function benefitFormulaValue(p) {
+  function baseName(b) {
+    if (b === 'finalAvgComp') return 'final avg comp';
+    if (b === 'careerAvgComp') return 'career avg comp';
+    if (b === 'avgComp') return 'avg comp';
+    return 'comp';
+  }
+  var tierStr = p.tiers.map(function (tier) {
+    var s = tier.percent + '% × ' + baseName(tier.compensationBase);
+    if (tier.qualifier) {
+      var b = tier.qualifier.basis === 'covered compensation' ? 'covered comp' : tier.qualifier.basis;
+      s += tier.qualifier.kind === 'upTo' ? ' to ' + b : (tier.qualifier.kind === 'inExcessOf' ? ' over ' + b : ' below ' + b);
+    }
+    if (tier.servicePeriod) {
+      if (tier.servicePeriod.type === 'thereafter') s += ' thereafter';
+      else s += (tier.servicePeriod.type === 'first' ? ' 1st ' : ' next ') + tier.servicePeriod.years + ' yrs';
+    }
+    return s;
+  }).join(' + ');
+  var v = tierStr;
+  if (p.service) v += ' × ' + (p.service.kind === 'service' ? 'benefit svc' : p.service.kind + ' svc');
+  if (p.serviceMaxYears !== null && p.serviceMaxYears !== undefined) v += '; max ' + p.serviceMaxYears + ' yrs';
+  if (p.divisor !== null && p.divisor !== undefined) v += '; ÷ ' + p.divisor;
+  if (p.ssf && p.ssf.denominator !== null && p.ssf.denominator !== undefined) v += '; SSF: svc-at-NRD/' + p.ssf.denominator;
+  else if (p.ssf && p.ssf.stated && p.ssf.denominator) v += '; SSF: svc-at-NRD/' + p.ssf.denominator;
+  if (p.piaOffset && p.piaOffset.percent !== null && p.piaOffset.percent !== undefined) v += '; less PIA offset ' + p.piaOffset.percent + '%';
+  else if (p.piaOffset) v += '; less PIA offset';
+  return v;
+}
+
+// Defect 4 — early-retirement reduction segments. Each segment keeps
+// its exact fraction (numerator/denominator, never a rounded decimal:
+// 1/180 is not 1/120), its period, the participant group it applies
+// to, and whether it is subsidized (no reduction). Pattern classes:
+// fraction-per-period ("1/15 for each of the first 5 years"),
+// percent-per-month/year before an age ("1/3% per month before 62"),
+// fraction-per-month ("1/180 per month"), actuarial reduction, and
+// unreduced/subsidized. Returns [] when no reduction is stated.
+function parseReductionSegments(text) {
+  var t = flat(String(text || ''));
+  var low = t.toLowerCase();
+  var segments = [];
+  // Sentences with offsets: each factor takes the group and the age
+  // named in its OWN sentence — "Hourly: unreduced; Salaried: 1/3%".
+  // A document-wide group is only the fallback.
+  var sentBounds = [];
+  var pos = 0;
+  t.split(/(?<=[.!?])\s+/).forEach(function (s) {
+    var start = t.indexOf(s, pos);
+    if (start < 0) start = pos;
+    sentBounds.push({ text: s, start: start, end: start + s.length });
+    pos = start + s.length;
+  });
+  function sentenceAt(idx) {
+    for (var i = 0; i < sentBounds.length; i++) {
+      if (idx >= sentBounds[i].start && idx < sentBounds[i].end) return sentBounds[i].text;
+    }
+    return t;
+  }
+  function groupIn(str) {
+    var g = String(str).match(/\b(hourly|salaried|bargaining unit|non-bargaining|union|non-union)\b\s*(?:group|participants|employees)?/i) ||
+      String(str).match(/\b(group [A-Z])\b/i);
+    if (!g) return null;
+    return g[1].replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }
+  function groupOf() {
+    return groupIn(t);
+  }
+  function groupAt(idx) {
+    return groupIn(sentenceAt(idx)) || groupOf();
+  }
+  // "precedes age 65" states the period as surely as "before age 65".
+  function ageAfter(idx, maxLen) {
+    var tail = t.slice(idx, idx + (maxLen || 70));
+    var a = tail.match(/(?:precedes|preceding|before|prior to)(?: (?:the )?age(?: of)?)?\s*(\d+|sixty-two|sixty-five|sixty|fifty-five)/i);
+    return a ? numWord(a[1]) : null;
+  }
+  var group = groupOf();
+  var fracPerRe = /(?:(one|two|three)[\s-](?:one[\s-])?(?:hundred[\s-])?(fifteenth|thirtieth|sixtieth|ninetieth|twentieth|fortieth|eightieth|one-hundred-twentieth|one-hundred-eightieth)|(\d+)\s*\/\s*(\d+))\s*(?:\(\s*\d+\s*\/\s*\d+\s*\))?\s*for each of the (first|next)\s+(\d+|five|ten)\s*(?:\(\s*\d+\s*\))?\s*years?/gi;
+  var m;
+  while ((m = fracPerRe.exec(t)) !== null) {
+    var frac = m[3] !== undefined ? { numerator: parseInt(m[3], 10), denominator: parseInt(m[4], 10) }
+      : wordFraction(m[0].split(' for each')[0]);
+    if (!frac) continue;
+    segments.push({
+      group: groupAt(m.index), subsidized: false,
+      factor: { kind: 'fractionPerYear', numerator: frac.numerator, denominator: frac.denominator },
+      period: { type: m[5] === 'first' ? 'firstYears' : 'nextYears', years: numWord(m[6]) },
+      conditions: conditionPhrases(sentenceAt(m.index)),
+    });
+  }
+  var pctRe = /(\d+(?:\.\d+)?)\s*(?:%|percent)\s*(?:per|for each)\s*(month|year)[^.]{0,90}?(?:before|prior to|precedes|preceding)(?: (?:the )?age(?: of)?)?\s*(\d+|sixty-two|sixty-five|sixty|fifty-five)/gi;
+  while ((m = pctRe.exec(t)) !== null) {
+    segments.push({
+      group: groupAt(m.index), subsidized: false,
+      factor: { kind: m[2] === 'month' ? 'percentPerMonth' : 'percentPerYear', percent: parseFloat(m[1]) },
+      period: { type: 'beforeAge', age: numWord(m[3]) },
+      conditions: conditionPhrases(sentenceAt(m.index)),
+    });
+  }
+  var fracMoRe = /(?:(one)[\s-](?:one[\s-])?(?:hundred[\s-])?(eightieth|twentieth|fortieth|sixtieth|ninetieth|twentieth)|(\d+)\s*\/\s*(\d+))\s*(?:\(\s*\d+\s*\/\s*\d+\s*\))?\s*(?:for each|per)\s*(month|year)/gi;
+  while ((m = fracMoRe.exec(t)) !== null) {
+    // Skip the fraction-per-year matches already taken above (they say
+    // "for each of the first/next N years", not "per month/year").
+    if (/for each of the (first|next)/i.test(m[0])) continue;
+    var frac2 = m[3] !== undefined ? { numerator: parseInt(m[3], 10), denominator: parseInt(m[4], 10) }
+      : wordFraction(m[0].split(' for each')[0].split(' per ')[0]);
+    if (!frac2) continue;
+    var ageMo = ageAfter(m.index + m[0].length);
+    segments.push({
+      group: groupAt(m.index), subsidized: false,
+      factor: { kind: m[5] === 'month' ? 'fractionPerMonth' : 'fractionPerYear', numerator: frac2.numerator, denominator: frac2.denominator },
+      period: ageMo !== null ? { type: 'beforeAge', age: ageMo } : { type: 'beforeNRD' },
+      conditions: conditionPhrases(sentenceAt(m.index)),
+    });
+  }
+  // "one-third of one percent for each month" (and "1/3% of 1 percent
+  // for each month"): a fraction OF one percent, kept exact — never
+  // rounded to 0.33%/mo, and never given a hardcoded age (the old
+  // value said "before 62" with no age in the source).
+  if (!segments.some(function (s) { return s.factor.kind === 'fractionOfPercentPerMonth'; }) && /(?:one-third of one percent|1\/3\s*(?:%|percent)\s*(?:of\s+1\s*percent\s*)?for each month)/i.test(t)) {
+    var thirdIdx = low.search(/(?:one-third of one percent|1\/3\s*(?:%|percent)\s*(?:of\s+1\s*percent\s*)?for each month)/i);
+    var ageM = low.match(/(?:precedes|preceding|before|prior to)(?: (?:the )?age(?: of)?)?\s*(\d+|sixty-two|sixty-five|sixty)/);
+    segments.push({
+      group: groupAt(thirdIdx < 0 ? 0 : thirdIdx), subsidized: false,
+      factor: { kind: 'fractionOfPercentPerMonth', numerator: 1, denominator: 3, basePercent: 1 },
+      period: ageM ? { type: 'beforeAge', age: numWord(ageM[1]) } : { type: 'beforeNRD' },
+      conditions: conditionPhrases(sentenceAt(thirdIdx < 0 ? 0 : thirdIdx)),
+    });
+  }
+  if (!segments.some(function (s) { return s.factor.kind === 'actuarial'; }) && /reduced actuarially|actuarial reduction/i.test(t)) {
+    var perMo = /for each month/i.test(t);
+    segments.push({
+      group: group, subsidized: false,
+      factor: { kind: 'actuarial' },
+      period: perMo ? { type: 'perMonthBeforeNRD' } : { type: 'beforeNRD' },
+      conditions: conditionPhrases(t),
+    });
+  }
+  // Unreduced / subsidized — one segment PER sentence that states it,
+  // alongside any reduction segments for other groups. The old code
+  // only fired when no reduction existed at all, so "Hourly:
+  // unreduced; Salaried: reduced" lost the Hourly half.
+  if (/early retirement/i.test(low)) {
+    sentBounds.forEach(function (sb) {
+      if (!/\bunreduced\b|without reduction|subsidized/i.test(sb.text)) return;
+      if (!/retire|early|age \d|years? of (?:credited |vesting |benefit )?service/i.test(sb.text)) return;
+      var g = groupIn(sb.text);
+      if (segments.some(function (s) { return s.subsidized && s.group === g; })) return;
+      var atAge = sb.text.match(/at age\s+(\d+|sixty|fifty-five)/i);
+      segments.push({
+        group: g || group, subsidized: true,
+        factor: { kind: 'none', percent: 0 },
+        period: atAge ? { type: 'atAge', age: numWord(atAge[1]) } : { type: 'beforeNRD' },
+        conditions: conditionPhrases(sb.text),
+      });
+    });
+  }
+  return segments;
+}
+function reductionSegmentsValue(segments) {
+  return segments.map(function (s) {
+    var f = s.factor, core;
+    if (f.kind === 'fractionPerYear') core = f.numerator + '/' + f.denominator + ' per yr, ' + (s.period.type === 'firstYears' ? '1st ' : 'next ') + s.period.years + ' yrs';
+    else if (f.kind === 'fractionPerMonth') core = f.numerator + '/' + f.denominator + ' per mo';
+    else if (f.kind === 'percentPerMonth') core = f.percent + '%/mo before age ' + s.period.age;
+    else if (f.kind === 'percentPerYear') core = f.percent + '%/yr before age ' + s.period.age;
+    else if (f.kind === 'fractionOfPercentPerMonth') core = f.numerator + '/' + f.denominator + ' of 1%/mo' + (s.period.type === 'beforeAge' ? ' before age ' + s.period.age : ' before NRD');
+    else if (f.kind === 'actuarial') core = 'Actuarial reduction per mo before NRD';
+    else if (f.kind === 'none') core = 'Unreduced (subsidized)';
+    else core = 'Reduction per plan';
+    if (s.period && s.period.type === 'beforeAge' && (f.kind === 'fractionPerMonth' || f.kind === 'fractionPerYear')) core += ' before age ' + s.period.age;
+    if (s.group) core = s.group + ': ' + core;
+    return core;
+  }).join('; ');
+}
+
+// Defect 6 — average compensation. Keeps the averaging period, the
+// selection period, the consecutive-year requirement, the divisor,
+// exclusions, the less-than-period rule (rules §D: what happens when
+// a participant has fewer than the standard years) and the
+// partial-year rule (annualization). Returns null when the text
+// states no averaging period and no divisor.
+function parseAverageCompensation(text) {
+  var t = flat(String(text || ''));
+  var low = t.toLowerCase();
+  var averagingYears = null;
+  var am = low.match(/highest\s+(\d+|five|three|ten)\s*(?:\(\s*\d+\s*\))?\s+consecutive/);
+  if (am) averagingYears = numWord(am[1]);
+  if (averagingYears === null) {
+    am = low.match(/(\d+|five|three|ten)\s*(?:\(\s*\d+\s*\))?\s+consecutive(?:\s+plan)?\s+years?/);
+    if (am) averagingYears = numWord(am[1]);
+  }
+  var consecutive = /\bconsecutive\b/.test(low);
+  var selectionYears = null;
+  var sm = low.match(/(?:in|within|during|out of)\s+the\s+(?:last|preceding)\s+(\d+|ten|five)\s*(?:\(\s*\d+\s*\))?\s+(?:plan\s+)?years?/);
+  if (sm) selectionYears = numWord(sm[1]);
+  var divisor = null;
+  // "divided by twelve (12)" (Blond §1.10) and "by sixty (60)"
+  // (St. Rose §2(e): "... during any five (5) consecutive Plan Years
+  // in which Compensation was highest by sixty (60)"). The divisor
+  // must be followed by a terminator, so "by five (5) consecutive
+  // Plan Years" (an averaging period, not a divisor) never matches.
+  var dm = low.match(/(?:divided by|by)\s+(twelve|sixty|five|ten|thirty-six|twenty-four|forty-eight|\d+)\s*(?:\(\s*\d+\s*\))?\s*(?:\.|;|,|$)/);
+  if (dm) divisor = numWord(dm[1]);
+  if (divisor === null) {
+    // Number-word divisor with parenthetical digits ("by thirty-six
+    // (36)."): the word alone is not in the list above, but the
+    // parenthetical digits are authoritative.
+    var pd = low.match(/by\s+[a-z]+(?:-[a-z]+)?\s*\(\s*(\d+)\s*\)\s*(?:\.|;|,|$)/);
+    if (pd) divisor = parseInt(pd[1], 10);
+  }
+  var exclusions = [];
+  var em = low.match(/(?:excluding|excludes?|shall not include|does not include)\s+([a-z][a-z, ]{2,80}?)(?:\.|;| and (?:any|all)|$)/);
+  if (em) {
+    em[1].split(/,|\band\b/).forEach(function (x) {
+      x = x.trim().replace(/\s+/g, ' ');
+      if (x && exclusions.indexOf(x) < 0) exclusions.push(x);
+    });
+  }
+  var lessThanPeriodRule = null;
+  var lm = t.match(/if (?:a participant has )?(?:completed )?less than\s+(?:\d+|five)\s*(?:\(\s*\d+\s*\))?\s+years?[^.]{0,160}/i);
+  if (lm) lessThanPeriodRule = lm[0].replace(/\s+/g, ' ').trim();
+  var partialYearRule = null;
+  if (/partial(?:\s+plan)?\s+year[^.]{0,90}?annualiz/i.test(t) || /annualiz[^.]{0,60}?partial(?:\s+plan)?\s+year/i.test(t)) partialYearRule = 'partial yr annualized';
+  var compBase = /average monthly compensation/i.test(t) ? 'avgMonthlyComp'
+    : (/average annual compensation/i.test(t) ? 'avgAnnualComp' : null);
+  if (averagingYears === null && divisor === null) return null;
+  return {
+    averagingYears: averagingYears, selectionYears: selectionYears,
+    consecutive: consecutive, divisor: divisor, exclusions: exclusions,
+    lessThanPeriodRule: lessThanPeriodRule, partialYearRule: partialYearRule,
+    compensationBase: compBase, conditions: conditionPhrases(t),
+  };
+}
+function averageCompensationValue(p) {
+  var v;
+  if (p.averagingYears !== null && p.divisor !== null) {
+    v = 'Avg monthly: highest ' + p.averagingYears + ' consecutive yrs / ' + p.divisor;
+  } else if (p.averagingYears !== null && p.selectionYears !== null) {
+    v = 'Avg, highest ' + p.averagingYears + ' consecutive yrs in last ' + p.selectionYears + ' yrs';
+  } else if (p.averagingYears !== null) {
+    v = 'Avg, highest ' + p.averagingYears + ' consecutive yrs';
+  } else {
+    v = 'Avg monthly: avg annual comp / ' + p.divisor;
+  }
+  if (p.exclusions.length) v += '; excl. ' + p.exclusions.join(', ');
+  if (p.lessThanPeriodRule) v += '; <std yrs: ' + p.lessThanPeriodRule.replace(/^if /i, '');
+  if (p.partialYearRule) v += '; ' + p.partialYearRule;
+  return v;
+}
+
+// QJSA survivor percentage, read ONLY when the source states it for
+// the survivor benefit: "a survivor annuity ... equal to fifty
+// percent (50%)" (St. Rose §2.1(e), Blond §1.48 Automatic QJSA) or
+// "50 percent survivor annuity". A bare "Qualified Joint and Survivor
+// Annuity" with no percentage returns null — no percentage is ever
+// defaulted. Returns the percent as a number, or null.
+function qjsaPercent(text) {
+  var t = String(text || '');
+  var m = t.match(/survivor (?:benefit|annuity)[^.]{0,140}?(?:equal to\s+)?(\d+|fifty|seventy-five|one hundred)\s*(?:%|percent)/i);
+  if (m) return numWord(m[1]);
+  m = t.match(/(\d+|fifty|seventy-five|one hundred)\s*(?:%|percent)\s+survivor/i);
+  if (m) return numWord(m[1]);
+  return null;
+}
+
+// Defect 7 — QPSA. The percentage is read ONLY when the source states
+// it for the QPSA itself (DBAB ch. 21, Q 21:83: the QPSA is the
+// survivor annuity the spouse would have received; rules §J). It is
+// NEVER copied from the normal married form (QJSA, Q 21:62) — a QJSA
+// survivor percentage in the same document is a different provision.
+// A pre-retirement lump-sum death benefit is a separate benefit in
+// the same section, not a QPSA percentage.
+function parseQpsa(text) {
+  var t = flat(String(text || ''));
+  var low = t.toLowerCase();
+  if (!/qpsa|qualified pre-retirement survivor annuity/i.test(t)) return null;
+  var percent = null;
+  // Parenthetical digit percent ("fifty percent (50%) of the
+  // Participant's Accrued Benefit"): the digits sit in parens after the
+  // word percent, so the plain digits-before-percent pattern misses it.
+  var pm = t.match(/\(\s*(\d+(?:\.\d+)?)\s*%\s*\)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i);
+  if (pm) percent = parseFloat(pm[1]);
+  else {
+    pm = t.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i);
+    if (pm) percent = parseFloat(pm[1]);
+    else {
+      pm = t.match(/(?:equal to|amount equal to)\s+(\d+(?:\.\d+)?)\s*(?:%|percent)/i);
+      if (pm) percent = parseFloat(pm[1]);
+    }
+  }
+  var lumpSum = null;
+  // Only a lump-sum DEATH benefit counts here ("lump sum death
+  // benefit", or a lump sum stated as the death benefit with an
+  // amount). A spouse's election to take the QPSA itself as a lump
+  // sum is a form election, not a separate death benefit.
+  if (/lump sum death benefit/i.test(t)) {
+    var lm = t.match(/\$\s*[\d,]+(?:\.\d{2})?/);
+    lumpSum = { stated: true, amount: lm ? lm[0] : null };
+  }
+  return {
+    percent: percent, percentStated: percent !== null,
+    spouse: /spouse/i.test(t), lumpSum: lumpSum,
+    conditions: conditionPhrases(t),
+  };
+}
+function qpsaValue(p) {
+  var v = 'QPSA for spouse';
+  v += p.percentStated ? '; ' + p.percent + '% accrued benefit' : '; % not stated in plan';
+  if (p.lumpSum) v += '; lump-sum death benefit' + (p.lumpSum.amount ? ' ' + p.lumpSum.amount : '');
+  return v;
+}
+
+// Defect 8 — employee contributions. Distinguishes employer
+// contributions (never an employee contribution), mandatory employee
+// contributions and voluntary employee contributions (rules §§M/N:
+// complete even if discontinued — a discontinued contribution is a
+// provision with a rate, a discontinuance date and balances that
+// remain, not an N/A). "Mandatory Participant Contributions" and
+// "Voluntary Contributions by Participants" are the same provisions
+// under their plan names. Returns null when the sentence is not
+// about employee contributions at all.
+function parseEmployeeContributions(text, kind) {
+  var t = flat(String(text || ''));
+  var low = t.toLowerCase();
+  var term = kind === 'mandatory'
+    ? /mandatory (employee |participant )?contributions?/i
+    : /voluntary (employee |participant )?contributions?/i;
+  if (!term.test(t)) return null;
+  // An employer-contribution sentence that merely sits next to the
+  // words ("benefits derived from Employer contributions ... failure
+  // to make mandatory employee contributions") is about the employee
+  // contribution — the term above is the gate, not the word
+  // "employer". A sentence with ONLY employer contributions never
+  // reaches here (no mandatory/voluntary term).
+  var rate = null;
+  var rm = low.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:average\s+)?compensation/);
+  if (rm) rate = parseFloat(rm[1]);
+  var discontinued = /(discontinued|ceased|terminated|eliminated|no longer required|shall cease)/i.test(t);
+  var discontinuedDate = discontinued ? parseDate(t) : null;
+  var remainsAtDopt = /remain|still (?:held|in the plan)|retained|balances? (?:remain|are held)/i.test(t);
+  var neverRequired = kind === 'mandatory'
+    ? /no contributions are required|no mandatory (employee |participant )?contributions?/i.test(t)
+    : /does not allow voluntary|no voluntary (employee |participant )?contributions?/i.test(t);
+  return {
+    kind: kind, rate: rate, discontinued: discontinued,
+    discontinuedDate: discontinuedDate, remainsAtDopt: remainsAtDopt,
+    neverRequired: neverRequired, refund: /refund|withdraw/i.test(t),
+    interest: /interest/i.test(t), conditions: conditionPhrases(t),
+  };
+}
+function employeeContributionsValue(p) {
+  var label = p.kind === 'mandatory' ? 'Mandatory EEC' : 'Voluntary EEC';
+  if (p.neverRequired) return p.kind === 'mandatory' ? 'N/A' : 'No voluntary EEC';
+  var v = p.rate !== null ? label + ' ' + p.rate + '% of comp' : label + ' per plan';
+  if (p.discontinued) v += '; discontinued' + (p.discontinuedDate ? ' ' + p.discontinuedDate : '');
+  if (p.remainsAtDopt) v += '; contributions remain';
+  return v;
+}
+
+// Defect 5 — vesting schedule as structured data: the table rows
+// (years -> percent) behind the STE value, so the schedule is data,
+// not prose. Returns [{years, percent}] for the operative table or
+// null when the text holds no vesting table.
+function vestingScheduleRows(text) {
+  var tables = vestingTablesIn(text);
+  if (tables.length) return tables[tables.length - 1].map(function (r) { return { years: r[0], percent: r[1] }; });
+  var prose = vestingProseSchedule(text);
+  return prose && prose.length >= 2 ? prose : null;
+}
+// A vesting schedule written as prose, not a table ("0 percent vested
+// with less than 3 years of Vesting Service, 20 percent vested with
+// 3 years ..., 100 percent vested with 7 or more years"). "Less than
+// N years" is the row for the N-year threshold (the table convention:
+// "Less than 4 | 0%" is the row [4, 0]). Returns rows or null.
+function vestingProseSchedule(text) {
+  var t = flat(String(text || ''));
+  var re = /(\d+)\s*(?:%|percent)\s+vested\s+with\s+(?:less than\s+)?(\d+|three|four|five|six|seven|ten)\s*(?:\(\s*\d+\s*\))?\s*(?:or more\s+)?years?/gi;
+  var rows = [], m;
+  while ((m = re.exec(t)) !== null) {
+    var row = { years: numWord(m[2]), percent: parseInt(m[1], 10) };
+    if (rows.length && rows[rows.length - 1].years === row.years && rows[rows.length - 1].percent === row.percent) continue;
+    rows.push(row);
+  }
+  if (rows.length < 2) return null;
+  if (rows[0].percent !== 0 || rows[rows.length - 1].percent !== 100) return null;
+  return rows;
 }
 
 // --- the rules ------------------------------------------------------------
@@ -445,44 +1062,66 @@ var RULES = [
     }
     return null;
   } },
-  // 6 Normal retirement age/service
+  // 6 Normal retirement age/service — defect 1: preserve ALL conditions.
+  // "later of age 65 or fifth anniversary of participation" is an
+  // alternatives structure (basis + alternatives), never a bare age:
+  // the alternatives parser keeps the basis and every alternative, and
+  // the full operative sentence is stored as operativeText. A
+  // conjunctive "age 65 and 5 years of service" is not alternatives
+  // (no "or" / "later of" marker) and reads as before.
   { field: 'normalRetirementAgeService', test: function (s) {
     if (!/normal retirement (age|date)|normal retirement benefit/i.test(s.lower)) return null;
     if (/early|deferred|disability|reduced|reduction|commences prior/i.test(s.lower)) return null;
-    // A payment-timing floor ("no payment shall be made prior to the later
-    // of his Normal Retirement Age or Age sixty (60)", Blond §6.09) is not
-    // the Normal Retirement Age.
-    if (/no payment shall be made/i.test(s.lower)) return null;
+    // A payment-timing sentence is not the Normal Retirement Age:
+    // "no payment shall be made ... prior to the later of his Normal
+    // Retirement Age or Age sixty (60)" (Blond §6.09), "Payment of
+    // benefits ... shall commence ... no later than ... the Plan Year
+    // in which the Participant attains his Normal Retirement Age"
+    // (Blond §6.09(a)), "benefit payments will begin not later than
+    // the sixtieth (60) day after the latest of ..." (St. Rose §7.2(g)).
+    // These sentences state WHEN payment starts, not what the age is.
+    if (/no payment shall be made|benefit payments (will|shall) begin|payments? (will|shall) begin|payment of benefits/i.test(s.lower)) return null;
+    // A top-heavy minimum sentence ("The minimum Pension for a
+    // Participant terminating employment at or after age sixty-five
+    // (65) ... payable at his Normal Retirement Date", St. Rose
+    // §6.2(b)) states a minimum-benefit age, not the Normal
+    // Retirement Age — unless it is itself the definition.
+    if (/top-heavy/i.test(s.sectionText) && !/shall mean|\bmeans\b/i.test(s.lower)) return null;
+    var alt = parseRetirementAlternatives(s.text);
+    if (alt) {
+      return { value: retirementAlternativesValue(alt), structured: { basis: alt.basis, alternatives: alt.alternatives, conditions: conditionPhrases(s.text) } };
+    }
     var v = ageServiceValue(s);
     if (v) {
-      // "Normal Retirement Date (or Age): the sixty-fifth (65) birthday or
-      // the tenth (10) anniversary of participation in the Plan, if later."
-      if (/tenth.*anniversary of participation/i.test(s.lower)) v += '; or 10th yr participation, if later';
+      // A bare age is a one-alternative structure, not a bare number:
+      // the pipeline's NRA contract is {basis, alternatives,
+      // conditions}. A conjunctive "Age 65; 5 yrs service" is not
+      // alternatives (age AND service), so it keeps no structured
+      // reading rather than a wrong one.
+      var vm = v.match(/^Age (\d+)$/);
+      if (vm) return { value: v, structured: { basis: 'age', alternatives: [{ kind: 'age', value: parseInt(vm[1], 10), age: parseInt(vm[1], 10) }], conditions: conditionPhrases(s.text) } };
       return { value: v };
     }
     // Word-form age with no digits anywhere ("age sixty-five",
     // "Age sixty five", "age sixtyfive"): read the compound number,
     // never a constant.
     var wm = s.lower.match(/age\s+(?:of\s+)?(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]?(one|two|three|four|five|six|seven|eight|nine)\b/);
-    if (wm) return { value: 'Age ' + (numWord(wm[1]) + numWord(wm[2])) };
+    if (wm) { var wa = numWord(wm[1]) + numWord(wm[2]); return { value: 'Age ' + wa, structured: { basis: 'age', alternatives: [{ kind: 'age', value: wa, age: wa }], conditions: conditionPhrases(s.text) } }; }
     return null;
   } },
-  // 7 Normal retirement start date — direct forms:
-  // (a) the NRD DEFINITION: '"Normal Retirement Date" shall mean the
-  // first day of the month coincident with or next following a
-  // Participant's Normal Retirement Age' (Blond §1.38 — note
-  // "coincident", not "coinciding");
-  // (b) a commencement sentence: 'Payment ... shall commence as of the
-  // first day of the month coinciding with or next following the Normal
-  // Retirement Date' (St. Rose §4.1) or 'Pension payments will begin
-  // the first day of the month coinciding with or next following the
-  // Normal Retirement Date' (St. Rose §2(q)).
-  // The age is NOT a constant: it is read from the sentence when stated
-  // there, else left as "NRA" for the post-pass to fill from item 6 /
-  // the NRD definition in the same document. A plan with NRA 62 must
-  // read 62, never 65. Commencement "on the Normal Retirement Date"
-  // with no first-day phrase is NOT a direct hit — the post-pass infers
-  // it, flagged, so a direct value and an inferred value never collide
+  // 7 Normal retirement start date — defect 2: the wording class is
+  // preserved, not collapsed. "coincident with", "next following" and
+  // "coincident with or next following" are three different provisions:
+  // the value keeps the class verbatim ("1st day of month coincident
+  // with or next following age 65") and `structured` carries the
+  // classified wording (`wordingClass`) + the phrase as written.
+  // Direct forms: (a) the NRD DEFINITION and (b) a commencement
+  // sentence with a first-day rule. The age is NOT a constant: it is
+  // read from the sentence when stated there, else left as "NRA" for
+  // the post-pass to fill from item 6 / the NRD definition in the same
+  // document. Commencement "on the Normal Retirement Date" with no
+  // first-day phrase is NOT a direct hit — the post-pass infers it,
+  // flagged, so a direct value and an inferred value never collide
   // into a false ambiguity.
   { field: 'normalRetirementStartDate', test: function (s) {
     if (!/normal retirement/i.test(s.lower)) return null;
@@ -500,7 +1139,10 @@ var RULES = [
     if (!kind) return null;
     var age = ageNumberFromValue(ageServiceValue(s));
     var ref = age !== null ? 'age ' + age : 'NRA';
-    return { value: kind === 'coincident' ? '1st day of month coincident with ' + ref : '1st day of month after ' + ref };
+    var wording = kind.cls === 'coincident' ? '1st day of month coincident with '
+      : (kind.cls === 'nextFollowing' ? '1st day of month next following '
+        : '1st day of month coincident with or next following ');
+    return { value: wording + ref, structured: { wordingClass: kind.cls, wording: kind.phrase } };
   } },
   // 8 Early unreduced
   { field: 'earlyUnreducedAgeService', test: function (s) {
@@ -521,35 +1163,33 @@ var RULES = [
     if (v) return { value: v };
     return null;
   } },
-  // 10 Early start date — same treatment as item 7: the Early
-  // Retirement Date definition ('"Early Retirement Date" shall mean the
-  // first day of the month coincident with or next following ...') and
-  // early-retirement commencement sentences with a first-day rule
-  // (Blond §5.02: 'Payment of the Early Retirement Benefit shall
-  // commence as of the first day of the calendar month coincident with
-  // or next following ...'). The established value keeps the "early
-  // retirement" wording — the start is the first day of the month after
-  // the participant retires early, not automatically at the early
-  // retirement age — so no age is baked in here. Commencement "on the
-  // Early Retirement Date" with no first-day phrase is inferred by the
+  // 10 Early start date — same treatment as item 7 (defect 2): the
+  // wording class is preserved verbatim + classified, never collapsed
+  // to "after". The ERD definition ('"Early Retirement Date" shall
+  // mean the first day of the month coincident with or next following
+  // ...') and early-retirement commencement sentences with a first-day
+  // rule (Blond §5.02) are direct hits. Commencement "on the Early
+  // Retirement Date" with no first-day phrase is inferred by the
   // post-pass, flagged, with the age from item 9 when evidenced.
   { field: 'earlyRetirementStartDate', test: function (s) {
     if (!/early retirement/i.test(s.lower) && !/early retirement/i.test(s.sectionText)) return null;
     var kind = firstDayRuleKind(s.text);
     if (!kind) return null;
-    return { value: kind === 'coincident' ? '1st day of month coincident with early retirement' : '1st day of month after early retirement' };
+    var wording = kind.cls === 'coincident' ? '1st day of month coincident with early retirement'
+      : (kind.cls === 'nextFollowing' ? '1st day of month next following early retirement'
+        : '1st day of month coincident with or next following early retirement');
+    return { value: wording, structured: { wordingClass: kind.cls, wording: kind.phrase } };
   } },
-  // 11/12 Deferred vested
+  // 11/12 Deferred vested — the age is never a constant: a
+  // years-only reading ("5 yrs service", §6.2(c)) gets its age from
+  // the plan's Normal Retirement Age in the post-pass (exactly one
+  // evidenced age), never from a hardcoded 65. A deferred-vested
+  // sentence with no readable age or service is not a value.
   { field: 'deferredVestedNormalAgeService', test: function (s) {
     if (!/deferred vested/i.test(s.lower)) return null;
     var v = ageServiceValue(s);
-    if (v) {
-      // A years-only reading ("5 yrs service", §6.2(c)) is the service
-      // half of the same rule: the pension still commences at NRD (65).
-      if (v.indexOf('Age') < 0) v = 'Age 65; ' + v;
-      return { value: v };
-    }
-    return { value: 'Age 65' };
+    if (v) return { value: v };
+    return null;
   } },
   { field: 'deferredVestedEarlyAgeService', test: function (s) {
     if (!/deferred vested/i.test(s.lower)) return null;
@@ -595,20 +1235,49 @@ var RULES = [
     if (yrs !== null) v += '; ' + yrs + ' yrs service';
     return { value: v };
   } },
-  // 15 Eligibility/participation service
+  // 15 Eligibility/participation service — defect 5: the service KIND
+  // is the section as well as the sentence. A vesting-service sentence
+  // that merely mentions "Eligibility Service" ("Vesting Service shall
+  // be credited on the same basis as Eligibility Service") is a
+  // vesting-service sentence, not an eligibility-service rule — so the
+  // rule fires on a sentence about eligibility/participation service
+  // OR in a section headed for it, and the structured reading labels
+  // the kind. The hours value is the same either way; the citation
+  // and the kind are what change.
   { field: 'eligibilityParticipationService', test: function (s) {
-    if (!/eligibility|participation/i.test(s.lower)) return null;
+    // sectionText is the whole heading LINE, which often carries the
+    // first sentence too ("Section 4.2 Vesting Service. Vesting
+    // Service shall be credited on the same basis as Eligibility
+    // Service ...") — testing it for "eligibility service" let a
+    // vesting-service sentence pass as the eligibility rule. Use the
+    // heading title only (up to the first sentence boundary).
+    var headingTitle = String(s.sectionText || '').split(/(?<=[.!?])\s+/)[0] || '';
+    var aboutEligibility = /eligibility|participation/i.test(s.lower) || /eligibility|participation/i.test(headingTitle);
+    if (!aboutEligibility) return null;
     if (!/hours? of service|year of service/i.test(s.lower)) return null;
+    // A sentence whose subject is vesting service ("Vesting Service
+    // shall be credited ...") is not the eligibility-service rule,
+    // even when it names Eligibility Service as its basis — unless
+    // the section itself is headed for eligibility service (then the
+    // same hours rule governs both kinds).
+    if (/^vesting service/i.test(s.lower.trim()) && !/eligibility service/i.test(headingTitle)) return null;
     var h = hoursValue(s);
-    return h ? { value: h } : null;
+    return h ? { value: h, structured: { serviceKind: 'eligibility', basis: 'hours', hoursThreshold: parseInt(h.replace(/,/g, ''), 10) || null } } : null;
   } },
-  // 16 Vesting service
+  // 16 Vesting service — defect 5: labelled with its kind, and a
+  // vesting-service sentence is never read as benefit service or
+  // eligibility service elsewhere (the other two rules require their
+  // own subject terms).
   { field: 'vestingService', test: function (s) {
     if (!/vesting service/i.test(s.lower)) return null;
+    // A schedule sentence ("20 percent vested with 3 years of Vesting
+    // Service") states the vested percentage by years — it is read by
+    // the schedule rule, not as the service-crediting rule.
+    if (/\d+\s*(?:%|percent)\s+vested with/i.test(s.lower)) return null;
     var h = hoursValue(s);
-    if (h) return { value: h };
+    if (h) return { value: h, structured: { serviceKind: 'vesting', basis: 'hours', hoursThreshold: parseInt(h.replace(/,/g, ''), 10) || null } };
     var m = s.lower.match(/(\d+|five|ten)\s+years? of vesting service/);
-    if (m) return { value: numWord(m[1]) + ' yrs vesting svc' };
+    if (m) return { value: numWord(m[1]) + ' yrs vesting svc', structured: { serviceKind: 'vesting', basis: 'years', years: numWord(m[1]) } };
     return null;
   } },
   // 16b Vesting service — "Vested Percentage, based on completed years of
@@ -619,19 +1288,22 @@ var RULES = [
     }
     return null;
   } },
-  // 17 Benefit service
+  // 17 Benefit service — defect 5: labelled with its kind. A
+  // benefit-service sentence is never read as vesting service (rule
+  // 16 requires the words "vesting service") or as eligibility
+  // service (rule 15 requires an eligibility/participation subject).
   { field: 'benefitService', test: function (s) {
     // St. Rose §3.2(b): Service accrues "in completed years and months
     // with any fractional part of a month rounded to the next higher
     // whole month".
     if (/completed years and months/i.test(s.lower) && /accrue service|service for all periods/i.test(s.lower)) {
-      return { value: 'Yrs + completed mos; fractions rounded up' };
+      return { value: 'Yrs + completed mos; fractions rounded up', structured: { serviceKind: 'benefit', basis: 'completedYearsMonths' } };
     }
     if (!/benefit service|credited service/i.test(s.lower)) return null;
     if (/years and (completed )?months|years and fractions/i.test(s.lower)) {
-      return { value: 'Yrs + fractions, as participant' };
+      return { value: 'Yrs + fractions, as participant', structured: { serviceKind: 'benefit', basis: 'yearsFractions' } };
     }
-    if (/based on hours/i.test(s.lower)) { var h = hoursValue(s); return h ? { value: h } : null; }
+    if (/based on hours/i.test(s.lower)) { var h = hoursValue(s); return h ? { value: h, structured: { serviceKind: 'benefit', basis: 'hours', hoursThreshold: parseInt(h.replace(/,/g, ''), 10) || null } } : null; }
     return null;
   } },
   // 18 Other service
@@ -640,36 +1312,42 @@ var RULES = [
     if (/years? of participation/i.test(s.lower)) return { value: 'Years of Participation' };
     return null;
   } },
-  // 19 Accrued benefit formula — % form
+  // 19 Accrued benefit formula — defect 3: the COMPLETE formula.
+  // parseBenefitFormula reads every percent tier (including tiered
+  // covered-compensation formulas), the compensation base, the service
+  // multiplier, service caps, divisors, the SSF vs accrual-factor
+  // distinction, and the PIA offset — as structured data, with the
+  // full operative text kept. The unit-benefit table form and the
+  // compromise shape stay as fallbacks.
   { field: 'accruedBenefitFormula', test: function (s, ctx) {
-    var m = s.lower.match(/(\d+(?:\.\d+)?|one(?: and one-half)?)\s*(?:%|percent)\s+of\s+(?:average\s+)?(?:monthly\s+)?compensation\s+multiplied by\s+(?:years? of\s+)?(?:benefit\s+)?service/i);
-    if (m) {
-      var pct = numWord(m[1]);
-      var max = s.lower.match(/up to\s+(\d+|thirty)\s+years?/);
-      return { value: pct + '% × avg comp × benefit svc' + (max ? '; max ' + numWord(max[1]) + ' yrs' : '') };
-    }
+    var p = parseBenefitFormula(s.text);
+    if (p) return { value: benefitFormulaValue(p), structured: p };
     // unit-benefit table form (Blond): "Unit Benefit ... $42.00" per period
     if (/unit benefit/i.test(s.lower)) {
       var dollars = (s.text.match(/\$\s*[\d,]+(?:\.\d{2})?/g) || []);
-      if (dollars.length) return { value: 'Unit benefit ' + dollars[0] + ' per yr credited svc (table)' };
+      if (dollars.length) return { value: 'Unit benefit ' + dollars[0] + ' per yr credited svc (table)', structured: { form: 'unitBenefit', unitBenefit: parseFloat(dollars[0].replace(/[$,]/g, '')) } };
     }
     // compromise shape: #Value percent of average compensation
     if (ctx.nlp) {
       var cm = compMatch(ctx.nlp, s.text, '#Value percent of average compensation');
       if (cm) {
-        var p = firstNumber(cm);
-        if (p !== null) return { value: p + '% × avg comp × benefit svc' };
+        var p2 = firstNumber(cm);
+        if (p2 !== null) return { value: p2 + '% × avg comp × benefit svc', structured: { tiers: [{ percent: p2, compensationBase: 'avgComp', qualifier: null }], service: { kind: 'benefit', basis: 'multipliedBy' }, serviceMaxYears: null, divisor: null, ssf: null, accrualFactor: null, piaOffset: null, conditions: [] } };
       }
     }
     return null;
   } },
-  // 20 Accrual factor
+  // 20 Accrual factor — defect 3: an accrual factor is not a short
+  // service factor. A sentence about the short service factor never
+  // reads as the accrual factor, and the formula percent-per-year is
+  // the accrual factor only when the formula states it.
   { field: 'accrualFactor', test: function (s) {
     if (!/accrual factor|accrued benefit/i.test(s.lower)) return null;
+    if (/short service factor/i.test(s.lower)) return null;
     var m = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+per year/i);
-    if (m) return { value: m[1] + '% per yr benefit svc' };
+    if (m) return { value: m[1] + '% per yr benefit svc', structured: { percent: parseFloat(m[1]), perYear: true } };
     m = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:average\s+)?(?:monthly\s+)?compensation/);
-    if (m) return { value: m[1] + '% per yr benefit svc' };
+    if (m) return { value: m[1] + '% per yr benefit svc', structured: { percent: parseFloat(m[1]), perYear: true } };
     return null;
   } },
   // 20b Accrual factor — the benefit-formula sentence itself ("1% of Average
@@ -677,12 +1355,26 @@ var RULES = [
   // the percent in the formula IS the accrual factor.
   { field: 'accrualFactor', test: function (s) {
     if (!/normal retirement pension|amount of benefit|retirement benefit/i.test(s.sectionText)) return null;
-    var m = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:average\s+)?(?:monthly\s+)?compensation\s+multiplied by\s+(?:years? of\s+)?(?:benefit\s+)?service/i);
-    if (m) return { value: numWord(m[1]) + '% per yr benefit svc' };
+    if (/short service factor/i.test(s.lower)) return null;
+    var m = s.lower.match(/(?:\(\s*)?(\d+(?:\.\d+)?)\s*(?:%|percent)\)?\s+of\s+(?:his\s+|her\s+|the\s+)?(?:average\s+)?(?:monthly\s+)?compensation\s+multiplied by\s+(?:his\s+|her\s+|the\s+)?(?:years? of\s+)?(?:benefit\s+)?service/i);
+    if (m) return { value: numWord(m[1]) + '% per yr benefit svc', structured: { percent: numWord(m[1]), perYear: true } };
     return null;
   } },
-  // 21 Short service factor
+  // 21 Short service factor — defect 3: the SSF is its own factor, not
+  // the accrual factor and not the 415 maximum-pension fraction. An
+  // explicit "short service factor" term with a stated fraction reads
+  // as the SSF ("SSF: svc-at-NRD/20"); the §6.1 maximum-pension
+  // fraction ("fewer than ten (10) years ... denominator is ten
+  // (10)") keeps its existing pro-rata reading.
   { field: 'shortServiceFactor', test: function (s) {
+    var ssfTerm = /short service factor/i.test(s.lower);
+    if (ssfTerm) {
+      var dm = s.lower.match(/divided by\s+(\d+|twenty|thirty)/) || s.lower.match(/denominator (?:is|=)\s+(\d+|twenty|thirty)/);
+      if (dm) return { value: 'SSF: svc-at-NRD/' + numWord(dm[1]), structured: { kind: 'ssf', numerator: 'serviceAtNRD', denominator: numWord(dm[1]) } };
+      // Bare term only (e.g. a section heading with no fraction):
+      // not evidence of the factor. Never write "SSF per plan".
+      return null;
+    }
     // St. Rose §6.1: "a fraction, of which the numerator is his Service
     // and the denominator is ten (10)" — preceded by "less than ten (10)
     // years of Service" in the same sentence.
@@ -713,31 +1405,22 @@ var RULES = [
     if (m) return { value: 'Base pay; excl. ' + minimise(m[1]) };
     return { value: 'Base pay' };
   } },
-  // 23 Average compensation
+  // 23 Average compensation — defect 6: parseAverageCompensation
+  // keeps the averaging period, the selection period, the
+  // consecutive-year requirement, the divisor, exclusions, the
+  // less-than-period rule and the partial-year rule (rules §D) as
+  // structured data, with the full operative text kept.
   { field: 'averageCompensation', test: function (s) {
     if (!/average (monthly )?compensation/i.test(s.lower)) return null;
-    var m = s.lower.match(/highest\s+(\d+|five)\s*(?:\(\d+\))?\s+consecutive(?:\s+plan)?\s+years?.{0,40}?(?:divided by|by)\s+(\d+|sixty)/);
-    if (m) return { value: 'Avg monthly: highest ' + numWord(m[1]) + ' consecutive yrs / ' + numWord(m[2]) };
-    // St. Rose order: "... during any five (5) consecutive Plan Years
-    // in which Compensation was highest by sixty (60)."
-    m = s.lower.match(/(\d+|five)\s*(?:\(\d+\))?\s+consecutive(?:\s+plan)?\s+years?[^.]{0,60}?highest[^.]{0,20}?by\s+(\d+|sixty)/);
-    if (m) return { value: 'Avg monthly: highest ' + numWord(m[1]) + ' consecutive yrs / ' + numWord(m[2]) };
-    m = s.lower.match(/average of the highest\s+(\d+|five)\s+consecutive years?.{0,40}?last\s+(\d+|ten)\s+years?/);
-    if (m) return { value: 'Avg, highest ' + numWord(m[1]) + ' consecutive yrs in last ' + numWord(m[2]) + ' yrs' };
-    m = s.lower.match(/highest\s+(\d+|five)\s+consecutive years?/);
-    if (m) return { value: 'Avg, highest ' + numWord(m[1]) + ' consecutive yrs' };
+    var p = parseAverageCompensation(s.text);
+    if (p) return { value: averageCompensationValue(p), structured: p };
     return null;
   } },
-  // 23 Average compensation — definition form (Blond §1.10: "Average
-  // Monthly Compensation shall mean Average Annual Compensation divided by
-  // twelve (12)"). The unit-benefit formula does not use average comp, but
-  // the plan defines it, so the definition is the R5 value.
-  { field: 'averageCompensation', test: function (s) {
-    if (!/average (monthly )?compensation/i.test(s.lower)) return null;
-    var m = s.lower.match(/average (monthly )?compensation[^.]{0,80}?divided by\s+(twelve|12|sixty|60)/);
-    if (m) return { value: 'Avg monthly: avg annual comp / ' + numWord(m[2]) };
-    return null;
-  } },
+  // (The definition form — Blond §1.10: "Average Monthly Compensation
+  // shall mean Average Annual Compensation divided by twelve (12)" —
+  // is the same parser: a divisor with no averaging period is a
+  // definition. The unit-benefit formula does not use average comp,
+  // but the plan defines it, so the definition is the R5 value.)
   { field: 'coveredCompensationIntegrated', test: function (s) {
     if (!/covered compensation/i.test(s.lower)) return null;
     var m = s.text.match(/\$\s*[\d,]+/);
@@ -852,11 +1535,27 @@ var RULES = [
     if (/normal form.*single/i.test(s.lower)) return { value: 'Single life annuity; monthly for life' };
     return null;
   } },
-  // 36 Normal married form
-  { field: 'normalMarriedForm', test: function (s) {
+  // 36 Normal married form — the survivor percentage is read ONLY
+  // when the plan states it (qjsaPercent). A bare "Qualified Joint
+  // and Survivor Annuity" with no percentage is not a 50% survivor
+  // annuity: no percentage is inferred, for the QJSA or (defect 7)
+  // for the QPSA. Waiver, election, notification, QDRO and required-
+  // distribution sentences that merely name the QJSA are not the
+  // form: only a sentence stating the survivor percentage, or the
+  // definition sentence when no sentence in the document states one,
+  // owns this field.
+  { field: 'normalMarriedForm', test: function (s, ctx) {
     if (/qualified joint and survivor annuity/i.test(s.lower)) {
-      var m = s.lower.match(/(\d+|fifty)\s*(?:%|percent)\s+survivor/);
-      return { value: 'Qualified joint + ' + (m ? numWord(m[1]) : 50) + '% survivor annuity' };
+      var pct = qjsaPercent(s.text);
+      if (pct !== null) return { value: 'Qualified joint + ' + pct + '% survivor annuity', structured: { survivorPercent: pct, form: 'QJSA' } };
+      if (!/shall mean|\bmeans\b/i.test(s.lower)) return null;
+      if (!/survivor/i.test(s.lower)) return null;
+      if (ctx && ctx.sentences) {
+        for (var i = 0; i < ctx.sentences.length; i++) {
+          if (qjsaPercent(ctx.sentences[i].text) !== null) return null;
+        }
+      }
+      return { value: 'Qualified joint + survivor annuity; % not stated', structured: { survivorPercent: null, form: 'QJSA' } };
     }
     return null;
   } },
@@ -869,16 +1568,14 @@ var RULES = [
     }
     return null;
   } },
-  // 38 Early retirement adjustment
+  // 38 Early retirement adjustment — defect 4: parseReductionSegments
+  // reads every reduction segment (exact fractions, periods, groups,
+  // subsidized) instead of one phrasing. 1/180 is kept as 1/180, never
+  // rounded and never confused with 1/120.
   { field: 'earlyRetirementAdjustment', test: function (s) {
     if (!/early retirement/i.test(s.lower) && !/reduced/i.test(s.lower) && !/early retirement/i.test(s.sectionText)) return null;
-    var m = s.lower.match(/one-fifteenth\s*(?:\(1\/15\))?\s+for each of the first\s+(\d+|five)\s*(?:\(\d+\))?\s+years? and one-thirtieth\s*(?:\(1\/30\))?\s+for each of the next\s+(\d+|five)\s*(?:\(\d+\))?\s+years?/);
-    if (m) return { value: '1/15 per yr, 1st ' + numWord(m[1]) + ' yrs; 1/30 per yr, next ' + numWord(m[2]) + ' yrs' };
-    m = s.lower.match(/reduced by\s+(?:one-third of )?one percent|1\/3\s*(?:%|percent)\s*(?:of\s+1\s*percent\s*)?for each month/i);
-    if (m) return { value: '1/3%/mo before 62' };
-    m = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+per year/i);
-    if (m && /early|reduc/i.test(s.lower)) return { value: m[1] + '%/yr before NRD' };
-    if (/reduced actuarially/i.test(s.lower)) return { value: 'Actuarial reduction per mo before NRD' };
+    var segs = parseReductionSegments(s.text);
+    if (segs.length) return { value: reductionSegmentsValue(segs), structured: { adjustments: segs } };
     return null;
   } },
   // 39 Late retirement adjustment
@@ -912,10 +1609,46 @@ var RULES = [
     }
     return null;
   } },
-  // 42 Pre-retirement death
-  { field: 'preRetirementDeathBenefit', test: function (s) {
+  // 42 Pre-retirement death — defect 7: the QPSA percentage is read
+  // ONLY when the source states it for the QPSA itself. The old rule
+  // wrote "50% accrued benefit" for every QPSA sentence — that 50%
+  // was the QJSA survivor percentage (St. Rose §5(e), Blond §1.48),
+  // not a QPSA percentage: both sample plans define the QPSA by
+  // reference to the QJSA the spouse would have received, and neither
+  // states a QPSA percentage of its own. A QPSA with no stated
+  // percentage reads "QPSA for spouse; % not stated in plan" — never
+  // the QJSA's number. A pre-retirement lump-sum death benefit is a
+  // separate benefit in the same section (rules §J), read as such.
+  { field: 'preRetirementDeathBenefit', test: function (s, ctx) {
     if (/qualified pre-retirement survivor annuity|qpsa/i.test(s.lower)) {
-      return { value: 'QPSA for spouse; 50% accrued benefit' };
+      var q = parseQpsa(s.text);
+      if (q && q.percentStated) return { value: qpsaValue(q), structured: q };
+      // No percentage in this sentence: claim "% not stated" only
+      // when no QPSA sentence in the document states one — a stated
+      // percentage elsewhere owns this field, and a "% not stated"
+      // reading is not a rival value.
+      if (ctx && ctx.sentences) {
+        for (var i = 0; i < ctx.sentences.length; i++) {
+          var oq = parseQpsa(ctx.sentences[i].text);
+          if (oq && oq.percentStated) return null;
+        }
+      }
+      return { value: 'QPSA for spouse; % not stated in plan', structured: { percent: null, percentStated: false, spouse: true, lumpSum: null, conditions: [] } };
+    }
+    // A pre-retirement lump-sum death benefit (rules §J: note BOTH the
+    // QPSA and the pre-retirement lump sum). It is not a QPSA and
+    // carries no QPSA percentage. Guards: pre-retirement only (a
+    // "dies after the commencement" benefit is post-retirement); not
+    // a Committee-directed cash-out of vested interest; and when the
+    // document also states a QPSA, the lump sum is read WITH it by
+    // the section block rule, not as a rival value here.
+    if (/pre-retirement.*death|death benefit/i.test(s.lower) && /spouse|beneficiary/i.test(s.lower) && /lump sum/i.test(s.lower)) {
+      if (/after the commencement|after retirement|post-retirement/i.test(s.lower)) return null;
+      if (/committee may direct|actuarial equivalent of the (entire )?vested/i.test(s.lower)) return null;
+      if (!/pre-retirement|dies before|before retirement|before (his|her|the) annuity starting date/i.test(s.lower)) return null;
+      if (ctx && ctx.sentences && ctx.sentences.some(function (x) { return /qualified pre-retirement survivor annuity|qpsa/i.test(x.lower); })) return null;
+      var lm = s.text.match(/\$\s*[\d,]+(?:\.\d{2})?/);
+      return { value: 'Pre-retirement lump-sum death benefit' + (lm ? ' ' + lm[0] : '') + ' for spouse', structured: { percent: null, percentStated: false, spouse: true, lumpSum: { stated: true, amount: lm ? lm[0] : null }, conditions: conditionPhrases(s.text) } };
     }
     // The generic branch must not fire on optional-form elections or
     // required-distribution sentences (§7.02/§7.04 in Blond), which mention
@@ -923,7 +1656,7 @@ var RULES = [
     // says "entire Vested Accrued Benefit", not "entire death benefit".
     if (/optional form|required distribution|entire/i.test(s.lower)) return null;
     if (/pre-retirement.*death|death benefit/i.test(s.lower) && /spouse/i.test(s.lower)) {
-      return { value: 'Pre-retirement death benefit for spouse' };
+      return { value: 'Pre-retirement death benefit for spouse', structured: { percent: null, percentStated: false, spouse: true, lumpSum: null, conditions: conditionPhrases(s.text) } };
     }
     return null;
   } },
@@ -955,6 +1688,14 @@ var RULES = [
     if (/100 percent vested after (five|ten)/i.test(s.lower)) {
       var y = s.lower.match(/100 percent vested after (five|ten)/)[1];
       return { value: numWord(y) + '-yr cliff: 0% <' + numWord(y) + ' yrs; 100% at ' + numWord(y) + ' yrs' };
+    }
+    // Prose graded schedule ("0 percent vested with less than 3 years
+    // ..., 20 percent vested with 3 years ..., 100 percent vested with
+    // 7 or more years") — structured rows, like the table form.
+    var prose = vestingProseSchedule(s.text);
+    if (prose) {
+      var v = vestingTableToValue(prose.map(function (r) { return [r.years, r.percent]; }));
+      if (v) return { value: v, structured: { kind: prose.length === 2 ? 'cliff' : 'graded', fullVestingYears: prose[prose.length - 1].years, schedule: prose } };
     }
     return null;
   } },
@@ -988,51 +1729,76 @@ var RULES = [
     }
     return null;
   } },
-  // 48-50 Mandatory EEC
+  // 48-50 Mandatory EEC — defect 8: mandatory, voluntary and employer
+  // contributions are three different things, and a discontinued
+  // contribution is still a provision (rules §§M/N: complete even if
+  // discontinued). "Mandatory Participant Contributions" is the same
+  // provision under its plan name. An employer-contribution sentence
+  // never reads as an employee contribution: the term gate requires
+  // "mandatory ... contributions" (employee or participant), and a
+  // bare "failure to make mandatory employee contributions" reference
+  // is not a provision (it needs a rate, a "shall contribute"
+  // statement, or a discontinuance).
   { field: 'mandatoryEECContributions', na: true, test: function (s) {
     // A question on an IRS form is not a plan provision.
     if (/\?/.test(s.text)) return null;
-    if (/no mandatory (employee )?contributions?/i.test(s.lower)) return { value: 'N/A' };
+    if (/no mandatory (employee |participant )?contributions?/i.test(s.lower)) return { value: 'N/A' };
     if (/no contributions are required/i.test(s.lower)) return { value: 'N/A' };
-    // A bare reference ("failure to make mandatory employee contributions")
-    // is not a provision: require a rate or a "shall contribute" statement.
-    if (/mandatory (employee )?contributions?/i.test(s.lower) && /(\d+(?:\.\d+)?\s*(?:%|percent)|shall contribute|are required)/i.test(s.lower)) {
-      var m = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:average\s+)?compensation/);
-      return { value: m ? 'Mandatory EEC ' + m[1] + '% of comp' : 'Mandatory EEC per plan' };
+    var p = parseEmployeeContributions(s.text, 'mandatory');
+    if (!p) return null;
+    if (p.neverRequired) return { value: 'N/A' };
+    // A rate, a "shall contribute" statement, or a discontinuance is
+    // a provision; a bare reference ("failure to make mandatory
+    // employee contributions") is not.
+    if (p.rate !== null || p.discontinued || /shall contribute|are required/i.test(s.lower)) {
+      return { value: employeeContributionsValue(p), structured: p };
     }
     return null;
   } },
   { field: 'mandatoryEECInterest', na: true, test: function (s) {
     // A question on an IRS form is not a plan provision.
     if (/\?/.test(s.text)) return null;
-    if (/no mandatory (employee )?contributions?/i.test(s.lower)) return { value: 'N/A' };
+    if (/no mandatory (employee |participant )?contributions?/i.test(s.lower)) return { value: 'N/A' };
     if (/no contributions are required/i.test(s.lower)) return { value: 'N/A' };
-    if (/mandatory (employee )?contributions?/i.test(s.lower) && /interest/i.test(s.lower)) {
-      return { value: 'Interest on EEC per plan' };
+    if (/mandatory (employee |participant )?contributions?/i.test(s.lower) && /interest/i.test(s.lower)) {
+      var im = s.lower.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)/);
+      return { value: im ? 'Interest on EEC ' + im[1] + '%' : 'Interest on EEC per plan', structured: { kind: 'mandatory', rate: im ? parseFloat(im[1]) : null, interest: true, discontinued: false, discontinuedDate: null, remainsAtDopt: false, neverRequired: false, refund: false, conditions: [] } };
     }
     return null;
   } },
   { field: 'mandatoryEECWithdrawn', na: true, test: function (s) {
     // A question on an IRS form is not a plan provision.
     if (/\?/.test(s.text)) return null;
-    if (/no mandatory (employee )?contributions?/i.test(s.lower)) return { value: 'N/A' };
+    if (/no mandatory (employee |participant )?contributions?/i.test(s.lower)) return { value: 'N/A' };
     if (/no contributions are required/i.test(s.lower)) return { value: 'N/A' };
     // A §416 nonforfeitability cross-reference ("shall not be forfeited
     // ... or a withdrawal of mandatory employee contributions", Blond
     // §20.05) is not a withdrawal provision.
     if (/nonforfeitab|shall not be forfeited/i.test(s.lower)) return null;
-    if (/mandatory (employee )?contributions?/i.test(s.lower) && /withdraw/i.test(s.lower)) {
-      return { value: 'EEC withdrawn: refund per plan' };
+    if (/mandatory (employee |participant )?contributions?/i.test(s.lower) && /withdraw|refund/i.test(s.lower)) {
+      var p = parseEmployeeContributions(s.text, 'mandatory');
+      var v = 'EEC withdrawn: refund per plan';
+      if (p && p.discontinued) v += '; discontinued' + (p.discontinuedDate ? ' ' + p.discontinuedDate : '');
+      return { value: v, structured: p || { kind: 'mandatory', rate: null, discontinued: false, discontinuedDate: null, remainsAtDopt: false, neverRequired: false, refund: true, interest: false, conditions: [] } };
     }
     return null;
   } },
-  // 51 Voluntary EEC
+  // 51 Voluntary EEC — defect 8: voluntary is not mandatory, and a
+  // discontinued voluntary contribution is a provision with a date
+  // ("Voluntary employee contributions were discontinued effective
+  // January 1, 1990; balances remain"), not "No voluntary EEC".
+  // "Voluntary Contributions by Participants" is the same provision
+  // under its plan name. An employer-contribution sentence never
+  // reads as a voluntary employee contribution.
   { field: 'voluntaryEEC', test: function (s) {
     // A question on an IRS form is not a plan provision.
     if (/\?/.test(s.text)) return null;
-    if (/does not allow voluntary|no voluntary (employee )?contributions?/i.test(s.lower)) return { value: 'No voluntary EEC' };
-    if (/voluntary (employee )?contributions?/i.test(s.lower) && /permitted|allowed|may (be )?made|may make|are eligible/i.test(s.lower)) {
-      return { value: 'Voluntary EEC per plan' };
+    var p = parseEmployeeContributions(s.text, 'voluntary');
+    if (!p) return null;
+    if (p.discontinued) return { value: employeeContributionsValue(p), structured: p };
+    if (p.neverRequired) return { value: 'No voluntary EEC', structured: p };
+    if (/permitted|allowed|may (be )?made|may (elect to )?make|may elect|are eligible/i.test(s.lower)) {
+      return { value: p.rate !== null ? 'Voluntary EEC ' + p.rate + '% of comp' : 'Voluntary EEC per plan', structured: p };
     }
     return null;
   } },
@@ -1180,6 +1946,106 @@ function vestingTableRow(line) {
 // A block candidate BEATS sentence candidates for the same field (it is the
 // more precise reading); see the assembly step in scrapePlanText.
 var BLOCK_RULES = [
+  // 19 Accrued benefit formula — section block (defect 3): the
+  // formula can span sentences (tiers, divisor, cap in separate
+  // sentences of the same section), so the whole operative section
+  // is parsed, not one sentence. The unit-benefit table form stays
+  // with its own block rule below. The block is cut at the next
+  // "Section N.N" line as well as at the next bare-number heading,
+  // so a following section (accrual factor, short service) cannot
+  // leak its numbers into the formula.
+  { field: 'accruedBenefitFormula', run: function (text) {
+    var blocks = sectionBlocks(text, [/5\.01\s+normal retirement/i, /5\.1\s+normal retirement/i, /5\.1\s+amount of/i]);
+    if (!blocks.length) return null;
+    var results = [];
+    blocks.forEach(function (blk) {
+      var b = blk.text;
+      if (/unit benefit/i.test(b)) return;
+      var p = parseBenefitFormula(flat(b));
+      if (!p) return;
+      var sec = (b.match(/^\s*(\d+\.\d+)/) || [])[1] || '5.1';
+      results.push({ value: benefitFormulaValue(p), section: sec, sourceText: flat(b).slice(0, 600), structured: p });
+    });
+    if (!results.length) return null;
+    // Two restatements that disagree are a conflict, not a tiered
+    // formula: decline so the sentence rules surface it as ambiguous.
+    if (results.some(function (r) { return r.value !== results[0].value; })) return null;
+    return results[0];
+  } },
+  // 38 Early retirement adjustment — section block (defect 4): the
+  // adjustment can state separate factors for separate groups (or a
+  // subsidized factor) in different sentences of the same section, so
+  // the whole operative section is parsed for segments.
+  { field: 'earlyRetirementAdjustment', run: function (text) {
+    var blocks = sectionBlocks(text, [/5\.02\s+early retirement/i, /5\.2\s+early/i]);
+    if (!blocks.length) return null;
+    var results = [];
+    blocks.forEach(function (blk) {
+      var b = blk.text;
+      var segs = parseReductionSegments(flat(b));
+      if (!segs.length) return;
+      var sec = (b.match(/^\s*(\d+\.\d+)/) || [])[1] || '5.02';
+      var sents = flat(b).split(/(?<=[.!?])\s+/).filter(function (s) { return /reduc|1\/\d+|percent per|unreduced|subsidized/i.test(s); });
+      results.push({ value: reductionSegmentsValue(segs), section: sec, sourceText: sents.join(' ').slice(0, 600), structured: { adjustments: segs } });
+    });
+    if (!results.length) return null;
+    if (results.some(function (r) { return r.value !== results[0].value; })) return null;
+    return results[0];
+  } },
+  // 23 Average compensation — definition-section block (defect 6):
+  // the definition can state the averaging period in one sentence
+  // and exclusions / the less-than-period rule / partial-year
+  // annualization in the next, so the whole definition section is
+  // parsed. A divisor with no averaging period is a definition
+  // (Blond §1.10).
+  { field: 'averageCompensation', run: function (text) {
+    var blocks = sectionBlocks(text, [/1\.10\s+["']?average/i, /5\.3\s+average/i]);
+    if (!blocks.length) return null;
+    var results = [];
+    blocks.forEach(function (blk) {
+      var b = blk.text;
+      var p = parseAverageCompensation(flat(b));
+      if (!p) return;
+      var sec = (b.match(/^\s*(\d+\.\d+)/) || [])[1] || null;
+      results.push({ value: averageCompensationValue(p), section: sec, sourceText: flat(b).slice(0, 600), structured: p });
+    });
+    if (!results.length) return null;
+    if (results.some(function (r) { return r.value !== results[0].value; })) return null;
+    return results[0];
+  } },
+  // 42 Pre-retirement death benefit — section block (defect 7): the
+  // QPSA percentage, when stated, may sit in a different sentence of
+  // the section than the QPSA mention. The percentage is taken ONLY
+  // from a QPSA sentence in the section — never from a QJSA
+  // cross-reference sentence ("equal to the amounts which would be
+  // payable as a survivor annuity under the Qualified Joint and
+  // Survivor Annuity"), and never from another section.
+  { field: 'preRetirementDeathBenefit', run: function (text) {
+    var blocks = sectionBlocks(text, [/7\.02\s+qualified pre-retirement/i, /7\.01\s+pre-retirement death/i, /7\.1\s+pre-retirement/i]);
+    if (!blocks.length) return null;
+    var results = [];
+    blocks.forEach(function (blk) {
+      var b = blk.text;
+      var fb = flat(b);
+      var q = parseQpsa(fb);
+      if (!q) return;
+      var pctStated = null;
+      fb.split(/(?<=[.!?])\s+/).forEach(function (s) {
+        if (!/qpsa|qualified pre-retirement survivor annuity/i.test(s)) return;
+        var pm = s.match(/\(\s*(\d+(?:\.\d+)?)\s*%\s*\)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i) ||
+          s.match(/(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:the\s+)?(?:participant'?s\s+)?(?:accrued benefit|vested accrued benefit)/i) ||
+          s.match(/(?:equal to|amount equal to)\s+(\d+(?:\.\d+)?)\s*(?:%|percent)/i);
+        if (pm) pctStated = parseFloat(pm[1]);
+      });
+      q.percent = pctStated; q.percentStated = pctStated !== null;
+      var sec = (b.match(/^\s*(\d+\.\d+)/) || [])[1] || '7.02';
+      var sents = fb.split(/(?<=[.!?])\s+/).filter(function (s) { return /qpsa|qualified pre-retirement survivor annuity|lump sum death benefit/i.test(s); });
+      results.push({ value: qpsaValue(q), section: sec, sourceText: sents.join(' ').slice(0, 600), structured: q });
+    });
+    if (!results.length) return null;
+    if (results.some(function (r) { return r.value !== results[0].value; })) return null;
+    return results[0];
+  } },
   // 9 Early reduced — list form (Blond §4.02: (a) Age 45, (b) 15 yrs Credited
   // Service, or (c) 10 yrs Vesting Service + (d) within 10 yrs of NRD).
   { field: 'earlyReducedAgeService', run: function (text) {
@@ -1218,7 +2084,7 @@ var BLOCK_RULES = [
       parts.push(yrs.map(function (y) { return y.n + ' yrs ' + (y.kind === 'service' ? 'service' : y.kind + ' svc'); }).join(', or '));
     }
     if (/within (ten|10).*years? of (his )?normal retirement date/i.test(b)) parts.push('within 10 yrs of NRD');
-    return { value: parts.join('; '), section: '4.02' };
+    return { value: parts.join('; '), section: '4.02', sourceText: blockQuote(b, [/age\s+(?:of\s+)?(?:\d+|forty-five|fifty-five)/i, /years?\s+of\s*(?:credited\s+|vesting\s+|benefit\s+)?service/i, /within (ten|10).*normal retirement date/i]) };
   } },
   // 14 Disability eligibility — block form (Blond §4.04, St. Rose §4.3).
   { field: 'disabilityEligibility', run: function (text) {
@@ -1235,7 +2101,7 @@ var BLOCK_RULES = [
     if (age !== null) parts.push('Age ' + age);
     if (yrs !== null) parts.push(yrs + ' yrs service');
     if (/social security disability/i.test(b)) parts.push('Social Security disability');
-    return { value: parts.join('; '), section: '4.04' };
+    return { value: parts.join('; '), section: '4.04', sourceText: blockQuote(b, [/attained age/i, /years? of (?:credited |vesting |benefit )?service/i, /social security disability/i]) };
   } },
   // 12 Deferred vested early — St. Rose §5.4 ("within the ten-year (10)
   // period preceding his Normal Retirement Date ... ten (10) years of
@@ -1250,10 +2116,10 @@ var BLOCK_RULES = [
     // the pattern never matched. Flatten first.
     b = flat(b);
     if (/within the ten-year \(10\) period preceding/i.test(b)) {
-      return { value: 'Within 10 yrs of NRD; 10 yrs service', section: '5.4' };
+      return { value: 'Within 10 yrs of NRD; 10 yrs service', section: '5.4', sourceText: blockQuote(b, [/within the ten-year/i, /ten \(10\) years of service/i]) };
     }
     if (/eligible to elect an early\s+retirement\s+benefit upon attainment of his early\s+retirement\s+age/i.test(b)) {
-      return { value: 'Age 45; early-retirement reqs met', section: '8.04' };
+      return { value: 'Age 45; early-retirement reqs met', section: '8.04', sourceText: blockQuote(b, [/eligible to elect an early\s+retirement\s+benefit/i, /early\s+retirement\s+age/i]) };
     }
     return null;
   } },
@@ -1262,7 +2128,7 @@ var BLOCK_RULES = [
     var b = sectionBlock(text, [/4\.03[\s\S]{0,40}?postponed/i]);
     if (!b) return null;
     b = flat(b);
-    if (/postponed retirement/i.test(b)) return { value: 'After age 65; accrues to retirement', section: '4.03' };
+    if (/postponed retirement/i.test(b)) return { value: 'After age 65; accrues to retirement', section: '4.03', sourceText: blockQuote(b, [/postponed retirement/i]) };
     return null;
   } },
   // 17 Benefit service — Blond §1.58 hours table (1,800 hrs = 1 yr, etc.).
@@ -1298,7 +2164,7 @@ var BLOCK_RULES = [
     if (n < 2) return null;
     var parts = [];
     for (var i = 0; i < n; i++) parts.push(hours[i] + ' hrs = ' + values[i] + ' yr');
-    return { value: parts.join('; '), section: '1.58' };
+    return { value: parts.join('; '), section: '1.58', sourceText: bf.slice(0, 600) };
   } },
   // 19 Unit-benefit table — Blond §5.01: first and last table amounts +
   // 30-year maximum. Only the first row carries a "$" (later rows are bare
@@ -1318,6 +2184,10 @@ var BLOCK_RULES = [
       value: 'Unit benefit $' + rows[0] + '–$' + rows[rows.length - 1] +
         ' per yr credited svc; max ' + (max ? '30' : '?') + ' yrs',
       section: '5.01',
+      sourceText: b.split(/\n/).filter(function (line) {
+        return /^\s*(?:hire to [\d\/]+|[\d\/]+ - [\d\/]+|[\d\/]+ - and after)\s+\$?\s*[\d,]+\.\d{2}\s*$/i.test(line) ||
+          /(?:maximum of|in excess of)\s+(thirty|30)\s*(?:\(?\s*30?\s*\)?)?\s*years?/i.test(line);
+      }).join(' ').slice(0, 600),
     };
   } },
   // 20 Accrual factor — unit-benefit plan: the unit-benefit table IS the
@@ -1331,7 +2201,7 @@ var BLOCK_RULES = [
       if (m) rows.push(m[1]);
     });
     if (rows.length < 2) return null;
-    return { value: 'Unit benefit $' + rows[0] + '–$' + rows[rows.length - 1] + ' per yr credited svc', section: '5.01' };
+    return { value: 'Unit benefit $' + rows[0] + '–$' + rows[rows.length - 1] + ' per yr credited svc', section: '5.01', sourceText: b.split(/\n/).filter(function (line) { return /^\s*(?:hire to [\d\/]+|[\d\/]+ - [\d\/]+|[\d\/]+ - and after)\s+\$?\s*[\d,]+\.\d{2}\s*$/i.test(line); }).join(' ').slice(0, 600) };
   } },
   // 58 Default actuarial equivalence — Blond §1.02 states the definition
   // in the main sentence but the mortality table and interest only in the
@@ -1346,13 +2216,13 @@ var BLOCK_RULES = [
     var b = sectionBlock(text, [/1\.02\s+["']?actuarial equivalent/i]);
     if (b) {
       var v = actuarialEquivalenceValue(flat(b));
-      if (v) return { value: v, section: '1.02' };
+      if (v) return { value: v, section: '1.02', sourceText: blockQuote(b, [/mortality/i, /interest/i, /actuarial equivalent/i]) };
     }
     var def = sectionBlock(text, [/2\.1\s+definitions/i]);
     var sb = subBlock(def, 'b', ['c', 'd']);
     if (sb) {
       var v2 = actuarialEquivalenceValue(flat(sb));
-      if (v2) return { value: v2, section: '2.1' };
+      if (v2) return { value: v2, section: '2.1', sourceText: blockQuote(sb, [/mortality/i, /interest/i, /actuarial equivalent/i]) };
     }
     return null;
   } },
@@ -1363,7 +2233,7 @@ var BLOCK_RULES = [
     if (!b) return null;
     var cap = b.match(/\$\s*200,000/);
     if (!cap) return null;
-    return { value: '415 comp; max $200,000/yr', section: '19.01' };
+    return { value: '415 comp; max $200,000/yr', section: '19.01', sourceText: blockQuote(b, [/\$200,000|two hundred thousand/i]) };
   } },
   // 45 Cash-out — Blond §6.04: two thresholds ($1,000 early, $5,000
   // normal/postponed/death). The sentence rule can only see one $ at a time.
@@ -1379,17 +2249,17 @@ var BLOCK_RULES = [
     var parts = [];
     if (early) parts.push('≤$' + early[1] + ' early');
     if (normal) parts.push('≤$' + normal[1] + ' normal/postponed/death');
-    return { value: 'Lump sum ' + parts.join('; '), section: '6.04' };
+    return { value: 'Lump sum ' + parts.join('; '), section: '6.04', sourceText: blockQuote(b, [/not greater than[^.]{0,80}?\(\$/i]) };
   } },
   // 53 Top-heavy applies to key — Blond §20.03 (heading) / St. Rose §6.2(b)
   // sub-block. The minimum is for Non-Key Employees; St. Rose §6.2(b) does
   // not say so in the plan text, so it stays missing there (honest).
   { field: 'topHeavyMinimumAppliesToKey', run: function (text) {
     var b = sectionBlock(text, [/20\.03\s+top-heavy minimum/i]);
-    if (b && /non-key employee/i.test(flat(b))) return { value: 'Non-key only', section: '20.03' };
+    if (b && /non-key employee/i.test(flat(b))) return { value: 'Non-key only', section: '20.03', sourceText: blockQuote(b, [/non-key employee/i]) };
     var s62 = sectionBlock(text, [/6\.2\s+top-heavy/i]);
     var sb = subBlock(s62, 'b', ['c', 'd']);
-    if (sb && /non-key employee/i.test(flat(sb))) return { value: 'Non-key only', section: '6.2' };
+    if (sb && /non-key employee/i.test(flat(sb))) return { value: 'Non-key only', section: '6.2', sourceText: blockQuote(sb, [/non-key employee/i]) };
     return null;
   } },
   // 54 Top-heavy service — Blond §20.02(o), St. Rose §6.2(b).
@@ -1397,12 +2267,12 @@ var BLOCK_RULES = [
     var b = sectionBlock(text, [/20\.02\s+special definitions/i]);
     var so = subBlock(b, 'o', ['p']);
     if (so && /year of top-heavy service/i.test(so) && /year of participation/i.test(so)) {
-      return { value: 'Top-heavy svc: Plan Yr, non-key, Year of Participation', section: '20.02' };
+      return { value: 'Top-heavy svc: Plan Yr, non-key, Year of Participation', section: '20.02', sourceText: flat(so).slice(0, 600) };
     }
     var s62 = sectionBlock(text, [/6\.2\s+top-heavy/i]);
     var sb = subBlock(s62, 'b', ['c', 'd']);
     if (sb && /first ten \(\s*10\s*\)\s+years\s+of his service in plan years/i.test(sb)) {
-      return { value: 'Top-heavy svc: first 10 yrs in top-heavy yrs', section: '6.2' };
+      return { value: 'Top-heavy svc: first 10 yrs in top-heavy yrs', section: '6.2', sourceText: flat(sb).slice(0, 600) };
     }
     return null;
   } },
@@ -1414,12 +2284,12 @@ var BLOCK_RULES = [
     // Plan Years" — OCR line breaks sit inside the phrases, so the spaces
     // in the patterns must be \s+.
     if (sk && /one-twelfth[^.]{0,30}?of\s+the\s+average/i.test(sk) && /five \(5\)\s+consecutive\s+plan\s+years/i.test(sk)) {
-      return { value: 'Avg monthly: highest 5 consecutive yrs / 12', section: '20.02' };
+      return { value: 'Avg monthly: highest 5 consecutive yrs / 12', section: '20.02', sourceText: flat(sk).slice(0, 600) };
     }
     var s62 = sectionBlock(text, [/6\.2\s+top-heavy/i]);
     var sb = subBlock(s62, 'b', ['c', 'd']);
     if (sb && /average monthly compensation during\s+his five \(\s*5\s*\)\s+highest-paid consecutive/i.test(sb)) {
-      return { value: 'Avg monthly: highest 5 consecutive yrs', section: '6.2' };
+      return { value: 'Avg monthly: highest 5 consecutive yrs', section: '6.2', sourceText: flat(sb).slice(0, 600) };
     }
     return null;
   } },
@@ -1441,6 +2311,7 @@ var BLOCK_RULES = [
     return {
       value: 'Top-heavy min 2% × avg monthly comp × top-heavy svc' + (cap ? '; max 20%' : ''),
       section: b ? '20.03' : '6.2',
+      sourceText: flat(sb).slice(0, 600),
     };
   } },
   // 57 Top-heavy vesting — the minimum vesting table inside the top-heavy
@@ -1450,13 +2321,13 @@ var BLOCK_RULES = [
     var sc = subBlock(s62, 'c', ['d']);
     if (sc) {
       var tables = vestingTablesIn(sc);
-      if (tables.length) return { value: vestingTableToValue(tables[tables.length - 1]), section: '6.2' };
+      if (tables.length) return { value: vestingTableToValue(tables[tables.length - 1]), section: '6.2', sourceText: sc.split('\n').filter(function (l) { return /less than|\d+\s*%|\d+\s+or more/i.test(l); }).join(' ').slice(0, 600) };
     }
     var b = sectionBlock(text, [/20\.06\s+minimum vesting/i]);
     if (!b) return null;
     var tables2 = vestingTablesIn(b);
     if (!tables2.length) return null;
-    return { value: vestingTableToValue(tables2[tables2.length - 1]), section: '20.06' };
+    return { value: vestingTableToValue(tables2[tables2.length - 1]), section: '20.06', sourceText: b.split('\n').filter(function (l) { return /less than|\d+\s*%|\d+\s+or more/i.test(l); }).join(' ').slice(0, 600) };
   } },
   // 43 Post-retirement death benefit — Blond §6.03(c): the (c) item's
   // heading ("Joint and Survivor Annuity:") is split off as its own
@@ -1469,7 +2340,7 @@ var BLOCK_RULES = [
     // percent (100%)" — the phrase spans an OCR line break, so .* (which
     // does not match \n) fails; use [^.] windows instead.
     if (/fifty[^.]{0,120}?seventy-five[^.]{0,120}?one hundred/i.test(b) && /spouse/i.test(b)) {
-      return { value: 'Survivor annuity 50/75/100% per elected form', section: '6.03' };
+      return { value: 'Survivor annuity 50/75/100% per elected form', section: '6.03', sourceText: blockQuote(b, [/fifty[^.]{0,120}?seventy-five[^.]{0,120}?one hundred/i, /spouse/i]) };
     }
     return null;
   } },
@@ -1478,25 +2349,28 @@ var BLOCK_RULES = [
   { field: 'groupsCovered', run: function (text) {
     var head = String(text).slice(0, 2000);
     var m = head.match(/([A-Za-z][A-Za-z\- ]{2,40}?)\s+employees'? pension plan/i);
-    if (m) return { value: minimise(m[1].toLowerCase() + ' employees'), section: 'Title' };
+    if (m) return { value: minimise(m[1].toLowerCase() + ' employees'), section: 'Title', sourceText: m[0] };
     return null;
   } },
   // 44 Vesting schedule — scoped to the operative section so the top-heavy
   // minimum table in the same document cannot pollute it (St. Rose §6.2(c)
-  // vs §5.4; Blond §20.06 vs §8.02).
+  // vs §5.4; Blond §20.06 vs §8.02). Defect 5: the schedule is kept as
+  // structured rows (years -> percent) in `structured`, and the table
+  // lines are kept as the operative text.
   { field: 'vestingScheduleDeferred', run: function (text) {
     var b = sectionBlock(text, [/8\.02\s+vesting schedule/i, /5\.4\s+deferred vested/i, /11\.1\s+vesting schedule/i]);
     if (!b) return null;
     var tables = vestingTablesIn(b);
     if (!tables.length) return null;
-    var v = vestingTableToValue(tables[tables.length - 1]);
+    var rows = tables[tables.length - 1];
+    var v = vestingTableToValue(rows);
     if (!v) return null;
     var sec = /^5\.4/.test(b) ? '5.4' : (/^11\.1/.test(b) ? '11.1' : '8.02');
     // Blond §8.02 has an earlier 10-yr cliff before the operative 5-yr cliff.
     if (tables.length > 1 && /5-yr cliff/.test(v)) {
-      return { value: v + ' (10-yr cliff before 1989)', section: sec };
+      return { value: v + ' (10-yr cliff before 1989)', section: sec, sourceText: b.split('\n').filter(function (l) { return /less than|\d+\s*%|\d+\s+or more/i.test(l); }).join(' ').slice(0, 600), structured: { kind: 'cliff', fullVestingYears: 5, schedule: rows.map(function (r) { return { years: r[0], percent: r[1] }; }) } };
     }
-    return { value: v, section: sec };
+    return { value: v, section: sec, sourceText: b.split('\n').filter(function (l) { return /less than|\d+\s*%|\d+\s+or more/i.test(l); }).join(' ').slice(0, 600), structured: { kind: rows.length === 2 ? 'cliff' : 'graded', fullVestingYears: rows[rows.length - 1][0], schedule: rows.map(function (r) { return { years: r[0], percent: r[1] }; }) } };
   } },
 ];
 
@@ -1646,17 +2520,35 @@ function subBlock(block, label, nextLabels) {
 // they need the line breaks.
 function flat(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
 
+// Operative excerpt of a block, for a block rule's sourceText (v0.8.0):
+// the sentences of the (already flattened) block that match one of the
+// given patterns — the sentences the value was read from — joined and
+// capped at 600 chars. Falls back to the head of the block when no
+// sentence matches, so a block rule never returns a value with no
+// supporting text. The text is verbatim from the plan, never composed.
+function blockQuote(b, res) {
+  var fb = flat(b);
+  var sents = fb.split(/(?<=[.!?])\s+/).filter(function (s) {
+    return (res || []).some(function (re) { return re.test(s); });
+  });
+  var q = sents.join(' ').slice(0, 600);
+  return q || fb.slice(0, 600);
+}
+
 // Section-scoped block: text from the first heading matching any of the
 // regexes up to the next plan-section heading (or end of text). Block rules
 // search inside one operative section, so a second vesting table in a
 // top-heavy article cannot pollute the deferred-vested schedule.
+// sectionBlock.lastIndex is the char offset of the block in the text
+// (or -1 when no heading matched): the assembly uses it to give a
+// block candidate its REAL page number (see pageAtOffset).
 function sectionBlock(text, headingRes) {
   var start = -1;
   for (var i = 0; i < headingRes.length; i++) {
     var m = String(text).match(headingRes[i]);
     if (m && m.index !== undefined) { start = m.index; break; }
   }
-  if (start < 0) return null;
+  if (start < 0) { sectionBlock.lastIndex = -1; return null; }
   var rest = String(text).slice(start);
   // A "Section 6.08" cross-reference mid-sentence is NOT a heading — only
   // a line-start section number ("4.02 Early Retirement") or ARTICLE ends
@@ -1667,7 +2559,40 @@ function sectionBlock(text, headingRes) {
   // cross-references cut blocks too.
   var next = rest.slice(1).search(/\n\s*(?:ARTICLE\s+[IVXLCDM]+|\d+\.\d+\s+[A-Z]|§\s*\d+\.\d+)/);
   if (next > 0) rest = rest.slice(0, next + 1);
+  sectionBlock.lastIndex = start;
   return rest;
+}
+
+// All blocks for a heading pattern (v0.8.0): a plan may restate a
+// section (two §5.1s, e.g. an amendment appended after the original).
+// A block rule that read only the first would hide the restatement.
+// Returns every matching block in document order, each cut at the next
+// line-start heading ("Section N.N" as well as a bare-number heading).
+// Sets sectionBlock.lastIndex to the first block's start, for the
+// page lookup. Block rules parse every block; restatements that
+// disagree decline (return null) so the sentence rules surface the
+// conflict as ambiguous.
+function sectionBlocks(text, headingRes) {
+  var starts = [];
+  headingRes.forEach(function (re) {
+    var rx = new RegExp(re.source, re.flags.indexOf('g') < 0 ? re.flags + 'g' : re.flags);
+    var m;
+    while ((m = rx.exec(String(text))) !== null) {
+      if (starts.indexOf(m.index) < 0) starts.push(m.index);
+      if (m[0].length === 0) rx.lastIndex++;
+    }
+  });
+  starts.sort(function (a, b) { return a - b; });
+  var blocks = starts.map(function (start) {
+    var rest = String(text).slice(start);
+    var next = rest.slice(1).search(/\n\s*(?:ARTICLE\s+[IVXLCDM]+|\d+\.\d+\s+[A-Z]|§\s*\d+\.\d+)/);
+    if (next > 0) rest = rest.slice(0, next + 1);
+    var cut = rest.search(/\n\s*Section\s+\d+\.\d+/);
+    if (cut > 0) rest = rest.slice(0, cut);
+    return { text: rest, index: start };
+  });
+  sectionBlock.lastIndex = blocks.length ? blocks[0].index : -1;
+  return blocks;
 }
 
 function scrapePlanText(text, opts) {
@@ -1696,13 +2621,21 @@ function scrapePlanText(text, opts) {
   var section = null, sectionText = '', idx = 0;
   var paragraphs = [];
   var curPara = null;
+  // Page tracking (v0.8.0): the PDF extractor joins pages with a
+  // form-feed line ("\n\f\n"). The first page is opts.firstPage
+  // (extractPdf's firstTextPage, default 1); each \f starts the next
+  // page. Text with no \f at all (pasted text, .docx, .txt) has no
+  // pages, so page stays null — never fabricated.
+  var page = cleaned.indexOf('\f') >= 0 ? (opts.firstPage || 1) : null;
   function flushPara() { if (curPara && curPara.text.trim()) paragraphs.push(curPara); curPara = null; }
   cleaned.split('\n').forEach(function (line) {
+    // The form-feed page-break line must be checked BEFORE the blank
+    // check: String.trim() strips \f, so a "\f" line looks blank.
+    if (/^\f/.test(line)) { flushPara(); if (page !== null) page = page + 1; return; }
     var trimmed = line.trim();
     if (!trimmed) { flushPara(); return; }
     if (/^\s*-?\d{1,3}\s*-?\s*$/.test(trimmed)) return; // page number
     if (/^\s*\d{1,3}-\d{1,2}\s*$/.test(trimmed)) return; // page code "20-5"
-    if (/^\f/.test(line)) { flushPara(); return; }
     var h = headingSection(line);
     if (h) {
       flushPara();
@@ -1714,15 +2647,15 @@ function scrapePlanText(text, opts) {
         rest = rest.replace(/^\s*(?:§|Section|Sec\.?)\s*\d+\.\d+(?:\.\d+)*\s*/i, '')
           .replace(/^\s*\d+\.\d+\s+/, '');
       }
-      curPara = { text: rest, section: section, sectionText: sectionText };
+      curPara = { text: rest, section: section, sectionText: sectionText, page: page };
       return;
     }
     if (vestingTableRow(trimmed) || /\$\s*[\d,]+\.\d{2}/.test(trimmed)) {
       flushPara();
-      paragraphs.push({ text: trimmed, section: section, sectionText: sectionText, table: true });
+      paragraphs.push({ text: trimmed, section: section, sectionText: sectionText, table: true, page: page });
       return;
     }
-    if (!curPara) curPara = { text: '', section: section, sectionText: sectionText };
+    if (!curPara) curPara = { text: '', section: section, sectionText: sectionText, page: page };
     curPara.text += (curPara.text ? ' ' : '') + trimmed;
   });
   flushPara();
@@ -1732,7 +2665,7 @@ function scrapePlanText(text, opts) {
     // prefix is already stripped; the title words remain as a harmless
     // first "sentence". Never drop the line.
     splitSentences(para.text, nlp).forEach(function (s) {
-      sentences.push(makeSentence(s, para.section, para.sectionText, idx++));
+      sentences.push(makeSentence(s, para.section, para.sectionText, idx++, para.page));
     });
   });
   var candidates = {}; // field -> [{value, sentence}]
@@ -1747,18 +2680,29 @@ function scrapePlanText(text, opts) {
         return;
       }
       if (!candidates[rule.field]) candidates[rule.field] = [];
-      candidates[rule.field].push({ value: r.value, note: r.note || null, sentence: sent });
+      candidates[rule.field].push({ value: r.value, note: r.note || null, sentence: sent, sourceText: r.sourceText || null, structured: r.structured || null });
     });
   });
   // Block rules (section-scoped) — they beat sentence candidates.
+  // A block rule may carry its own operative excerpt (sourceText) and
+  // structured reading; otherwise the assembly falls back to the
+  // section's sentences for the operative text and the page.
   var blockCandidates = {};
   BLOCK_RULES.forEach(function (rule) {
     var r = null;
+    // Reset the block offset before each rule: a rule that calls no
+    // sectionBlock (e.g. the groups-covered title rule) must not
+    // inherit the previous rule's offset.
+    sectionBlock.lastIndex = -1;
     try { r = rule.run(cleaned, { nlp: nlp, sentences: sentences, text: cleaned }); } catch (e) { r = null; }
     if (!r || !r.value) return;
+    var off = sectionBlock.lastIndex;
+    if (r.section === 'Title') off = 0; // the plan title is on page 1
     blockCandidates[rule.field] = {
       value: r.value, note: r.note || null,
       sentence: makeSentence('', r.section || null, '', 0),
+      sourceText: r.sourceText || null, structured: r.structured || null,
+      offset: off >= 0 ? off : null,
     };
   });
   // Vesting table rule, scoped to the operative section (block rule above);
@@ -1820,6 +2764,34 @@ function scrapePlanText(text, opts) {
     candidates.normalRetirementStartDate.forEach(function (c) {
       c.value = String(c.value).replace(/\bNRA\b/g, 'age ' + nraAge);
     });
+  }
+  // Deferred-vested normal retirement (item 11): a years-only reading
+  // ("5 yrs service") gets its age from the plan's Normal Retirement
+  // Age — exactly one evidenced age in the document — never from a
+  // constant. With no single evidenced age the value stays years-only
+  // for the human to resolve.
+  if (nraAge !== null && candidates.deferredVestedNormalAgeService) {
+    candidates.deferredVestedNormalAgeService.forEach(function (c) {
+      if (c.value.indexOf('Age') < 0) c.value = 'Age ' + nraAge + '; ' + c.value;
+    });
+  }
+  // Deferred-vested normal retirement (item 11), inference: when the
+  // document states deferred-vested benefits but no age or service
+  // for them, the pension commences at Normal Retirement Age — the
+  // plan's own NRA, never a constant. Flagged as inferred, with the
+  // deferred-vested sentence as its audit trail.
+  if (!candidates.deferredVestedNormalAgeService && nraAge !== null) {
+    for (var di = 0; di < sentences.length; di++) {
+      if (/deferred vested/i.test(sentences[di].lower)) {
+        candidates.deferredVestedNormalAgeService = [{
+          value: 'Age ' + nraAge,
+          note: 'Inferred: deferred vested pension commences at Normal Retirement Age; the plan states no separate deferred-vested age.',
+          sentence: sentences[di],
+          audit: ['inferred from ' + docCode + (sentences[di].section ? ' §' + sentences[di].section : '') + ' s' + (sentences[di].index + 1)],
+        }];
+        break;
+      }
+    }
   }
   function findStartDateEvidence(dateRe) {
     var i, s;
@@ -1902,6 +2874,47 @@ function scrapePlanText(text, opts) {
   var provisions = {};
   var fields = [];
   RULES.forEach(function (r) { if (fields.indexOf(r.field) < 0) fields.push(r.field); });
+  // Block winners carry no sentence text of their own: fall back to
+  // the operative section's sentences for the quote and the page.
+  // Section numbers compare NUMERICALLY per dotted part ("4.02" is
+  // "4.2", "20.02" is "20.2"): a block rule hardcodes one spelling
+  // and the document uses the other, and the fallback must still find
+  // the section's sentences. Non-numeric labels ("Art V", "Title")
+  // compare exactly. (v0.8.0)
+  function sameSection(a, b) {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    if (!/^\d+(\.\d+)*$/.test(a) || !/^\d+(\.\d+)*$/.test(b)) return false;
+    var pa = a.split('.').map(function (x) { return parseInt(x, 10); });
+    var pb = b.split('.').map(function (x) { return parseInt(x, 10); });
+    if (pa.length !== pb.length) return false;
+    for (var i = 0; i < pa.length; i++) if (pa[i] !== pb[i]) return false;
+    return true;
+  }
+  function sectionSentencesText(section) {
+    if (!section) return null;
+    var parts = [];
+    for (var i = 0; i < sentences.length && parts.join(' ').length < 600; i++) {
+      if (sameSection(sentences[i].section, section) && sentences[i].text) parts.push(sentences[i].text);
+    }
+    return parts.length ? parts.join(' ').slice(0, 600) : null;
+  }
+  function sectionPage(section) {
+    if (!section) return null;
+    for (var i = 0; i < sentences.length; i++) {
+      if (sameSection(sentences[i].section, section) && sentences[i].page !== null && sentences[i].page !== undefined) return sentences[i].page;
+    }
+    return null;
+  }
+  // Page of a char offset in the cleaned text: the first page is
+  // opts.firstPage, each form-feed line starts the next page. Null
+  // when the text has no page breaks (pasted text, .docx, .txt).
+  function pageAtOffset(off) {
+    if (off === null || off === undefined || cleaned.indexOf('\f') < 0) return null;
+    var count = 0, pos = -1;
+    while ((pos = cleaned.indexOf('\f', pos + 1)) >= 0 && pos < off) count++;
+    return (opts.firstPage || 1) + count;
+  }
   fields.forEach(function (field) {
     var cands = candidates[field] || [];
     var code = function (sent) {
@@ -1912,11 +2925,32 @@ function scrapePlanText(text, opts) {
     // BEFORE the empty check, or a field with only a block candidate reads
     // as missing.
     if (blockCandidates[field]) cands = [blockCandidates[field]];
+    // EEC modifiers (defect 8): a discontinuance-only sentence
+    // ("Mandatory Participant Contributions were discontinued effective
+    // January 1, 2005; amounts contributed before that date remain
+    // credited") is a modifier of the rated contribution, not a rival
+    // value. Fold it into the single rated candidate and rebuild the
+    // value, so the provision reads once with its rate, its date and
+    // its remaining balances — never as a false conflict.
+    if ((field === 'mandatoryEECContributions' || field === 'voluntaryEEC') && cands.length > 1) {
+      var rated = cands.filter(function (c) { return c.structured && c.structured.rate !== null && c.structured.rate !== undefined; });
+      var mods = cands.filter(function (c) { return c.structured && (c.structured.rate === null || c.structured.rate === undefined) && (c.structured.discontinued || c.structured.remainsAtDopt); });
+      if (rated.length === 1 && mods.length) {
+        var merged = Object.assign({}, rated[0].structured);
+        mods.forEach(function (m) {
+          if (m.structured.discontinued) { merged.discontinued = true; if (m.structured.discontinuedDate) merged.discontinuedDate = m.structured.discontinuedDate; }
+          if (m.structured.remainsAtDopt) merged.remainsAtDopt = true;
+          if (m.structured.refund) merged.refund = true;
+        });
+        var others = cands.filter(function (c) { return rated.indexOf(c) < 0 && mods.indexOf(c) < 0; });
+        cands = [{ value: employeeContributionsValue(merged), note: rated[0].note, sentence: rated[0].sentence, sourceText: rated[0].sourceText, structured: merged }].concat(others);
+      }
+    }
     if (cands.length === 0) {
       if (naHits[field]) {
-        provisions[field] = { status: 'notApplicable', value: 'N/A', citation: null, note: null, audit: [naHits[field]._docAudit || (docCode + ': no provision')] };
+        provisions[field] = { status: 'notApplicable', value: 'N/A', citation: null, note: null, audit: [naHits[field]._docAudit || (docCode + ': no provision')], sourceText: null, operativeText: null, normalized: null };
       } else {
-        provisions[field] = { status: 'missing', value: null, citation: null, note: null, audit: ['stub: no text read'] };
+        provisions[field] = { status: 'missing', value: null, citation: null, note: null, audit: ['stub: no text read'], sourceText: null, operativeText: null, normalized: null };
       }
       return;
     }
@@ -1946,15 +2980,32 @@ function scrapePlanText(text, opts) {
       cands = [longest];
     }
     var first = cands[0];
-    var cit = { document: docName, page: null, section: first.sentence.section, imageViewerDocumentNumber: null };
+    // The operative text is the supporting quote: the winning
+    // sentence, the block rule's excerpt, or the operative section's
+    // sentences. The citation carries the REAL page (from the PDF
+    // page-break markers; null for .docx / pasted text, never
+    // fabricated), the section, the quote, the Image Viewer document
+    // number and the effective date when the caller supplies them.
+    var srcText = first.sourceText || first.sentence.text || null;
+    if (!srcText && first.sentence.section) srcText = sectionSentencesText(first.sentence.section);
+    var pg = first.sentence.page;
+    if ((pg === null || pg === undefined) && first.offset !== undefined && first.offset !== null) pg = pageAtOffset(first.offset);
+    if ((pg === null || pg === undefined) && first.sentence.section) pg = sectionPage(first.sentence.section);
+    var cit = {
+      document: docName, page: (pg === undefined || pg === null) ? null : pg,
+      section: first.sentence.section, text: srcText,
+      imageViewerDocumentNumber: opts.imageViewerDocumentNumber || null,
+      effectiveDate: opts.effectiveDate || null,
+    };
     if (distinct.length === 1) {
-      provisions[field] = { status: 'present', value: first.value, citation: cit, note: first.note || null, audit: first.audit || [code(first.sentence)] };
+      provisions[field] = { status: 'present', value: first.value, citation: cit, note: first.note || null, audit: first.audit || [code(first.sentence)], sourceText: srcText, operativeText: srcText, normalized: first.structured || null };
     } else {
       provisions[field] = {
         status: 'ambiguous', value: first.value,
         citation: cit,
         note: distinct.slice(0, 2).join(' vs ') + ' — disagree; R1 Interpretations of Note.',
         audit: cands.slice(0, 2).map(function (c) { return (c.audit && c.audit[0]) || code(c.sentence); }),
+        sourceText: srcText, operativeText: srcText, normalized: first.structured || null,
       };
     }
   });
@@ -1974,6 +3025,16 @@ if (typeof module !== 'undefined' && module.exports) {
     firstNumber: firstNumber, numWord: numWord, RULES: RULES,
     vestingTableValue: vestingTableValue, cleanText: cleanText,
     vestingTablesIn: vestingTablesIn, sectionBlock: sectionBlock,
+    parseRetirementAlternatives: parseRetirementAlternatives,
+    retirementAlternativesValue: retirementAlternativesValue,
+    parseBenefitFormula: parseBenefitFormula, benefitFormulaValue: benefitFormulaValue,
+    parseReductionSegments: parseReductionSegments, reductionSegmentsValue: reductionSegmentsValue,
+    parseAverageCompensation: parseAverageCompensation, averageCompensationValue: averageCompensationValue,
+    parseQpsa: parseQpsa, qpsaValue: qpsaValue,
+    parseEmployeeContributions: parseEmployeeContributions, employeeContributionsValue: employeeContributionsValue,
+    vestingScheduleRows: vestingScheduleRows, conditionPhrases: conditionPhrases,
+    wordFraction: wordFraction, firstDayRuleKind: firstDayRuleKind, qjsaPercent: qjsaPercent,
+    sectionBlocks: sectionBlocks, vestingProseSchedule: vestingProseSchedule,
   };
 }
 if (typeof globalThis !== 'undefined') {
@@ -1982,5 +3043,15 @@ if (typeof globalThis !== 'undefined') {
     firstNumber: firstNumber, numWord: numWord, vestingTableValue: vestingTableValue,
     cleanText: cleanText, vestingTablesIn: vestingTablesIn, sectionBlock: sectionBlock,
     subBlock: subBlock,
+    parseRetirementAlternatives: parseRetirementAlternatives,
+    retirementAlternativesValue: retirementAlternativesValue,
+    parseBenefitFormula: parseBenefitFormula, benefitFormulaValue: benefitFormulaValue,
+    parseReductionSegments: parseReductionSegments, reductionSegmentsValue: reductionSegmentsValue,
+    parseAverageCompensation: parseAverageCompensation, averageCompensationValue: averageCompensationValue,
+    parseQpsa: parseQpsa, qpsaValue: qpsaValue,
+    parseEmployeeContributions: parseEmployeeContributions, employeeContributionsValue: employeeContributionsValue,
+    vestingScheduleRows: vestingScheduleRows, conditionPhrases: conditionPhrases,
+    wordFraction: wordFraction, firstDayRuleKind: firstDayRuleKind, qjsaPercent: qjsaPercent,
+    sectionBlocks: sectionBlocks, vestingProseSchedule: vestingProseSchedule,
   };
 }

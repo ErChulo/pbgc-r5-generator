@@ -27,10 +27,12 @@ var PBGC_WORDS = {
   'deferred vested': 'Adjective',
   'normal retirement age': 'Noun',
   'normal retirement date': 'Noun',
+  'early retirement date': 'Noun', // v0.8.0
   'annuity starting date': 'Noun',
   // benefit
   'accrued benefit': 'Noun',
   'accrual factor': 'Noun',
+  'short service factor': 'Noun', // v0.8.0: not the accrual factor
   'average compensation': 'Noun',
   'average monthly compensation': 'Noun',
   'covered compensation': 'Noun',
@@ -42,6 +44,10 @@ var PBGC_WORDS = {
   'single life annuity': 'Noun',
   'qualified joint and survivor annuity': 'Noun',
   'qualified pre-retirement survivor annuity': 'Noun',
+  qpsa: 'Noun', // v0.8.0
+  'lump sum death benefit': 'Noun', // v0.8.0: a death benefit, not a QPSA election
+  'subsidized early retirement': 'Noun', // v0.8.0
+  unreduced: 'Adjective', // v0.8.0
   'actuarial equivalent': 'Noun',
   'actuarial equivalence': 'Noun',
   'lump sum': 'Noun',
@@ -62,7 +68,10 @@ var PBGC_WORDS = {
   'qualified domestic relations order': 'Noun',
   'qualified social security supplement': 'Noun',
   'mandatory employee contribution': 'Noun',
+  'mandatory participant contribution': 'Noun', // v0.8.0: same provision, plan name
   'voluntary employee contribution': 'Noun',
+  'voluntary contribution': 'Noun', // v0.8.0
+  'employer contribution': 'Noun', // v0.8.0: never an employee contribution
   'employee contribution': 'Noun',
   // dates & status
   dopt: 'Noun',

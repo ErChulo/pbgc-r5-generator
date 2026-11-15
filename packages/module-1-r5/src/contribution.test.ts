@@ -1,5 +1,5 @@
 // Tests for the R5 WorkProductContribution export (contribution.js) —
-// R5 Generator v0.7.1, per docs/CONTRIBUTION_DESIGN.md §14.1. Payloads
+// R5 Generator v0.8.0, per docs/CONTRIBUTION_DESIGN.md §14.1. Payloads
 // here are INVENTED (Riverbend demo, synthetic) — no real case data.
 // The AMB suite has 73 tests in 12 groups; the R5 suite mirrors,
 // adapts, or omits each group as the design's §14.1 table directs, and
@@ -47,13 +47,13 @@ function allApproved(data) {
 function publish(data, decisions, extra) {
   return publishR5Findings({
     data, decisions: decisions || {}, sameMarks: {},
-    productVersion: '0.7.1', publishedBy: 'system', producedAt: PRODUCED_AT,
+    productVersion: '0.8.0', publishedBy: 'system', producedAt: PRODUCED_AT,
     ...(extra || {}),
   });
 }
 function assemble(log, extra) {
   return assembleR5Contribution({
-    caseId: '98765400', productVersion: '0.7.1', producedAt: PRODUCED_AT,
+    caseId: '98765400', productVersion: '0.8.0', producedAt: PRODUCED_AT,
     publishedBy: 'system', sourceSnapshotId: SNAPSHOT, log, ...(extra || {}),
   });
 }
@@ -73,9 +73,9 @@ describe('protocol version and product identity', () => {
     expect(m && m[1]).toBe('0.1.0');
     expect(R5_CONTRIBUTION_PROTOCOL_VERSION).toBe(m && m[1]);
   });
-  it('product id is "R5" and product version is "0.7.1"', () => {
+  it('product id is "R5" and product version is "0.8.0"', () => {
     expect(R5_PRODUCT_ID).toBe('R5');
-    expect(R5_PRODUCT_VERSION).toBe('0.7.1');
+    expect(R5_PRODUCT_VERSION).toBe('0.8.0');
   });
   it('the 29 R1 topic keys are the AMB set, in AMB order', () => {
     expect(R1_TOPIC_KEYS).toHaveLength(29);
@@ -249,7 +249,7 @@ describe('citation builder (AMB, adapted to document-section refs)', () => {
   it('no invented numbers: a null number stays null on the ref', () => {
     const data = demoData();
     data.documentColumns[0].imageViewerDocumentNumbers = [];
-    const built = buildEvidenceRefForAnswer('accrualFactor', D1_SLUG, answer(data, 'accrualFactor', 0), data.documentColumns[0], '0.7.1');
+    const built = buildEvidenceRefForAnswer('accrualFactor', D1_SLUG, answer(data, 'accrualFactor', 0), data.documentColumns[0], '0.8.0');
     expect(built.imageViewerDocumentNumber).toBeNull();
     expect(renderCitation(built)).toBe(IMAGE_VIEWER_NUMBER_PENDING);
   });
@@ -349,7 +349,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(f.intendedR1Topics).toEqual(['benefit_formula']);
     expect(f.caseId).toBe('98765400');
     expect(f.originatingWorkProduct).toBe('R5');
-    expect(f.originatingVersion).toBe('0.7.1');
+    expect(f.originatingVersion).toBe('0.8.0');
     expect(f.subjectScope).toBe('plan');
     expect(f.subjectIds).toEqual([]);
     expect(f.materiality).toEqual({ material: true, rule: null });
@@ -358,7 +358,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(ref.location).toEqual({ kind: 'document-section', fileName: 'Riverbend Manufacturing Pension Plan (full plan document)', section: '5.1', page: 9 });
     expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-001');
     expect(ref.accessStatus).toBe('verified');
-    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.7.1', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
+    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.8.0', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
   });
   it('a pending pair publishes as draft; an approved pair as reviewed', () => {
     const data = demoData();
@@ -594,7 +594,7 @@ describe('header sources (v0.7.1 correction — the header-evidence flag was wro
       ['Riverbend Manufacturing Pension Plan (full plan document)'])).toBe('plan-document');
   });
   it('buildEvidenceRefForHeader: actuary entry is a user-entered ref', () => {
-    const ref = buildEvidenceRefForHeader('r5-ev:date:dopt', 'Actuary entry', 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', { publishedBy: 'system', producedAt: PRODUCED_AT });
+    const ref = buildEvidenceRefForHeader('r5-ev:date:dopt', 'Actuary entry', 'Date of Plan Termination (DOPT)', demoData(), '0.8.0', { publishedBy: 'system', producedAt: PRODUCED_AT });
     expect(ref.documentId).toBe('actuary-entry');
     expect(ref.acquisition).toBe('user-entered');
     expect(ref.sourceKind).toBe('other');
@@ -602,23 +602,23 @@ describe('header sources (v0.7.1 correction — the header-evidence flag was wro
     expect(ref.imageViewerDocumentNumber).toBeNull();
   });
   it('buildEvidenceRefForHeader: TWG Memo is an imported repository ref', () => {
-    const ref = buildEvidenceRefForHeader('r5-ev:date:dopt', 'TWG Memo', 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', { publishedBy: 'system', producedAt: PRODUCED_AT });
+    const ref = buildEvidenceRefForHeader('r5-ev:date:dopt', 'TWG Memo', 'Date of Plan Termination (DOPT)', demoData(), '0.8.0', { publishedBy: 'system', producedAt: PRODUCED_AT });
     expect(ref.documentId).toBe('TWG Memo');
     expect(ref.acquisition).toBe('imported');
     expect(ref.location).toEqual({ kind: 'document', fileName: 'TWG Memo', section: null, page: null });
   });
   it('buildEvidenceRefForHeader: Book of Job is a PBGC-policy ref; PA_AMB is a work-product ref', () => {
-    const book = buildEvidenceRefForHeader('r5-ev:date:dopt', 'Book of Job', 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', { publishedBy: 'system', producedAt: PRODUCED_AT });
+    const book = buildEvidenceRefForHeader('r5-ev:date:dopt', 'Book of Job', 'Date of Plan Termination (DOPT)', demoData(), '0.8.0', { publishedBy: 'system', producedAt: PRODUCED_AT });
     expect(book.sourceKind).toBe('PBGC policy');
     expect(book.documentId).toBe('Book of Job');
-    const amb = buildEvidenceRefForHeader('r5-ev:header:front-page-facts', 'PA_AMB contribution', 'front-page facts', demoData(), '0.7.1', { publishedBy: 'system', producedAt: PRODUCED_AT });
+    const amb = buildEvidenceRefForHeader('r5-ev:header:front-page-facts', 'PA_AMB contribution', 'front-page facts', demoData(), '0.8.0', { publishedBy: 'system', producedAt: PRODUCED_AT });
     expect(amb.sourceKind).toBe('work product');
     expect(amb.acquisition).toBe('derived');
     expect(amb.location.kind).toBe('work-product');
   });
   it('buildEvidenceRefForHeader returns null for an unrecorded source', () => {
-    expect(buildEvidenceRefForHeader('r5-ev:date:dopt', null, 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', {})).toBeNull();
-    expect(buildEvidenceRefForHeader('r5-ev:date:dopt', '', 'Date of Plan Termination (DOPT)', demoData(), '0.7.1', {})).toBeNull();
+    expect(buildEvidenceRefForHeader('r5-ev:date:dopt', null, 'Date of Plan Termination (DOPT)', demoData(), '0.8.0', {})).toBeNull();
+    expect(buildEvidenceRefForHeader('r5-ev:date:dopt', '', 'Date of Plan Termination (DOPT)', demoData(), '0.8.0', {})).toBeNull();
   });
   it('demo header/date findings carry real sources: ZERO blocking missing-evidence on any header/document finding', () => {
     const log = publish(demoData(), allApproved(demoData()));
@@ -819,7 +819,7 @@ describe('publishR5Findings: rates findings', () => {
     expect(f.rationale).toContain('pasted from calculator Outputs (file formulas not verified)');
   });
   it('buildEvidenceRefForRates returns null without a provenance entry', () => {
-    expect(buildEvidenceRefForRates('lump-sum', null, demoData(), '0.7.1')).toBeNull();
+    expect(buildEvidenceRefForRates('lump-sum', null, demoData(), '0.8.0')).toBeNull();
   });
   it('rates without provenance -> exception + missing-evidence exception + blocking issue', () => {
     const data = demoData();
@@ -850,7 +850,7 @@ describe('assembleR5Contribution', () => {
     const pkg = assemble(publish(demoData(), allApproved(demoData())));
     expect(pkg.protocolVersion).toBe('0.1.0');
     expect(pkg.productId).toBe('R5');
-    expect(pkg.productVersion).toBe('0.7.1');
+    expect(pkg.productVersion).toBe('0.8.0');
     expect(pkg.caseId).toBe('98765400');
     expect(pkg.sourceSnapshotId).toBe(SNAPSHOT);
     expect(pkg.calculationRunId).toBeNull();
@@ -1101,9 +1101,9 @@ describe('snapshot', () => {
     const a = canonicalContributionInput(data, { b: 'approved' }, {});
     const b = canonicalContributionInput(data, { b: 'approved' }, {});
     expect(a).toBe(b);
-    expect(a).toContain('"productVersion":"0.7.1"');
+    expect(a).toContain('"productVersion":"0.8.0"');
     // Key order does not matter: rebuild the object with keys reversed.
-    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.7.1' };
+    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.8.0' };
     expect(canonicalContributionInput(shuffled.data, shuffled.decisions, shuffled.sameMarks)).toBe(a);
   });
   it('computeSourceSnapshotId is SHA-256 hex and stable; a same-mark change changes it', async () => {

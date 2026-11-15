@@ -1,0 +1,60 @@
+HARBORVIEW MANUFACTURING PENSION PLAN
+
+Adoption Date: December 15, 2010. Effective Date: January 1, 2011.
+
+ARTICLE 1
+DEFINITIONS
+
+1.02 "Actuarial Equivalent" shall mean an amount or series of amounts whose actuarial present value is equal to the actuarial present value of a given amount or series of amounts. The actuarial present values shall be determined based on the following assumptions: (a) Pre-retirement mortality: Unisex Pension 1984 Mortality Table, set back 3 years; (b) Pre-retirement interest: 6% per annum, compounded annually; (c) Post-retirement mortality: Unisex Pension 1984 Mortality Table, set back 3 years; (d) Post-retirement interest: 6% per annum, compounded annually.
+
+1.10 "Average Monthly Compensation" shall mean the result obtained by dividing the total Compensation of a Participant during any five (5) consecutive Plan Years in which Compensation was highest by sixty (60).
+
+1.37 "Normal Retirement Age" shall mean the Age of a Participant on his sixty-seventh (67th) birthday.
+
+1.38 "Normal Retirement Date" shall mean the first day of the month coincident with or next following a Participant's Normal Retirement Age.
+
+1.39 "One Year Break in Service" shall mean a twelve (12) consecutive month period during which an Employee has not completed more than five hundred (500) Hours of Service.
+
+1.48 "Qualified Joint and Survivor Annuity" shall mean an annuity for the life of the Participant with a survivor annuity for the life of the spouse which is equal to fifty percent (50%) of the amount of the annuity payable during the joint lives of the Participant and the spouse.
+
+1.58 "Year of Credited Service" shall mean a Plan Year during which a Participant completes at least one thousand (1,000) Hours of Service.
+
+1.59 "Year of Eligibility Service" shall mean an Eligibility Computation Period during which an Employee has completed at least one thousand (1,000) Hours of Service.
+
+1.61 "Year of Vesting Service" shall mean a Vesting Computation Period during which an Employee has completed at least one thousand (1,000) Hours of Service.
+
+ARTICLE 2
+ELIGIBILITY
+
+2.1 Eligibility Requirements. All salaried employees of the Employer are covered under this Plan. Each Employee who is a salaried employee of the Employer shall become a Participant on the first day of the month coincident with or next following the date he attains age twenty-one (21) and completes one year of service.
+
+2.2 Plan Year. The Plan Year shall mean the twelve (12) month period commencing January 1 and ending December 31.
+
+ARTICLE 3
+RETIREMENT DATES
+
+3.1 Normal Retirement. A Participant shall be eligible for a Pension on his Normal Retirement Date.
+
+3.2 Early Retirement. A Participant shall be eligible for an Early Retirement Pension if he has attained age fifty-five (55) and completed ten (10) Years of Vesting Service.
+
+ARTICLE 5
+AMOUNT OF BENEFITS
+
+5.01 Normal Retirement Pension. Subject to the provisions of Article 8, the monthly Pension payable for life commencing as of the Participant's Normal Retirement Date shall be equal to 1.5% of Average Monthly Compensation multiplied by Years of Service, not to exceed thirty (30) years.
+
+5.02 Early Retirement Pension. If payment of a Pension commences prior to the Participant's Normal Retirement Date, the amount of the Pension shall be reduced by one one-hundred-eightieth (1/180) for each month that the commencement date precedes the Participant's Normal Retirement Date.
+
+ARTICLE 6
+FORM OF BENEFIT
+
+6.01 Normal Form of Retirement Benefit. The Normal Form of Retirement Benefit shall be an annuity which provides monthly payments to the Participant continuing for his lifetime.
+
+6.02 Qualified Joint and Survivor Annuity. The Normal Form of Retirement Benefit for a married Participant shall be a Qualified Joint and Survivor Annuity.
+
+ARTICLE 8
+VESTING
+
+8.02 Vesting Schedule. A Participant shall be one hundred percent (100%) vested in his Accrued Benefit after five (5) Years of Vesting Service. A Participant with less than five (5) Years of Vesting Service shall be zero percent (0%) vested.
+
+Less than 5 0%
+5 or more 100%

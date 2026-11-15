@@ -24,7 +24,22 @@ import {
 import { blockDocuments, citationCode, headerPlanNameCell } from './columns';
 import { PROVISION_ROWS } from './provisionRows';
 import type { ProvisionAnswer, ProvisionAnswers, R5Json } from './types';
-import { rateProvenanceEntries, rateProvenanceFor } from './types';
+import { PROVISION_FIELDS, rateProvenanceEntries, rateProvenanceFor } from './types';
+import type { DocumentDateKind } from './types';
+import {
+  isMateriallyUnresolved,
+  pairKey,
+  pairReadyForFinal,
+  type ApprovalSource,
+  type ReviewDecision,
+} from './review';
+import {
+  checkRatesFreshness,
+  citationIssues,
+  dataHasRates,
+  type RatesRecord,
+} from './validate';
+import { dateNeedsConfirmation } from './uiHelpers';
 
 export const RATE_NOT_CALCULATED =
   'CALCULATED — BCV add-in function, provenance required';
@@ -286,7 +301,7 @@ function provisionsTable(
     } else if (i === 2) {
       // Adoption Date row: per-document adoption dates.
       for (let k = 0; k < 3; k++) {
-        cells.push(cell(blockDocs[k] ? blockDocs[k].adoptionDate : ''));
+        cells.push(cell(blockDocs[k] ? (blockDocs[k].adoptionDate ?? '') : ''));
       }
     } else if (i === 6) {
       for (let k = 0; k < 3; k++) {
@@ -399,4 +414,161 @@ export async function generateR5DocxBuffer(
   sameMarks: Record<string, boolean> = {},
 ): Promise<Buffer> {
   return Packer.toBuffer(buildR5Document(data, sameMarks));
+}
+
+// ---------------------------------------------------------------------------
+// Defect C — draft vs final, and the final-publication gate.
+// ---------------------------------------------------------------------------
+
+/** The document's status: 'draft' while it is being worked on, 'final'
+ * only after the gate below passes and publishFinal runs. Absent
+ * means draft. */
+export type DocumentStatus = 'draft' | 'final';
+
+export function documentStatusOf(data: R5Json): DocumentStatus {
+  return data.documentStatus === 'final' ? 'final' : 'draft';
+}
+
+export interface FinalBlocker {
+  /** "field:docIndex" for a provision pair, "header:<field>", "dates:D<n>.<kind>", or "rates". */
+  key: string;
+  /** Short plain reason (STE 100). */
+  reason: string;
+}
+
+export interface FinalGateOptions {
+  /** Where each approval came from. An approval with no recorded
+   * source counts as non-explicit — fail closed. */
+  approvalSource?: Record<string, ApprovalSource>;
+  /** The inputs the imported rates were calculated under, recorded at
+   * import time. Without it, imported rates are unverifiable and block
+   * final publication. */
+  ratesRecord?: RatesRecord | null;
+  /** Termination type the rates were calculated for (4041(c) / 4042). */
+  terminationType?: string | null;
+}
+
+const DATE_KINDS: DocumentDateKind[] = ['adoption', 'effective', 'execution', 'freeze', 'termination'];
+
+function pairBlockerReason(
+  answer: ProvisionAnswer | undefined,
+  decision: ReviewDecision | undefined,
+  source: ApprovalSource | undefined,
+  documentColumn?: R5Json['documentColumns'][number],
+): string {
+  if (!answer) return 'No answer for this document — needs review.';
+  if (answer.status === 'notApplicable' && decision === 'rejected') return 'N/A rejected — needs review.';
+  if (decision !== 'approved') {
+    if (answer.status === 'missing') return 'Missing — needs explicit review.';
+    if (answer.status === 'ambiguous') return 'Ambiguous — needs explicit review.';
+    return 'Needs review.';
+  }
+  const issues = citationIssues(answer, documentColumn);
+  if (issues.length > 0) return issues[0].message;
+  if (isMateriallyUnresolved(answer, documentColumn)) {
+    return 'Needs explicit review — a bulk approval does not clear it.';
+  }
+  return 'Needs review.';
+}
+
+/** Every reason final publication is blocked (defect C). Empty means
+ * the document may be published as final. Blocks:
+ * - header incomplete (plan name, case number, DOPT);
+ * - any provision pair not ready for final (unreviewed, or
+ *   materially unresolved without explicit per-item review, or with
+ *   a hard citation defect — see pairReadyForFinal in review.ts);
+ * - any document date with a conflict, or a classifier date whose
+ *   meaning the source does not establish (unconfirmed);
+ * - imported rates that are stale (a calculation input changed) or
+ *   unverifiable (no rates record).
+ * A working draft is never blocked by this gate: it guards only the
+ * Generate / Download of the FINAL .docx. */
+export function finalBlockers(
+  data: R5Json,
+  decisions: Record<string, ReviewDecision>,
+  opts: FinalGateOptions = {},
+): FinalBlocker[] {
+  const blockers: FinalBlocker[] = [];
+  const approvalSource = opts.approvalSource ?? {};
+  if (!data.planMetadata?.planName?.trim()) {
+    blockers.push({ key: 'header:planName', reason: 'Plan name missing.' });
+  }
+  if (!data.planMetadata?.caseNumber?.trim()) {
+    blockers.push({ key: 'header:caseNumber', reason: 'Case number missing.' });
+  }
+  if (!data.coverPage?.dopt) {
+    blockers.push({ key: 'header:dopt', reason: 'DOPT missing.' });
+  }
+  for (const field of PROVISION_FIELDS) {
+    const answers = data.provisions?.[field] ?? [];
+    if (answers.length === 0) {
+      blockers.push({ key: pairKey(field, 0), reason: 'No answer for any document — needs review.' });
+      continue;
+    }
+    answers.forEach((answer, docIndex) => {
+      const key = pairKey(field, docIndex);
+      const column = data.documentColumns?.[docIndex];
+      if (!pairReadyForFinal(answer, decisions[key], approvalSource[key], column)) {
+        blockers.push({ key, reason: pairBlockerReason(answer, decisions[key], approvalSource[key], column) });
+      }
+    });
+  }
+  (data.documentColumns ?? []).forEach((column, docIndex) => {
+    const dates = column.dates;
+    if (!dates) return;
+    for (const kind of DATE_KINDS) {
+      const entry = dates[kind];
+      if (!entry) continue;
+      if (entry.conflict) {
+        blockers.push({ key: `dates:D${docIndex + 1}.${kind}`, reason: entry.conflict });
+      } else if (dateNeedsConfirmation(entry)) {
+        blockers.push({
+          key: `dates:D${docIndex + 1}.${kind}`,
+          reason: `Confirm the ${kind} date — the source does not say what this date is.`,
+        });
+      }
+    }
+  });
+  if (dataHasRates(data)) {
+    const check = checkRatesFreshness(data, opts.ratesRecord ?? null, opts.terminationType ?? null);
+    if (!check.fresh) {
+      blockers.push({
+        key: 'rates',
+        reason: check.changedInputs.includes('rates record missing')
+          ? 'Rates were imported but their inputs were not recorded — re-import the calculator or confirm the inputs are unchanged.'
+          : `Rates are stale — changed: ${check.changedInputs.join(', ')}. Re-run the calculator.`,
+      });
+    }
+  }
+  return blockers;
+}
+
+/** True when nothing blocks final publication. */
+export function canPublishFinal(
+  data: R5Json,
+  decisions: Record<string, ReviewDecision>,
+  opts: FinalGateOptions = {},
+): boolean {
+  return finalBlockers(data, decisions, opts).length === 0;
+}
+
+/** Publish as final: when the gate passes, returns a copy of the data
+ * with documentStatus 'final'; when it does not pass, returns the
+ * data unchanged with the blockers listed. The caller generates /
+ * downloads the final .docx only when ok is true. */
+export function publishFinal(
+  data: R5Json,
+  decisions: Record<string, ReviewDecision>,
+  opts: FinalGateOptions = {},
+): { ok: boolean; blockers: FinalBlocker[]; data: R5Json } {
+  const blockers = finalBlockers(data, decisions, opts);
+  if (blockers.length > 0) return { ok: false, blockers, data };
+  return { ok: true, blockers: [], data: { ...data, documentStatus: 'final' } };
+}
+
+/** Re-open a final document as a working draft (any edit does this —
+ * see applyAnswerEdit in review.ts and invalidateStaleRates in
+ * validate.ts). */
+export function reopenDraft(data: R5Json): R5Json {
+  return { ...data, documentStatus: 'draft' };
 }

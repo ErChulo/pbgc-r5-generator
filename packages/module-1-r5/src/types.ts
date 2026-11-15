@@ -4,6 +4,78 @@
 
 export type ProvisionStatus = 'present' | 'notApplicable' | 'missing' | 'ambiguous';
 
+/** Lifecycle of one provision in one document (v1.4.0, defect A —
+ * the carry-forward model, docs/REVIEW_VALIDATION.md).
+ * - notApplicable: the plan has no such provision — ONLY with affirmative
+ *   evidence (see hasAffirmativeAbsenceEvidence in review.ts). Silence
+ *   in an amendment is never notApplicable.
+ * - missing: this document says nothing usable about the provision, and
+ *   no earlier document governs it either.
+ * - unchanged: the operative rule in this document is the governing rule
+ *   (first stated here, or the same as the governing rule, or carried
+ *   forward from an earlier governing document because this amendment
+ *   is silent about the provision).
+ * - amended: this document states a different operative rule — it
+ *   becomes the governing rule from here on.
+ * - superseded: this document's rule governed until a later document
+ *   amended it. The value is still shown (it governed at the time);
+ *   the lifecycle only records that a later document replaced it. */
+export type ProvisionLifecycle = 'notApplicable' | 'missing' | 'unchanged' | 'amended' | 'superseded';
+
+/** Trace for a carried-forward value (v1.4.0, defect A): the value in
+ * this document's column comes from the earlier governing document
+ * named here — the amendment was silent about the provision, so the
+ * governing rule carries forward instead of the cell going missing. */
+export interface CarriedForward {
+  fromDocumentIndex: number;
+  fromDocument: string;
+  value: string | number | null;
+}
+
+/** One document's extraction result, as produced by the extraction
+ * builder (per-document output shape, v1.4.0 contract). The
+ * reconciliation in review.ts consumes this shape: `normalized`
+ * (operative rule + conditions) is the comparison input for
+ * unchanged / amended / superseded, and `citation` carries the trace
+ * to the source document. A missing value is safer than an incorrect
+ * one — when the source is insufficient the builder returns `missing`
+ * or `ambiguous`, never a guessed value. */
+export interface PerDocumentExtractionCitation {
+  document?: string | null;
+  page?: string | number | null;
+  section?: string | null;
+  /** Extracted supporting text (the sentence or passage the value comes from). */
+  text?: string | null;
+  imageViewerDocumentNumber?: string | null;
+  /** Date the cited provision was in effect, when the source states it. */
+  effectiveDate?: string | null;
+}
+
+export interface PerDocumentExtraction {
+  field: string;
+  documentIndex: number;
+  status: 'present' | 'notApplicable' | 'missing' | 'ambiguous';
+  value: string | number | null;
+  /** Normalized operative rule + conditions: the comparison input for
+   * unchanged / amended / superseded. `affirmativeEvidence` is the
+   * builder's statement of what shows the plan has no such provision
+   * (required for a notApplicable claim). */
+  normalized?: {
+    operativeRule?: string | null;
+    conditions?: string[];
+    affirmativeEvidence?: string | null;
+    [key: string]: unknown;
+  } | null;
+  conditions?: string[];
+  operativeText?: string | null;
+  groups?: string[] | null;
+  dates?: unknown;
+  exceptions?: string[] | null;
+  alternatives?: string[] | null;
+  citation?: PerDocumentExtractionCitation | null;
+  sourceText?: string | null;
+}
+
 export interface ProvisionAnswer {
   status: ProvisionStatus;
   value: string | number | null;
@@ -12,9 +84,29 @@ export interface ProvisionAnswer {
     page?: string | number | null;
     section?: string | null;
     imageViewerDocumentNumber?: string | null;
+    /** Extracted supporting text (v1.4.0, defect B). Never invented;
+     * null means the extraction did not supply it. */
+    text?: string | null;
+    /** Date the cited provision was in effect (v1.4.0, defect B).
+     * Falls back to the document column's effective date. */
+    effectiveDate?: string | null;
   } | null;
   note?: string | null;
   audit?: string[];
+  /** Lifecycle of this provision in this document (v1.4.0, defect A).
+   * Absent on pre-v1.4.0 answers: they were written before the
+   * carry-forward model and are read as before. */
+  lifecycle?: ProvisionLifecycle;
+  /** Set when the value was carried forward from an earlier governing
+   * document (v1.4.0, defect A). Null/absent means the value comes
+   * from this document itself. */
+  carriedForward?: CarriedForward | null;
+  /** True when a reviewer has checked the citation against the source
+   * document (v1.4.0, defect B). Only clears the page-unknown
+   * ("citation verification required") block; a missing document,
+   * section, supporting text, or effective date must be fixed by an
+   * edit, not waved through. */
+  citationVerified?: boolean;
 }
 
 /** Per-document answers for one provision (v1.1.0): one answer per
@@ -55,6 +147,60 @@ export function normalizeProvisionAnswers(
   return out;
 }
 
+/** One date of a document, kept apart from every other date (v1.4.0,
+ * defect D). Each date has its own value, its own meaning, and its own
+ * source. A date is never taken from another date's slot: the first
+ * date found in a document is NOT its effective date. `confirmed` is
+ * true only when the source establishes the date's meaning — an
+ * explicitly labelled date ("Effective Date: January 1, 2011") or a
+ * value typed by the actuary under a labelled field. A value found
+ * with no label is never assigned to a role; it is listed in
+ * DocumentDates.unlabelledDates for the reviewer to place. `conflict`
+ * names the disagreement when two different dates claim one role. */
+export type DocumentDateKind = 'adoption' | 'effective' | 'execution' | 'freeze' | 'termination';
+
+export interface DocumentDateEntry {
+  value: string | null;
+  meaning: string;
+  source: string | null;
+  confirmed: boolean;
+  conflict?: string | null;
+}
+
+export interface DocumentDates {
+  adoption: DocumentDateEntry;
+  effective: DocumentDateEntry;
+  execution: DocumentDateEntry;
+  freeze: DocumentDateEntry;
+  termination: DocumentDateEntry;
+  /** Dates found in the document with no label saying what they are.
+   * Offered for confirmation; never assigned to a role by the app. */
+  unlabelledDates?: string[];
+}
+
+/** One labelled date entry. `meaning` is a short plain phrase, e.g.
+ * "Date the provisions take effect". */
+export function makeDocumentDateEntry(
+  value: string | null,
+  meaning: string,
+  source: string | null,
+  confirmed: boolean,
+  conflict?: string | null,
+): DocumentDateEntry {
+  const entry: DocumentDateEntry = { value, meaning, source, confirmed };
+  if (conflict !== null && conflict !== undefined) entry.conflict = conflict;
+  return entry;
+}
+
+/** The short meaning phrase for each document-date kind. */
+export const DOCUMENT_DATE_MEANINGS: Record<DocumentDateKind, string> = {
+  adoption: 'Date the plan or amendment was adopted',
+  effective: 'Date the provisions take effect',
+  execution: 'Date the document was signed',
+  freeze: 'Date benefit accruals ceased',
+  termination: 'Date the plan terminated',
+};
+
 export interface DocumentColumn {
   documentName: string;
   documentType: string;
@@ -68,6 +214,13 @@ export interface DocumentColumn {
   /** Phase-in qualifying conditions, as text (v1.2.0). */
   phaseInNote: string | null;
   imageViewerDocumentNumbers: string[];
+  /** Per-date model (v1.4.0, defect D): adoption, effective, execution,
+   * freeze, and termination dates kept apart, each with value, meaning,
+   * source, and confirmation. Absent on pre-v1.4.0 columns. The flat
+   * effectiveDate / adoptionDate stay the authoritative rendered values;
+   * normalizeR5Json keeps them in step with dates.effective /
+   * dates.adoption (single-entry rule: one value, entered once). */
+  dates?: DocumentDates | null;
 }
 
 /** One BCV add-in call that produced a header rate. Confirmed mapping
@@ -119,6 +272,11 @@ export interface R5Json {
   /** Per-fact header sources, keyed by field name (planMetadata and
    * coverPage fields). Optional: absent means unrecorded. */
   headerSources?: Record<string, HeaderSource>;
+  /** Working draft or approved final document (v1.4.0, defect C).
+   * Absent means draft: only an explicit publish step (publishFinal in
+   * generate.ts, after the final gate passes) sets 'final', and any
+   * edit re-opens the document to 'draft'. */
+  documentStatus?: 'draft' | 'final';
   planMetadata: {
     planName: string;
     planNumber?: string | null;
@@ -197,14 +355,43 @@ export function normalizeR5Json(data: unknown): R5Json {
     if (!(field in provisions)) provisions[field] = normalizeProvisionAnswers(src[field], docCount);
   }
   // Unknown dates / phase-in fields are null, never a made-up date.
-  const documentColumns = (Array.isArray(d.documentColumns) ? d.documentColumns : []).map((c) => ({
-    ...c,
-    effectiveDate: c.effectiveDate ?? null,
-    adoptionDate: c.adoptionDate ?? null,
-    phaseInPercent: c.phaseInPercent ?? null,
-    phaseInAmount: c.phaseInAmount ?? null,
-    phaseInNote: c.phaseInNote ?? null,
-  }));
+  // Single-entry rule (v1.4.0, defect D): when a column carries the
+  // per-date model (`dates`), the flat effectiveDate / adoptionDate and
+  // dates.effective / dates.adoption are kept in step — the flat field
+  // is the authoritative rendered value, so when both are present the
+  // dates entry follows the flat field, and when only the dates entry
+  // has a value the flat field takes it. A column with no `dates`
+  // passes through unchanged, so v1.3.0 files normalize exactly as
+  // before (their canonical contribution input is untouched).
+  const documentColumns = (Array.isArray(d.documentColumns) ? d.documentColumns : []).map((c) => {
+    const col: DocumentColumn = {
+      ...c,
+      effectiveDate: c.effectiveDate ?? null,
+      adoptionDate: c.adoptionDate ?? null,
+      phaseInPercent: c.phaseInPercent ?? null,
+      phaseInAmount: c.phaseInAmount ?? null,
+      phaseInNote: c.phaseInNote ?? null,
+    };
+    const dates = (c as DocumentColumn).dates;
+    if (dates && typeof dates === 'object') {
+      const next: DocumentDates = { ...(dates as DocumentDates) };
+      ([
+        ['effective', 'effectiveDate'],
+        ['adoption', 'adoptionDate'],
+      ] as Array<['effective' | 'adoption', 'effectiveDate' | 'adoptionDate']>).forEach(([kind, flat]) => {
+        const entry = (next as DocumentDates)[kind];
+        if (entry && typeof entry === 'object') {
+          if (col[flat] !== null && col[flat] !== undefined && col[flat] !== '') {
+            next[kind] = { ...entry, value: col[flat] };
+          } else if (entry.value !== null && entry.value !== undefined && entry.value !== '') {
+            col[flat] = entry.value;
+          }
+        }
+      });
+      col.dates = next;
+    }
+    return col;
+  });
   // Header sources pass through unchanged when present; absent means
   // unrecorded (never a guessed source). A non-object value is dropped,
   // and the key is omitted entirely when absent so the canonical
@@ -213,7 +400,7 @@ export function normalizeR5Json(data: unknown): R5Json {
   if (d.headerSources && typeof d.headerSources === 'object' && !Array.isArray(d.headerSources)) {
     out.headerSources = d.headerSources;
   } else {
-    delete (out as Record<string, unknown>).headerSources;
+    delete (out as unknown as Record<string, unknown>).headerSources;
   }
   return out;
 }

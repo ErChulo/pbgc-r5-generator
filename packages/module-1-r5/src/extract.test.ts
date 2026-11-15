@@ -127,6 +127,84 @@ describe('extractPdf', () => {
     const r = extractFile(new Uint8Array(Buffer.from('x', 'utf8')), 'plan.xlsx');
     expect(r.error).toMatch(/Unsupported file type/);
   });
+  it('attaches real page numbers from the page objects (v0.8.0)', () => {
+    // Two text pages with distinct text. Page 1 writes /Contents BEFORE
+    // /Type in its dict (the St. Rose shape); page 2 writes /Type first.
+    const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Page one text: Normal Retirement Age is age 65) Tj ET\n');
+    const s2 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Page two text: vesting schedule follows) Tj ET\n');
+    const c1 = zlib.deflateSync(s1);
+    const c2 = zlib.deflateSync(s2);
+    const objects: string[] = [];
+    objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+    objects[2] = '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>';
+    objects[3] = '<< /Contents 4 0 R /Parent 2 0 R /MediaBox [0 0 612 792] /Type /Page /Resources << /Font << /F1 5 0 R >> >> >>';
+    objects[4] = `<< /Length ${c1.length} /Filter /FlateDecode >>`;
+    objects[5] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+    objects[6] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> >>';
+    objects[7] = `<< /Length ${c2.length} /Filter /FlateDecode >>`;
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [0];
+    for (let n = 1; n <= 7; n++) {
+      offsets[n] = Buffer.byteLength(pdf);
+      if (n === 4) pdf += `4 0 obj\n${objects[4]}\nstream\n` + c1.toString('latin1') + '\nendstream\nendobj\n';
+      else if (n === 7) pdf += `7 0 obj\n${objects[7]}\nstream\n` + c2.toString('latin1') + '\nendstream\nendobj\n';
+      else pdf += `${n} 0 obj\n${objects[n]}\nendobj\n`;
+    }
+    const xref = Buffer.byteLength(pdf);
+    pdf += `xref\n0 8\n0000000000 65535 f \n`;
+    for (let n = 1; n <= 7; n++) pdf += String(offsets[n]).padStart(10, '0') + ' 00000 n \n';
+    pdf += `trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    const r = extractPdf(new Uint8Array(Buffer.from(pdf, 'latin1')));
+    expect(r.error).toBeNull();
+    expect(r.pages).toBe(2);
+    expect(r.pageNumbering).toBe('object');
+    expect(r.firstTextPage).toBe(1);
+    expect(r.pageTexts.length).toBe(2);
+    expect(r.pageTexts[0].page).toBe(1);
+    expect(r.pageTexts[0].text).toContain('Page one text');
+    expect(r.pageTexts[1].page).toBe(2);
+    expect(r.pageTexts[1].text).toContain('Page two text');
+    expect(r.text).toContain('\f'); // pages joined with a form feed
+  });
+  it('labels stream-order numbering honestly when no /Type /Page objects exist', () => {
+    const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (First stream text) Tj ET\n');
+    const s2 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Second stream text) Tj ET\n');
+    const c1 = zlib.deflateSync(s1);
+    const c2 = zlib.deflateSync(s2);
+    const objects: string[] = [];
+    objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
+    objects[2] = '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>';
+    objects[3] = '<< /Type /Sheet /Parent 2 0 R /Contents 4 0 R >>'; // not /Page
+    objects[4] = `<< /Length ${c1.length} /Filter /FlateDecode >>`;
+    objects[5] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+    objects[6] = '<< /Type /Sheet /Parent 2 0 R /Contents 7 0 R >>'; // not /Page
+    objects[7] = `<< /Length ${c2.length} /Filter /FlateDecode >>`;
+    let pdf = '%PDF-1.4\n';
+    const offsets: number[] = [0];
+    for (let n = 1; n <= 7; n++) {
+      offsets[n] = Buffer.byteLength(pdf);
+      if (n === 4) pdf += `4 0 obj\n${objects[4]}\nstream\n` + c1.toString('latin1') + '\nendstream\nendobj\n';
+      else if (n === 7) pdf += `7 0 obj\n${objects[7]}\nstream\n` + c2.toString('latin1') + '\nendstream\nendobj\n';
+      else pdf += `${n} 0 obj\n${objects[n]}\nendobj\n`;
+    }
+    const xref = Buffer.byteLength(pdf);
+    pdf += `xref\n0 8\n0000000000 65535 f \n`;
+    for (let n = 1; n <= 7; n++) pdf += String(offsets[n]).padStart(10, '0') + ' 00000 n \n';
+    pdf += `trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    const r = extractPdf(new Uint8Array(Buffer.from(pdf, 'latin1')));
+    expect(r.error).toBeNull();
+    expect(r.pages).toBe(2);
+    expect(r.pageNumbering).toBe('stream-order');
+    expect(r.pageTexts.length).toBe(2);
+    expect(r.pageTexts[0].page).toBe(1);
+    expect(r.pageTexts[1].page).toBe(2);
+    expect(r.pageTexts[0].text).toContain('First stream text');
+    expect(r.pageTexts[1].text).toContain('Second stream text');
+  });
+  it('never fabricates a page for .docx (pages null)', () => {
+    const r = extractDocx(new Uint8Array(Buffer.from('hello, not a docx', 'utf8')));
+    expect(r.pages).toBeNull();
+  });
 });
 
 describe('readZip', () => {

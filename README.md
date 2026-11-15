@@ -253,6 +253,57 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.8.0 — Review mirror, citation-text fix, independent actuarial suite
+(2026-11-15): Part 2 of the audit (defects A–D,
+`docs/REVIEW_VALIDATION.md`) is now built into the HTML, and Part 1's
+pipeline has its build region. Dates are classified per role — the
+first date found is never the effective date, an unlabelled date is
+listed for the reviewer, never assigned. "Approve all" is safe: it
+approves only present pairs with a complete citation, skips the rest
+with reasons, never overwrites a reject, and records
+`approvalSource` (explicit vs bulk). An edit resets that pair's
+approval to pending and re-opens a final document to draft. Final
+Generate runs `publishFinal`: missing/ambiguous pairs, citation
+defects, date conflicts, and stale rates all block, and a clean case
+publishes to `final`. A citation with an unknown page can be verified
+by the reviewer; verification never resets an approval. Imported
+rates record their inputs; a header edit that changes an input clears
+the rates and re-opens the draft. Schema is v1.4.0. Citation-text gap
+fixed (Part 1 flag): block rules now return `sourceText`, `cleanText`
+no longer merges a sentence-final period with the next section number,
+and section numbers compare numerically (4.02 = 4.2) — `verifyCitations`
+reports `[]` on both sample plans, recall unchanged (St. Rose
+39/15/7/0, Blond 41/19/1/0). Independent actuarial suite
+(`tests/fixtures/`, `scripts/verify_actuarial.cjs`): 15 fictional
+defined-benefit plans, 59 hand-written expected fields — precision
+1.000, recall 1.000, 0 false positives, 0 abstentions, dates 34/34,
+citation text on 59/59 true positives. Adversarial cases covered:
+age 65 vs 67, 1/180 vs 1/120, employer vs employee contributions,
+QJSA % vs QPSA %, adoption vs effective date, amendment silence vs
+express termination, identical provisions in different words,
+different provisions in similar words. Five small parser
+generalizations were needed to reach it (QPSA percent in parens after
+a word percent; average-compensation divisor from a number-word with
+parenthetical digits; formula percent in parens + possessives) —
+each is a general drafting pattern, none is fixture-tuned, and each
+has a unit test. Timing (Node, this VM, median of 5): demo generation
+204 ms; St. Rose PDF extract 710 ms / scraper 3,218 ms / generation
+175 ms; Blond PDF extract 1,119 ms / scraper 5,612 ms / generation
+191 ms; largest fixture scraper 105 ms / generation 190 ms.
+Verified: 422 tests pass (3 new), harnesses all green —
+template-fill 35 + 46, missing-items 60 + 15, rates 37, contribution
+60, review-mirror 77 (new), actuarial ALL GREEN (new); build
+byte-identical on re-run; 0 `fetch`; `r5-generator.html` 1,116,288
+bytes. Still open: Phase 4 (CI, office Word test, real file:// Edge
+load), the merge registry, the SPARR-invalidation scope question
+(`invalidateStaleRates` clears cover-page rates only, not
+`planMetadata.sparr`), and three residual parser gaps — eligibility
+years with parenthetical digits or a service qualifier ("one (1)
+Year of Eligibility Service"), percents written only in words with
+no parenthetical digits, and the early-service kind rendering
+differing by section (sentence rule "10 yrs service" vs §4.02 block
+"10 yrs vesting svc" for the same words). Full detail:
+`docs/RELEASE_NOTES_v0.8.0.md`.
 v0.7.1 — Header-evidence correction (2026-11-14, user ruling): the
 v0.7.0 design flagged header/document facts as missing evidence. The
 user ruled that flag wrong — header facts DO have sources (the Book of

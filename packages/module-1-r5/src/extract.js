@@ -14,7 +14,14 @@
 //     order (fragments are re-ordered by Tm y, then x, within each
 //     content stream — stream order is column order, not reading order,
 //     so a two-column table otherwise comes out as two separate columns;
-//     see orderFragsByLine). It handles
+//     see orderFragsByLine). It maps each content stream to its REAL
+//     PDF page number from the page tree (/Type /Page objects and their
+//     /Contents refs; see pdfPageMap) and joins pages with a form-feed
+//     line, so the scraper can carry the page onto each citation. When
+//     the page tree is hidden in compressed object streams, pages are
+//     numbered in content-stream order and the result says so
+//     (pageNumbering: 'stream-order'). .docx has no pages: page is null,
+//     never fabricated.
 //     literal strings (with PDF escapes and octal codes), hex strings
 //     (UTF-16BE when the bytes look like it, else WinAnsi/latin-1),
 //     and WinAnsi byte mapping. It does NOT do OCR: a scanned image-only
@@ -361,6 +368,53 @@ function orderFragsByLine(frags) {
   return lines.map(function (l) { return l.frags; });
 }
 
+/* ---------------- PDF page mapping (real page numbers) ---------------- */
+// A citation needs a REAL page number, never a fabricated one. The page
+// tree gives it: each /Type /Page object lists its /Contents stream(s),
+// so a content stream's enclosing object number maps to a page number
+// (1-based, in page-object order). When the page tree is hidden in
+// compressed object streams (Blonder Tongue), no /Type /Page is visible
+// in the raw bytes and the map cannot be built — then pages are numbered
+// in content-stream order (the same estimate the old `pages` fallback
+// used) and the result says so (`pageNumbering: 'stream-order'`), so a
+// consumer can tell a real page number from an estimated one.
+function pdfObjectStarts(latin) {
+  var starts = [], re = /(\d+)\s+0\s+obj\b/g, m;
+  while ((m = re.exec(latin)) !== null) starts.push({ num: parseInt(m[1], 10), index: m.index });
+  return starts;
+}
+function enclosingObj(starts, pos) {
+  var found = null;
+  for (var i = 0; i < starts.length; i++) { if (starts[i].index < pos) found = starts[i]; else break; }
+  return found ? found.num : null;
+}
+function pdfPageMap(latin) {
+  var starts = pdfObjectStarts(latin);
+  var pageOfObj = {}, pageCount = 0;
+  var re = /\/Type\s*\/Page(?![A-Za-z])/g, m;
+  while ((m = re.exec(latin)) !== null) {
+    var objNum = enclosingObj(starts, m.index);
+    if (objNum === null) return null;
+    pageCount++;
+    // /Contents can sit before /Type in the dict (St. Rose writes
+    // "/Contents 6 0 R ... /Type/Page"), so search the whole enclosing
+    // object body, from its "N 0 obj" to its "endobj".
+    var objStart = null;
+    for (var i = 0; i < starts.length; i++) { if (starts[i].num === objNum && starts[i].index < m.index) objStart = starts[i].index; }
+    if (objStart === null) return null;
+    var endObj = latin.indexOf('endobj', m.index);
+    if (endObj < 0 || endObj - objStart > 20000) return null;
+    var body = latin.slice(objStart, endObj);
+    var cm = /\/Contents\s*(\[[^\]]*\]|\d+\s+0\s+R)/.exec(body);
+    if (!cm) return null;
+    var refs = cm[1].match(/(\d+)\s+0\s+R/g) || [];
+    if (!refs.length) return null;
+    refs.forEach(function (r) { pageOfObj[parseInt(r, 10)] = pageCount; });
+  }
+  if (!pageCount) return null;
+  return { pageOfObj: pageOfObj, pageCount: pageCount };
+}
+
 function extractPdf(bytes) {
   try {
     var latin = "";
@@ -371,7 +425,13 @@ function extractPdf(bytes) {
     }
     latin = out.join("");
     var pages = (latin.match(/\/Type\s*\/Page(?![A-Za-z])/g) || []).length;
-    var textParts = [], streamsWithText = 0;
+    var pageMap = pdfPageMap(latin);
+    var objStarts = pdfObjectStarts(latin);
+    // Per-stream decoded lines, kept with their enclosing object number
+    // so pages can be assigned AFTER all streams are read: object
+    // numbering only when every text stream maps to a page, else
+    // stream-order numbering for all of them (never a mix).
+    var streamTexts = [], streamsWithText = 0;
     var re = /stream\r?\n/g, m;
     while ((m = re.exec(latin)) !== null) {
       var start = m.index + m[0].length;
@@ -406,28 +466,46 @@ function extractPdf(bytes) {
       // visual line becomes one text line, so table rows come out as
       // "Less than 4  0%" instead of two separate columns.
       var lines = orderFragsByLine(frags);
+      var streamLines = [];
       lines.forEach(function (line) {
         var parts = [];
         line.forEach(function (f) {
           if (parts.length && f.text && !/^\s/.test(f.text) && !/\s$/.test(parts[parts.length - 1])) parts.push(" ");
           parts.push(f.text);
         });
-        textParts.push(parts.join(""));
-        textParts.push("\n");
+        streamLines.push(parts.join(""));
       });
-      textParts.push("\n");
+      streamTexts.push({ obj: enclosingObj(objStarts, m.index), lines: streamLines });
     }
+    // Assign pages. Object numbering when the page map covers every text
+    // stream; otherwise stream-order numbering (1, 2, 3, … in file order).
+    var allMapped = !!pageMap && streamTexts.every(function (st) { return st.obj !== null && pageMap.pageOfObj[st.obj] !== undefined; });
+    var pageNumbering = allMapped ? 'object' : 'stream-order';
+    var pageLines = {}, pageOrder = [];
+    streamTexts.forEach(function (st, i) {
+      var pg = allMapped ? pageMap.pageOfObj[st.obj] : (i + 1);
+      if (!pageLines[pg]) { pageLines[pg] = []; pageOrder.push(pg); }
+      if (pageLines[pg].length) pageLines[pg].push('');
+      pageLines[pg] = pageLines[pg].concat(st.lines);
+    });
+    pageOrder.sort(function (a, b) { return a - b; });
+    var pageTexts = pageOrder.map(function (pg) {
+      return { page: pg, text: pageLines[pg].join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '') };
+    }).filter(function (pt) { return pt.text.length > 0; });
     // Page count fallback: some PDFs (Blonder Tongue) keep the page tree
     // in compressed object streams, so /Type /Page is not visible in the
     // raw bytes. One content stream per page is the norm in OCR-layer
     // PDFs, so streamsWithText is a usable estimate then — and only then.
     if (!pages && streamsWithText) pages = streamsWithText;
-    var text = textParts.join("").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\s+$/g, "");
+    // Pages are joined with a form-feed line between them: the scraper
+    // treats \f as a page break and carries the page number onto each
+    // sentence's citation. No \f is ever inserted inside a page.
+    var text = pageTexts.map(function (pt) { return pt.text; }).join('\n\f\n').replace(/^\n+|\s+$/g, '');
     if (!text) {
-      return { kind: "pdf", text: "", pages: pages || null, chars: 0, streamsWithText: streamsWithText,
+      return { kind: "pdf", text: "", pages: pages || null, chars: 0, streamsWithText: streamsWithText, pageNumbering: pageNumbering, pageTexts: [], firstTextPage: null,
         error: "No text layer found in this PDF. It is probably a scanned image-only PDF — OCR is not built into this app. Paste the text instead, or use the scraper prompt." };
     }
-    return { kind: "pdf", text: text, pages: pages || null, chars: text.length, streamsWithText: streamsWithText, error: null };
+    return { kind: "pdf", text: text, pages: pages || null, chars: text.length, streamsWithText: streamsWithText, pageNumbering: pageNumbering, pageTexts: pageTexts, firstTextPage: pageTexts[0].page, error: null };
   } catch (e) {
     return { kind: "pdf", text: "", pages: null, chars: 0, error: "Could not read this PDF: " + (e && e.message ? e.message : String(e)) };
   }
@@ -447,9 +525,10 @@ if (typeof globalThis !== "undefined") {
   globalThis.R5Extract = {
     inflate: inflate, inflateZlib: inflateZlib, readZip: readZip,
     extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile,
-    decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine
+    decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine,
+    pdfPageMap: pdfPageMap
   };
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine };
+  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine, pdfPageMap: pdfPageMap };
 }

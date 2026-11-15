@@ -95,7 +95,7 @@ describe('scraper on synthetic plan text (with compromise.js)', () => {
   });
   it('finds normal / early / late / deferred retirement', () => {
     expect(p.normalRetirementAgeService.value).toBe('Age 65; 5 yrs service');
-    expect(p.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+    expect(p.normalRetirementStartDate.value).toBe('1st day of month coincident with or next following age 65');
     expect(p.earlyReducedAgeService.value).toBe('Age 55; 10 yrs service');
     expect(p.earlyRetirementAdjustment.value).toContain('1/15');
     expect(p.earlyRetirementAdjustment.value).toContain('1/30');
@@ -299,7 +299,7 @@ describe('start-date rules (items 7 and 10)', () => {
       'Section 1.38 "Normal Retirement Date" shall mean the first day of the month coincident with or next following a Participant\'s Normal Retirement Age.',
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.normalRetirementStartDate.status).toBe('present');
-    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month coincident with or next following age 65');
     expect(r.provisions.normalRetirementStartDate.citation.section).toBe('1.38');
   });
   it('reads item 7 from the NRD definition despite OCR word-swap ("first of day the month", Blond app text)', () => {
@@ -308,7 +308,7 @@ describe('start-date rules (items 7 and 10)', () => {
       'Section 1.38 "Normal Retirement Date" shall mean the first of day the month coincident with or next following a Participant\'s Normal Retirement Age.',
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.normalRetirementStartDate.status).toBe('present');
-    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month coincident with or next following age 65');
   });
   it('reads item 7 from the St. Rose definition + commencement phrasings', () => {
     const r = scrapePlanText(
@@ -316,7 +316,7 @@ describe('start-date rules (items 7 and 10)', () => {
       'Section 4.1 Payment of a Pension shall commence as of the first day of the month coinciding with or next following the Normal Retirement Date or actual Retirement, if later.',
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.normalRetirementStartDate.status).toBe('present');
-    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month coincident with or next following age 65');
   });
   it('infers item 7, flagged, when benefits commence ON the NRD with no first-day rule', () => {
     const r = scrapePlanText(
@@ -335,7 +335,7 @@ describe('start-date rules (items 7 and 10)', () => {
       'Section 1.38 "Normal Retirement Date" shall mean the first day of the month coincident with or next following a Participant\'s Normal Retirement Age.',
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.normalRetirementAgeService.value).toBe('Age 62');
-    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 62');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month coincident with or next following age 62');
     expect(r.provisions.normalRetirementStartDate.value).not.toContain('65');
   });
   it('does not read the early-retirement age as the normal start age (Blond §4.02 form)', () => {
@@ -344,9 +344,9 @@ describe('start-date rules (items 7 and 10)', () => {
       'Section 1.37 "Normal Retirement Age" shall mean the Age of a Participant on his sixty-fifth (65th) birthday.\n' +
       'Section 1.38 "Normal Retirement Date" shall mean the first day of the month coincident with or next following a Participant\'s Normal Retirement Age.',
       { documentName: DOC_NAME, docIndex: 0, nlp });
-    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month after age 65');
+    expect(r.provisions.normalRetirementStartDate.value).toBe('1st day of month coincident with or next following age 65');
     expect(r.provisions.normalRetirementStartDate.value).not.toContain('45');
-    expect(r.provisions.earlyRetirementStartDate.value).toBe('1st day of month after early retirement');
+    expect(r.provisions.earlyRetirementStartDate.value).toBe('1st day of month coincident with or next following early retirement');
   });
   it('reads item 10 from the ERD definition and from early commencement', () => {
     const r = scrapePlanText(
@@ -355,7 +355,7 @@ describe('start-date rules (items 7 and 10)', () => {
       'Section 5.02 Payment of the Early Retirement Benefit shall commence as of the first day of the calendar month coincident with or next following the date he retires early.',
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.earlyRetirementStartDate.status).toBe('present');
-    expect(r.provisions.earlyRetirementStartDate.value).toBe('1st day of month after early retirement');
+    expect(r.provisions.earlyRetirementStartDate.value).toBe('1st day of month coincident with or next following early retirement');
   });
   it('infers item 10, flagged, when early benefits commence ON the ERD with no first-day rule', () => {
     const r = scrapePlanText(
@@ -440,5 +440,288 @@ describe('app-path regressions', () => {
       'Section 1.58 "Year of Credited Service": The term "Year of Credited Service" shall mean a Plan Year during which a Participant completes the number of Hours of Service specified below:\n1,800 or More 1,350 to 1,799 1,000 to 1,349 Less than 1,000\nCredited Future Service\n1 Year 3/4 Year 1/2 Year 0',
       { documentName: DOC_NAME, docIndex: 0, nlp });
     expect(r.provisions.benefitService.value).toBe('1,800 hrs = 1 yr; 1,350 hrs = 3/4 yr; 1,000 hrs = 1/2 yr');
+  });
+});
+
+// v0.8.0 defect regressions — one test per defect, on hand-written
+// fictional snippets (general pattern classes, not fixtures). Each
+// asserts the structured reading, not just the display value, so a
+// later silent reduction to a bare number fails the test.
+describe('v0.8.0 defect regressions', () => {
+  it('defect 1: NRA "later of age 65 or fifth anniversary" keeps both alternatives', () => {
+    const r = scrapePlanText(
+      'Section 2.1 Normal Retirement Age means the later of age 65 or the fifth anniversary of participation in the Plan.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('Age 65 or 5th anniv. participation, if later');
+    expect(a.normalized.basis).toBe('laterOf');
+    expect(a.normalized.alternatives).toEqual([
+      { kind: 'age', value: 65, age: 65 },
+      { kind: 'anniversary', value: 5, years: 5, basis: 'participation' },
+    ]);
+    expect(a.operativeText).toContain('later of age 65 or the fifth anniversary');
+  });
+  it('defect 1: NRA "earlier of" is a different basis, not the same bare age', () => {
+    const r = scrapePlanText(
+      'Section 2.1 Normal Retirement Age means the earlier of age 65 or the tenth anniversary of participation in the Plan.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const a = r.provisions.normalRetirementAgeService;
+    expect(a.value).toBe('Age 65 or 10th anniv. participation, if earlier');
+    expect(a.normalized.basis).toBe('earlierOf');
+    expect(a.normalized.alternatives[1].years).toBe(10);
+  });
+  it('defect 2: NRD wording classes stay distinct — coincident, next following, coincident-or-next-following', () => {
+    const coincident = scrapePlanText(
+      'Section 1.38 "Normal Retirement Date" shall mean the first day of the month coincident with a Participant\'s Normal Retirement Age.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(coincident.provisions.normalRetirementStartDate.value).toBe('1st day of month coincident with NRA');
+    expect(coincident.provisions.normalRetirementStartDate.normalized.wordingClass).toBe('coincident');
+    expect(coincident.provisions.normalRetirementStartDate.normalized.wording).toBe('first day of the month coincident with');
+    const next = scrapePlanText(
+      'Section 1.39 "Early Retirement Date" shall mean the first day of the month next following the date a Participant retires early.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(next.provisions.earlyRetirementStartDate.value).toBe('1st day of month next following early retirement');
+    expect(next.provisions.earlyRetirementStartDate.normalized.wordingClass).toBe('nextFollowing');
+    const both = scrapePlanText(
+      'Section 1.40 "Normal Retirement Date" shall mean the first day of the month coincident with or next following a Participant\'s Normal Retirement Age.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(both.provisions.normalRetirementStartDate.value).toBe('1st day of month coincident with or next following NRA');
+    expect(both.provisions.normalRetirementStartDate.normalized.wordingClass).toBe('coincidentOrNextFollowing');
+  });
+  it('defect 3: tiered covered-comp formula keeps tiers, cap and divisor; SSF is not the accrual factor', () => {
+    const r = scrapePlanText(
+      'Section 5.1 Normal Retirement Pension. The Pension shall be equal to 1 percent of Average Monthly Compensation up to Covered Compensation plus 1.65 percent of Average Monthly Compensation in excess of Covered Compensation, multiplied by years of Benefit Service, up to a maximum of 35 years, divided by 12.\n' +
+      'Section 5.2 Short Service Factor. The Short Service Factor is the fraction whose numerator is the Participant\'s years of Service at Normal Retirement Date and whose denominator is twenty (20).\n' +
+      'Section 5.3 Accrual Factor. The Accrual Factor is 1.5 percent per year of Benefit Service.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const f = r.provisions.accruedBenefitFormula;
+    expect(f.status).toBe('present');
+    expect(f.value).toBe('1% × avg comp to covered comp + 1.65% × avg comp over covered comp × benefit svc; max 35 yrs; ÷ 12');
+    expect(f.normalized.tiers).toEqual([
+      { percent: 1, compensationBase: 'avgComp', qualifier: { kind: 'upTo', basis: 'covered compensation' }, servicePeriod: null },
+      { percent: 1.65, compensationBase: 'avgComp', qualifier: { kind: 'inExcessOf', basis: 'covered compensation' }, servicePeriod: null },
+    ]);
+    expect(f.normalized.serviceMaxYears).toBe(35);
+    expect(f.normalized.divisor).toBe(12);
+    expect(r.provisions.shortServiceFactor.value).toBe('SSF: svc-at-NRD/20');
+    expect(r.provisions.shortServiceFactor.normalized.denominator).toBe(20);
+    expect(r.provisions.accrualFactor.value).toBe('1.5% per yr benefit svc');
+    expect(r.provisions.accrualFactor.normalized.percent).toBe(1.5);
+  });
+  it('defect 4: 1/180 and 1/120 stay exact fractions with their own periods', () => {
+    const r = scrapePlanText(
+      'Section 5.2 Early Retirement. If payment commences before age 65, the Pension shall be reduced by one one-hundred-eightieth (1/180) for each month that commencement precedes age 62 and by one one-hundred-twentieth (1/120) for each month that commencement precedes age 65 but follows age 62.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const a = r.provisions.earlyRetirementAdjustment;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('1/180 per mo before age 62; 1/120 per mo before age 65');
+    expect(a.normalized.adjustments).toHaveLength(2);
+    expect(a.normalized.adjustments[0].factor).toEqual({ kind: 'fractionPerMonth', numerator: 1, denominator: 180 });
+    expect(a.normalized.adjustments[0].period).toEqual({ type: 'beforeAge', age: 62 });
+    expect(a.normalized.adjustments[1].factor.denominator).toBe(120);
+    expect(a.normalized.adjustments[1].period.age).toBe(65);
+  });
+  it('defect 4: subsidized group keeps its unreduced segment beside the reduced group', () => {
+    const r = scrapePlanText(
+      'Section 5.2 Early Retirement. A Participant in the Hourly Group who retires at age 60 with 30 years of Service shall receive an unreduced Pension. A Participant in the Salaried Group who retires before age 65 shall have his Pension reduced by one-third of one percent per month for each month that commencement precedes age 65.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const a = r.provisions.earlyRetirementAdjustment;
+    expect(a.status).toBe('present');
+    expect(a.value).toBe('Salaried: 1/3 of 1%/mo before age 65; Hourly: Unreduced (subsidized)');
+    const unreduced = a.normalized.adjustments.find((x: any) => x.subsidized);
+    expect(unreduced.group).toBe('Hourly');
+    expect(unreduced.factor).toEqual({ kind: 'none', percent: 0 });
+    expect(unreduced.period).toEqual({ type: 'atAge', age: 60 });
+    const reduced = a.normalized.adjustments.find((x: any) => !x.subsidized);
+    expect(reduced.group).toBe('Salaried');
+    expect(reduced.factor).toEqual({ kind: 'fractionOfPercentPerMonth', numerator: 1, denominator: 3, basePercent: 1 });
+    expect(reduced.period).toEqual({ type: 'beforeAge', age: 65 });
+  });
+  it('defect 5: vesting, benefit and eligibility service are three kinds; the schedule is structured rows', () => {
+    const r = scrapePlanText(
+      'Section 4.1 Eligibility Service. An employee shall be credited with a year of service for a computation period during which the employee earns at least 1,000 hours of service.\n' +
+      'Section 4.2 Vesting Service. Vesting Service shall be credited on the same basis as Eligibility Service: 1,000 hours of service in a 12-month computation period.\n' +
+      'Section 4.3 Benefit Service. Benefit Service means years and fractions of years of service as a Participant.\n' +
+      'Section 4.4 Vesting Schedule. A Participant shall be 0 percent vested with less than 3 years of Vesting Service, 20 percent vested with 3 years of Vesting Service, 40 percent vested with 4 years of Vesting Service, 60 percent vested with 5 years of Vesting Service, 80 percent vested with 6 years of Vesting Service, and 100 percent vested with 7 or more years of Vesting Service.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.eligibilityParticipationService.status).toBe('present');
+    expect(r.provisions.eligibilityParticipationService.normalized.serviceKind).toBe('eligibility');
+    expect(r.provisions.vestingService.status).toBe('present');
+    expect(r.provisions.vestingService.normalized.serviceKind).toBe('vesting');
+    expect(r.provisions.benefitService.status).toBe('present');
+    expect(r.provisions.benefitService.normalized.serviceKind).toBe('benefit');
+    const v = r.provisions.vestingScheduleDeferred;
+    expect(v.status).toBe('present');
+    expect(v.value).toBe('Graded: 0% <3 yrs; 20% at 3 yrs; 40% at 4 yrs; 60% at 5 yrs; 80% at 6 yrs; 100% at 7 yrs');
+    expect(v.normalized.kind).toBe('graded');
+    expect(v.normalized.fullVestingYears).toBe(7);
+    expect(v.normalized.schedule).toEqual([
+      { years: 3, percent: 0 }, { years: 3, percent: 20 }, { years: 4, percent: 40 },
+      { years: 5, percent: 60 }, { years: 6, percent: 80 }, { years: 7, percent: 100 },
+    ]);
+  });
+  it('defect 6: average compensation keeps averaging, selection, consecutive, exclusions, <5-year and partial-year rules', () => {
+    const r = scrapePlanText(
+      'Section 1.10 Average Monthly Compensation means the result obtained by dividing the total Compensation of a Participant during any five (5) consecutive Plan Years out of the last ten (10) Plan Years in which Compensation was highest by sixty (60). Compensation shall exclude overtime, bonuses, and severance pay. If a Participant has less than five (5) years of Service, Average Monthly Compensation shall be based on his actual years of Service. Compensation for a partial Plan Year shall be annualized.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const a = r.provisions.averageCompensation;
+    expect(a.status).toBe('present');
+    expect(a.normalized.averagingYears).toBe(5);
+    expect(a.normalized.selectionYears).toBe(10);
+    expect(a.normalized.consecutive).toBe(true);
+    expect(a.normalized.divisor).toBe(60);
+    expect(a.normalized.exclusions).toEqual(['overtime', 'bonuses', 'severance pay']);
+    expect(a.normalized.lessThanPeriodRule).toContain('less than five (5) years of Service');
+    expect(a.normalized.partialYearRule).toBe('partial yr annualized');
+    expect(a.value).toContain('highest 5 consecutive yrs / 60');
+    expect(a.value).toContain('excl. overtime, bonuses, severance pay');
+  });
+  it('defect 7: QPSA percent is never inferred from the QJSA 50% — unstated stays unstated', () => {
+    const r = scrapePlanText(
+      'Section 6.2 Normal Married Form. The Normal Married Form of benefit is a Qualified Joint and Survivor Annuity with a survivor annuity for the life of the spouse equal to 50 percent of the Participant\'s annuity.\n' +
+      'Section 7.02 Qualified Pre-Retirement Survivor Annuity. If a vested Participant dies before his Annuity Starting Date, his surviving spouse shall receive a Qualified Pre-Retirement Survivor Annuity equal to the survivor annuity that would have been payable under the Qualified Joint and Survivor Annuity.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalMarriedForm.normalized.survivorPercent).toBe(50);
+    const q = r.provisions.preRetirementDeathBenefit;
+    expect(q.status).toBe('present');
+    expect(q.value).toBe('QPSA for spouse; % not stated in plan');
+    expect(q.normalized.percent).toBeNull();
+    expect(q.normalized.percentStated).toBe(false);
+  });
+  it('defect 7: a stated QPSA percent is read as stated', () => {
+    const r = scrapePlanText(
+      'Section 7.02 Qualified Pre-Retirement Survivor Annuity. If a vested Participant dies before his Annuity Starting Date, his surviving spouse shall receive a Qualified Pre-Retirement Survivor Annuity equal to 50 percent of the Participant\'s accrued benefit.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const q = r.provisions.preRetirementDeathBenefit;
+    expect(q.value).toBe('QPSA for spouse; 50% accrued benefit');
+    expect(q.normalized.percent).toBe(50);
+    expect(q.normalized.percentStated).toBe(true);
+  });
+  it('defect 8: mandatory, voluntary and employer contributions are three provisions; discontinued keeps rate, date and balances', () => {
+    const r = scrapePlanText(
+      'Section 8.1 Mandatory Participant Contributions. Each Participant shall contribute 3 percent of Compensation as a Mandatory Participant Contribution. Mandatory Participant Contributions were discontinued effective January 1, 2005; amounts contributed before that date remain credited to the Participant.\n' +
+      'Section 8.2 Voluntary Contributions. A Participant may elect to make Voluntary Contributions of up to 5 percent of Compensation.\n' +
+      'Section 8.3 Employer Contributions. The Employer shall contribute such amounts as are determined under the funding policy.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const m = r.provisions.mandatoryEECContributions;
+    expect(m.status).toBe('present');
+    expect(m.value).toBe('Mandatory EEC 3% of comp; discontinued 2005-01-01; contributions remain');
+    expect(m.normalized.kind).toBe('mandatory');
+    expect(m.normalized.rate).toBe(3);
+    expect(m.normalized.discontinued).toBe(true);
+    expect(m.normalized.discontinuedDate).toBe('2005-01-01');
+    expect(m.normalized.remainsAtDopt).toBe(true);
+    const v = r.provisions.voluntaryEEC;
+    expect(v.status).toBe('present');
+    expect(v.value).toBe('Voluntary EEC 5% of comp');
+    expect(v.normalized.kind).toBe('voluntary');
+    expect(v.normalized.rate).toBe(5);
+  });
+});
+
+// Citation text (v0.8.0): every present provision carries its supporting
+// text. Block rules return sourceText; a sentence-final period at a line
+// end no longer merges with the next line's section number ("Section
+// 4.03.\n4.02 Early Retirement" used to glue into a phantom "4.03.4.02"
+// section, so the §4.02 sentences had no usable section and the citation
+// had no quote); section numbers compare numerically in the fallback
+// ("4.02" is "4.2"). Synthetic excerpts in the Blond / St. Rose forms.
+describe('citation text from block rules', () => {
+  it('does not merge a sentence-final period with the next section number', () => {
+    const r = scrapePlanText(
+      'Section 4.01 Normal Retirement: A Participant shall be eligible to receive his Normal Retirement Benefit upon attaining his Normal Retirement Date. Payment of the Normal Retirement Benefit shall commence as of his Normal Retirement Date, unless the Participant elects to postpone the commencement of his retirement benefit as provided in Section 4.03.\n' +
+      '4.02 Early Retirement: A Participant who incurs a Termination of Employment prior to his Normal Retirement Date shall be eligible for an Early Retirement Benefit on the first day of the calendar month coincident with or next following the date he satisfies all of the following requirements: (a) Attained the Age of forty-five (45), and (b) Completed fifteen (15) Years of Credited Service; or (c) Completed ten (10) Years of Vesting Service, and (d) Is within ten (10) years of his Normal Retirement Date.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const p = r.provisions.earlyReducedAgeService;
+    expect(p.status).toBe('present');
+    expect(p.citation.section).toBe('4.02');
+    expect(p.citation.text).toContain('forty-five (45)');
+    expect(p.sourceText).toContain('forty-five (45)');
+  });
+  it('early reduced (St. Rose §4.2 form) carries its source text', () => {
+    const r = scrapePlanText(
+      '4.2 Early Retirement: A Participant shall be eligible for a Pension in accordance with the provisions of this Article if he has attained age fifty-five (55) and completed ten (10) or more years of Service.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const p = r.provisions.earlyReducedAgeService;
+    expect(p.status).toBe('present');
+    expect(p.citation.text).toContain('fifty-five (55)');
+  });
+  it('disability eligibility carries its source text', () => {
+    const r = scrapePlanText(
+      '4.04 Disability Retirement: A Participant who terminates employment due to total and permanent disability, and who has attained Age forty (40), completed ten (10) Years of Vesting Service, and who qualifies for Social Security Disability Benefits shall be eligible for a Disability Retirement Benefit.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const p = r.provisions.disabilityEligibility;
+    expect(p.status).toBe('present');
+    expect(p.citation.text).toContain('Social Security Disability');
+  });
+  it('benefit service (§1.58 hours table) carries its source text', () => {
+    const r = scrapePlanText(
+      '1.58 "Year of Credited Service" prior to February 1, 1976 shall be equal to the number of years and completed months elapsed from the Participant\'s Employment Commencement Date through January 31, 1976. Beginning February 1, 1976, Credited Service shall be based on Hours of Service within Plan Years as follows: Hours of Service 1,800 or More 1,350 to 1,799 1,000 to 1,349 Less than 1,000 Credited Service 1 Year 3/4 Year 1/2 Year 0.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const p = r.provisions.benefitService;
+    expect(p.status).toBe('present');
+    expect(p.citation.text).toContain('1,800');
+  });
+  it('top-heavy service and average compensation (§20.02 sub-items) carry source text', () => {
+    const r = scrapePlanText(
+      '20.02 Special Definitions: For purposes of this Article, the following terms shall have the following meanings: (k) "Average Monthly Compensation" shall mean one-twelfth (1/12th) of the average of a Participant\'s Compensation during the five (5) consecutive Plan Years in which his Compensation was highest. (o) "Year of Top-Heavy Service" shall mean a Year of Participation in a Plan Year in which the Plan is Top-Heavy, for a Participant who is a Non-Key Employee.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.topHeavyService.status).toBe('present');
+    expect(r.provisions.topHeavyService.citation.text).toContain('Year of Top-Heavy Service');
+    expect(r.provisions.topHeavyAverageCompensation.status).toBe('present');
+    expect(r.provisions.topHeavyAverageCompensation.citation.text).toContain('Average Monthly Compensation');
+  });
+  it('deferred-vested early (§8.04 form) carries its source text', () => {
+    const r = scrapePlanText(
+      '8.04\nDistribution of Vested Accrued Benefit: If a Participant terminates employment for reasons other than Retirement, as provided in Article IV or death, payment of the Participant\'s Vested Accrued Benefit shall be deferred. If such a Participant was to receive a deferred Vested Accrued Benefit as provided in Section 8.04(b), he shall be eligible to elect an Early Retirement Benefit upon attainment of his Early Retirement Age.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const p = r.provisions.deferredVestedEarlyAgeService;
+    expect(p.status).toBe('present');
+    expect(p.citation.text).toContain('Early Retirement Benefit');
+  });
+  it('groups covered from the plan title carries the title as its source text', () => {
+    const r = scrapePlanText(
+      'NON-CONTRACT EMPLOYEES\' PENSION PLAN\nSection 1.1 Purpose. This Plan is established for the benefit of eligible employees.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    const p = r.provisions.groupsCovered;
+    expect(p.status).toBe('present');
+    expect(p.citation.text).toContain('NON-CONTRACT EMPLOYEES');
+  });
+  it('a unit-benefit table rule carries its table rows as source text', () => {
+    const r = scrapePlanText(
+      'Section 5.01 Normal Retirement Benefit: The annual amount of Normal Retirement Benefit payable to a Participant on the Normal Form of Retirement Benefit shall be equal to the applicable Unit Benefit in effect multiplied by the Participant\'s Credited Service in the applicable period, according to the following table:\n Hire to 2/5/82 $ 42.00\n 2/6/82 - 2/5/83 54.00\n 2/6/04 - and After 222.00\nIn excess of thirty (30) years, the benefit will be computed using the applicable Unit Benefit in effect in the thirty (30) years immediately preceding termination of employment.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.accruedBenefitFormula.citation.text).toContain('42.00');
+    expect(r.provisions.accrualFactor.citation.text).toContain('222.00');
+  });
+});
+
+describe('parenthetical percents and possessives (v0.8.0 actuarial suite)', () => {
+  it('QPSA percent in parens after a word percent is read, never copied from the QJSA', () => {
+    const r = scrapePlanText(
+      '1.48 "Qualified Joint and Survivor Annuity" shall mean an annuity for the life of the Participant with a survivor annuity for the life of the spouse which is equal to seventy-five percent (75%) of the amount of the annuity payable during the joint lives of the Participant and the spouse.\n' +
+      '7.02 Qualified Pre-retirement Survivor Annuity. If a Participant who has a Vested Accrued Benefit dies before his Benefit Commencement Date and is survived by a spouse, the spouse shall be entitled to a Qualified Pre-retirement Survivor Annuity equal to fifty percent (50%) of the Participant\'s Accrued Benefit.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.normalMarriedForm.status).toBe('present');
+    expect(r.provisions.normalMarriedForm.value).toBe('Qualified joint + 75% survivor annuity');
+    expect(r.provisions.preRetirementDeathBenefit.status).toBe('present');
+    expect(r.provisions.preRetirementDeathBenefit.value).toBe('QPSA for spouse; 50% accrued benefit');
+  });
+  it('average-compensation divisor from a number-word with parenthetical digits', () => {
+    const r = scrapePlanText(
+      '1.10 "Average Monthly Compensation" shall mean the result obtained by dividing the total Compensation of a Participant during any three (3) consecutive Plan Years in which Compensation was highest by thirty-six (36).',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.averageCompensation.status).toBe('present');
+    expect(r.provisions.averageCompensation.value).toBe('Avg monthly: highest 3 consecutive yrs / 36');
+  });
+  it('formula percent in parens after a word percent, with possessives, is read', () => {
+    const r = scrapePlanText(
+      '5.01 Normal Retirement Pension. The monthly pension payable for life is one and one-half percent (1.5%) of Average Monthly Compensation multiplied by Years of Benefit Service, not to exceed thirty (30) Years of Benefit Service.',
+      { documentName: DOC_NAME, docIndex: 0, nlp });
+    expect(r.provisions.accruedBenefitFormula.status).toBe('present');
+    expect(r.provisions.accruedBenefitFormula.value).toBe('1.5% × avg comp × benefit svc; max 30 yrs');
+    expect(r.provisions.accrualFactor.status).toBe('present');
+    expect(r.provisions.accrualFactor.value).toBe('1.5% per yr benefit svc');
   });
 });

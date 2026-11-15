@@ -37,7 +37,7 @@
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.7.1';
+var R5_PRODUCT_VERSION = '0.8.0';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -1679,7 +1679,7 @@ function isStaleR5Contribution(pkg, currentSourceSnapshotId) {
 /* ---------------- snapshot (§11.2) ---------------- */
 
 /** Deterministic JSON with sorted object keys of
- * { data, decisions, sameMarks, productVersion: "0.7.1" } — the same
+ * { data, decisions, sameMarks, productVersion: "0.8.0" } — the same
  * stable-stringify rule as AMB's stableJson. */
 function canonicalContributionInput(data, decisions, sameMarks) {
   return contribStableJson({

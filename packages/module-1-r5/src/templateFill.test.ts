@@ -488,7 +488,7 @@ describe('template fill on the real shell bytes', () => {
   });
 });
 
-describe('schema v1.3.0', () => {
+describe('schema v1.4.0', () => {
   it('the demo validates', () => {
     expect(validateR5Json(DEMO_R5_JSON).valid).toBe(true);
   });
@@ -515,9 +515,9 @@ describe('schema v1.3.0', () => {
     d.documentColumns[1].phaseInNote = 'after 5 yrs service';
     expect(validateR5Json(d).valid).toBe(true);
   });
-  it('the schema title is v1.3.0', async () => {
+  it('the schema title is v1.4.0', async () => {
     const schema = JSON.parse(readFileSync(path.join(HERE, '..', '..', '..', 'schema', 'r5.schema.json'), 'utf-8'));
-    expect(schema.title).toContain('v1.3.0');
+    expect(schema.title).toContain('v1.4.0');
   });
 });
 

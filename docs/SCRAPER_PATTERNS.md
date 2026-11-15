@@ -604,3 +604,227 @@ likewise never applies to a block's first column (the button is not
 offered there). Verified with a 6-document .docx from the HTML's own
 code: D4 full value + D4 citation, D5/D6 "same" inside the block, a
 changed D6 showing the new value.
+
+## v0.8.0 — structured extraction pipeline + 8 extraction defects (2026-11-15)
+
+### Pipeline
+
+Source text → provision identification (`scrapePlanText`, scrape.js) →
+condition extraction (`conditionPhrases` on the operative text) → value
+normalization (per-field normalizers in pipeline.js, reusing the
+scrape.js parsers) → cross-document reconciliation input
+(`reconciliationKey`) → citation verification (`verifyCitations`) →
+human review queue (ambiguous + missing) → R5 output (contract records).
+
+New file `packages/module-1-r5/src/pipeline.js` (`globalThis.R5Pipeline`,
+`module.exports`): `runPipeline(text, opts)`,
+`identifyProvisions`, `extractConditions`, `normalizeField`,
+`buildRecord`, `buildReconciliationInput`, `reconciliationKey`,
+`verifyCitations`, `buildReviewQueue`, `stableStringify`. Tests in
+`pipeline.test.ts`. The integrator must add a build region for
+`pipeline.js` (and `pipeline.test.ts` is test-only).
+
+Output contract per provision per document (unchanged shape, now with
+real structured content): `{field, documentIndex, status,
+value, normalized, conditions, operativeText, groups, dates,
+exceptions, alternatives, citation, sourceText}`.
+
+### Reconciliation comparison input
+
+Per-document extraction does NOT assign unchanged / amended /
+superseded / carry-forward. It exposes, per field, a reconciliation
+key: `stableStringify({normalized, conditions})` — the canonical
+normalized operative rule plus its sorted conditions. Two documents
+agree on a provision when their keys are equal. The operative text is
+carried alongside as the human tie-break; the NRD verbatim wording is
+kept in the record but NOT in the key (the key uses the wording class
+only, so "coincident with" vs "coinciding with" is the same rule, not
+an amendment). A reworded less-than-period rule stays in the key: a
+false difference is safer than a missed amendment.
+
+### Real page citations
+
+`extract.js` (`pdfPageMap`): each `/Type /Page` object maps its
+`/Contents` stream object number(s) to a 1-based page. `/Contents` can
+sit before `/Type` in the dict (St. Rose), so the map searches the
+whole enclosing object. `extractPdf` returns `pageNumbering:
+'object' | 'stream-order'`, `pageTexts: [{page, text}]`,
+`firstTextPage`; pages are joined in `text` with a `\n\f\n` form-feed
+line. When the page tree is hidden in compressed object streams
+(Blond), pages are numbered in content-stream order and the result
+says so — never a fabricated number. DOCX has no pages: page null.
+`scrape.js` carries the page on every sentence (`makeSentence` gains
+`page`; `\f` checked before the blank check, since `trim()` strips
+`\f`), on block candidates via `sectionBlock.lastIndex` +
+`pageAtOffset`, and into `citation.page`. Verified: St. Rose 71 pages,
+object numbering; Blond 106 pages, stream-order numbering.
+
+### Defects — root causes and general pattern classes
+
+1. **NRA conditions dropped.** Root cause: the rule reduced the
+   definition to a bare age. Fix: `parseRetirementAlternatives` —
+   `laterOf` / `earlierOf` / `anyOf` with alternatives
+   `{kind: 'age'|'anniversary'|'service', ...}`; a conjunctive "age 65
+   and 5 yrs service" (no `or` / `later of` marker) is not
+   alternatives. Normalized: `{basis, alternatives, conditions}`.
+2. **NRD wording collapsed.** Root cause: `minimise` rewrote every
+   first-day rule to "1st day of month after". Fix:
+   `firstDayRuleKind` returns `{cls, phrase}` — classes
+   `coincident`, `nextFollowing`, `coincidentOrNextFollowing` — the
+   wording preserved verbatim + classified. Normalized:
+   `{wordingClass, wording}`.
+3. **Formula incomplete; SSF confused with the accrual factor.** Root
+   cause: one percent read, tiers / divisor / cap / SSF lost; a
+   short-service-factor sentence read as the accrual factor. Fix:
+   `parseBenefitFormula` — percent tiers with a compensation qualifier
+   (the qualifier must contain "compensation", never a service cap),
+   service multiplier, `serviceMaxYears`, `divisor`, `ssf`
+   (`{numerator: 'serviceAtNRD', denominator}`) vs `accrualFactor`
+   (`{stated}`), `piaOffset`; the section-block rule parses the whole
+   operative section. A bare "Short Service Factor" heading with no
+   fraction is not a value ("SSF per plan" removed). Normalized:
+   `{tiers, service, serviceMaxYears, divisor, ssf, accrualFactor,
+   piaOffset}`. Rules §D; DBAB ch09.
+4. **Early adjustment rounded / grouped wrong.** Root cause:
+   fractions rounded to decimals; one document-wide group; a
+   subsidized segment only when no reduction existed; "precedes age"
+   not read as a period. Fix: `parseReductionSegments` — exact
+   fractions `{numerator, denominator}` (1/180 is not 1/120),
+   per-sentence group and period (age after "precedes / before /
+   prior to"), one unreduced/subsidized segment per sentence stating
+   it, alongside reductions for other groups. Normalized:
+   `{adjustments: [{group, factor, period, conditions, subsidized}]}`.
+   Rules §G; DBAB ch20.
+5. **Service kinds confused; schedules as prose.** Root causes:
+   `sectionText` holds the whole heading line (heading + first
+   sentence), so a vesting-service sentence naming Eligibility Service
+   as its basis passed the eligibility guard; a schedule sentence
+   ("20 percent vested with 3 years") read as the crediting rule.
+   Fixes: rule 15 tests the heading title only; rule 16 refuses
+   schedule sentences; `vestingProseSchedule` reads prose schedules
+   as rows `[{years, percent}]` ("less than N years" is the N-year
+   threshold row, the table convention). Normalized for the schedule:
+   `{serviceKind, schedule, kind, fullVestingYears}`; service rules
+   label `structured.serviceKind`. DBAB ch07/ch08.
+6. **Average compensation flattened.** Root cause: only the divisor
+   read. Fix: `parseAverageCompensation` — `averagingYears`,
+   `selectionYears` ("out of the last ten (10) Plan Years"),
+   `consecutive`, `divisor` (with a terminator, so "by five (5)
+   consecutive" never matches as a divisor), `exclusions`,
+   `lessThanPeriodRule` (parenthetical years), `partialYearRule`
+   ("partial Plan Year ... annualized"). Rules §D; DBAB ch03.
+7. **QPSA percent inferred from the QJSA.** Root cause: the old rule
+   wrote "QPSA for spouse; 50% accrued benefit" for every QPSA
+   sentence — the 50% was the QJSA survivor percent (St. Rose
+   §2.1(e); Blond §1.48), not a QPSA percent; neither plan states a
+   QPSA percent. Fix: `parseQpsa` / `qpsaValue` read a percent only
+   when stated for the QPSA itself; otherwise `% not stated in plan`
+   with `percent: null, percentStated: false`. A lump-sum *death*
+   benefit reads only as a pre-retirement death benefit, never as a
+   spouse's election to take the QPSA as a lump sum, and is suppressed
+   when a QPSA sentence exists (the block rule reads them together).
+   Rules §J; DBAB ch21 Q 21:62 (QJSA), Q 21:83 (QPSA).
+8. **Employee contributions conflated.** Root cause: one "EEC"
+   reading for three different provisions. Fix:
+   `parseEmployeeContributions` — `kind: 'mandatory'|'voluntary'`,
+   rate, `discontinued`, `discontinuedDate` (ISO), `remainsAtDopt`,
+   `neverRequired`, `refund`, `interest`; "Mandatory/Voluntary
+   Participant Contributions" spellings; employer-contribution
+   sentences never read as EEC; a discontinuance-only sentence is a
+   modifier folded into the rated candidate (assembly post-pass), not
+   a rival value. Rules §§M/N; DBAB ch11.
+
+### Value normalization
+
+Numbers as numbers, dates as ISO, percentages as numbers, fractions
+as `{numerator, denominator}`. A missing factor blocks and names the
+factor (`exceptions: ['factor missing: discontinuedDate']`, `['percent
+not stated']`) — never filled silently. Inferred values are flagged
+in `note` + `audit` (`inferred from D1 §x sN`); only the deferred-
+vested age inference and the start-date inference exist, and the age
+comes only from the plan's own NRA when exactly one age is evidenced.
+
+### Honest limitations
+
+- The sentence splitter does not split at `$3,500.5.5` (digit after a
+  period, no space); Franken-sentences can merge a cash-out sentence
+  with the next heading. The QPSA lump-sum guards handle the known
+  case; do not rely on the splitter.
+- `sectionBlock`'s block-ending regex is case-sensitive by design;
+  bare `1.10` / `4.02` headings are often not recognised as headings,
+  so sentence sections stay `Art I` / `Art 2` and block-candidate
+  pages come from `sectionBlock.lastIndex` + `pageAtOffset`.
+- A section restated later in the document (two §5.1s) is a conflict,
+  not a tiered formula: `sectionBlocks` parses every matching block
+  and the block rule declines when restatements disagree, so the
+  sentence rules surface the conflict as ambiguous. Inside one block,
+  two tiers that differ only in percent (same compensation basis and
+  service period, no distinguishing qualifier) also decline as a
+  conflict.
+- Blond page numbers are stream-order estimates (page tree hidden in
+  compressed object streams); St. Rose page numbers are real object
+  numbers.
+- A missing value is safer than an incorrect value: when the source is
+  insufficient the provision reads missing or ambiguous, never guessed.
+
+### Recall (verified 2026-11-15, node harness on src files directly)
+
+St. Rose 39 present / 15 N/A / 7 missing / 0 ambiguous; Blond 41 / 19
+/ 1 / 0 — unchanged from the v0.7.1 baseline.
+
+## v0.8.0 — citation-text fix + parser generalizations (2026-11-15)
+
+### Citation text from block rules
+
+Eight present provisions carried `citation.text = null` (St. Rose:
+groupsCovered, earlyReducedAgeService, disabilityEligibility; Blond:
+earlyReducedAgeService, deferredVestedEarlyAgeService, benefitService,
+topHeavyService, topHeavyAverageCompensation). Two root causes:
+
+1. `cleanText` rejoined `(\d)\s*\.\s*(\d)` across line breaks, gluing
+   a sentence-final period to the next line's section number
+   ("Section 4.03.\n4.02 Early Retirement" → phantom section
+   "4.03.4.02"), so §4.02 sentences carried no usable section. The
+   dot rejoin and the date-slash rejoin now apply only to same-line
+   spaces (`[ \t]`, not `\s`).
+2. Block rules returned `{value, section}` with no `sourceText`, and
+   the assembly fallback `sectionSentencesText(section)` missed when
+   the hardcoded block section ('4.02') did not equal the sentence
+   section ('4.2'). Every block rule now returns `sourceText`
+   (verbatim operative text only, capped at 600 chars), and section
+   numbers compare numerically per dotted part (`sameSection`: '4.02'
+   = '4.2', '20.02' = '20.2').
+
+Verified with `verifyCitations` on the built HTML's own code: `[]` on
+both sample plans. Recall unchanged; all present values identical to
+the baseline. The only remaining `text = null` is `otherService`
+"None" — an explicit-absence reading with no citable text, exempt by
+design, never fabricated.
+
+### Parser generalizations (from the actuarial suite, `tests/fixtures/`)
+
+- `parseBenefitFormula` tier regex: optional leading "(" and
+  trailing ")" around the percent, and an optional possessive
+  (his/her/the) after "of" — reads "one and one-half percent (1.5%)
+  of his Average Monthly Compensation". Same allowances in the
+  service regex ("multiplied by ... years") and the `accrualFactor`
+  20b regex.
+- `parseQpsa`: a parenthetical-digit-percent pattern first
+  ("(50%) of the Participant's Accrued Benefit"), then the existing
+  patterns — applied in both the sentence rule and the QPSA block
+  rule (the block rule re-derives the percent per sentence and would
+  otherwise overwrite the sentence rule's result).
+- `parseAverageCompensation` divisor: number-words extended
+  (thirty-six, twenty-four, forty-eight) plus a fallback taking
+  parenthetical digits after any number-word ("by thirty-six (36)").
+
+Residual gaps, NOT fixed: a divisor as a number-word with no
+parenthetical digits and no listed word is not read; a percent
+written only in words with no parenthetical digits is not parsed by
+the formula tier regex; eligibility years with parenthetical digits
+or a service qualifier ("one (1) Year of Eligibility Service") are
+not read by the eligibility years regex (it needs a literal "N
+year(s) of service"). A sentence rule and a §4.02 block rule render
+the service kind differently for identical wording ("Age 55; 10 yrs
+service" vs "Age 55; 10 yrs vesting svc") — both actuarially
+correct, kind precision differs by code path.

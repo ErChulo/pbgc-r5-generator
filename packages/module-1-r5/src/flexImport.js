@@ -610,6 +610,15 @@ function validatePartialAnswer(ans, where) {
   if (!ans || typeof ans !== 'object' || Array.isArray(ans)) { errs.push(where + ': not an object.'); return errs; }
   if (PARTIAL_STATUSES.indexOf(ans.status) < 0) errs.push(where + ': status must be present, notApplicable, missing, or ambiguous.');
   if (ans.status === 'notApplicable' && ans.value !== 'N/A') errs.push(where + ': notApplicable must have value "N/A".');
+  /* Defect A (v1.4.0): notApplicable needs affirmative evidence — a
+     note or an audit entry saying what shows the plan has no such
+     provision. A bare N/A claim with no evidence is refused: silence
+     is not proof the plan has no such provision. */
+  if (ans.status === 'notApplicable') {
+    var hasEvidence = (typeof ans.note === 'string' && ans.note.trim() !== '') ||
+      (Array.isArray(ans.audit) && ans.audit.some(function (a) { return typeof a === 'string' && a.trim() !== ''; }));
+    if (!hasEvidence) errs.push(where + ': notApplicable needs affirmative evidence — a note or audit entry saying what shows the plan has no such provision.');
+  }
   if (ans.status === 'missing' && ans.value !== null && ans.value !== undefined) errs.push(where + ': missing must have value null.');
   if (ans.status === 'present' && (ans.value === null || ans.value === undefined || ans.value === '')) errs.push(where + ': present must have a value.');
   if (ans.status === 'present' && (!ans.citation || typeof ans.citation !== 'object' || !ans.citation.document)) errs.push(where + ': present items need a citation (document, page, section).');
@@ -645,7 +654,7 @@ function validatePartialAnswer(ans, where) {
    Returns {ok, data, filled, ignored, errors, report}. On refusal
    (ok false) data is null and the loaded data is untouched. */
 function mergePartialR5Json(current, payload) {
-  var result = { ok: false, data: null, filled: [], ignored: [], errors: [], report: [], columnUpdates: [] };
+  var result = { ok: false, data: null, filled: [], ignored: [], verificationNeeded: [], errors: [], report: [], columnUpdates: [] };
   if (!current || typeof current !== 'object') { result.errors.push('No R5 data is loaded to merge into.'); return result; }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { result.errors.push('The partial payload is not an object.'); return result; }
   var curCols = Array.isArray(current.documentColumns) ? current.documentColumns : [];
@@ -673,7 +682,7 @@ function mergePartialR5Json(current, payload) {
   var docCount = Math.max(1, curCols.length);
   var data = JSON.parse(JSON.stringify(current));
   if (!data.provisions || typeof data.provisions !== 'object') data.provisions = {};
-  var filled = [], ignored = [], errors = [], unknownFields = [], columnUpdates = [];
+  var filled = [], ignored = [], errors = [], unknownFields = [], columnUpdates = [], verificationNeeded = [];
   var headerKeys = [];
   if (payload.planMetadata) headerKeys.push('planMetadata');
   if (payload.coverPage) headerKeys.push('coverPage');
@@ -701,6 +710,13 @@ function mergePartialR5Json(current, payload) {
         if (ans.status === 'missing') return; /* still not found — stays missing */
         curList[di] = JSON.parse(JSON.stringify(ans));
         filled.push({ field: field, docIndex: di, value: ans.value });
+        /* Defect B (v1.4.0): a filled answer whose citation page is
+           unknown needs verification before final approval — reported
+           here, never silently accepted as fully cited. */
+        if ((ans.status === 'present' || ans.status === 'ambiguous') && ans.citation &&
+          (ans.citation.page === null || ans.citation.page === undefined || ans.citation.page === '')) {
+          verificationNeeded.push({ field: field, docIndex: di, reason: 'citation page unknown — verification required before final approval' });
+        }
         /* One authoritative adoption date per document (OPEN_ITEMS.md §14):
            a filled adoptionDate provision answer also sets the matching
            documentColumns date — that is the value the .docx Adoption Date
@@ -727,6 +743,7 @@ function mergePartialR5Json(current, payload) {
   result.data = data;
   result.filled = filled;
   result.ignored = ignored;
+  result.verificationNeeded = verificationNeeded;
   result.columnUpdates = columnUpdates;
   var report = [];
   if (filled.length) {
@@ -734,6 +751,10 @@ function mergePartialR5Json(current, payload) {
       filled.map(function (f) { return f.field + ' D' + (f.docIndex + 1); }).join(', ') + '. Review and approve each one.');
   } else {
     report.push('Partial import: nothing new to fill — every listed slot was already filled, or the payload found nothing.');
+  }
+  if (verificationNeeded.length) {
+    report.push('Citation verification required before final approval for ' + verificationNeeded.length + ' filled slot(s) (page unknown): ' +
+      verificationNeeded.map(function (v) { return v.field + ' D' + (v.docIndex + 1); }).join(', ') + '.');
   }
   if (ignored.length) {
     report.push('Ignored ' + ignored.length + ' value(s) the app already had (never overwritten): ' +
