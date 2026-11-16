@@ -203,6 +203,14 @@ after the fix (was 17 / 5 / 0 / 40).
 A scanned image-only PDF has no text layer — that is reported plainly,
 not hidden.
 
+**OCR first (v0.11.1, real-case verification G3):** the app has no OCR
+by design, and none was added. A scanned image-only PDF returns nearly
+no text — that is the limit, not a bug. Before uploading one, OCR it
+first with bulk-ocr-studio (your offline OCR app), then upload the text
+or the JSON it produces; or paste the text yourself; or use the
+downloadable scraper prompt with Copilot. Do not expect the app to
+read a scan.
+
 **Measurement note (v0.4.6):** those recall numbers are measured on
 app-extracted text — the app's own minimal PDF extractor — not on
 pdftotext. The v0.4.5 numbers were pdftotext-measured and overstated
@@ -301,6 +309,22 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.11.1 — Real-case verification gaps (2026-11-16): (1) the .docx is
+now named `<case>R5.docx`, the closeout name. (2) The case number is
+checked: exactly 8 digits, text with leading zeros (ALL.CASE); a
+mistyped number is refused at JSON import (schema v1.6.1) and blocks
+Generate and the final gate; the header form trims stray spaces and
+says 8 digits. (3) OCR first, documented: a scanned image-only PDF
+returns nearly no text by design — OCR it first with bulk-ocr-studio,
+or paste the text. No OCR was added to the app. Release
+classification: OFFICE ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED;
+OFFICE VERIFICATION REQUIRED. Verified: 590 tests pass; actuarial
+suite 103/103 (26 fixtures), precision 1.000, recall 1.000, 0
+abstentions; E2E 461/461, E2E docx 300/300; recall St. Rose 39/15/7/0,
+Blond 41/19/1/0. Still open: office test (Edge file:// load, DOCX in
+Word, final gate on a real case), merge registry,
+SPARR-invalidation scope. Full detail:
+`docs/RELEASE_NOTES_v0.11.1.md`. Not pushed — awaiting his word.
 v0.11.0 — Targeted remediation (2026-11-15): PDF citation pages,
 document classification, minor-amendment footnotes, eligibility
 hours. (1) PDF citations now carry the verified page: a one-page

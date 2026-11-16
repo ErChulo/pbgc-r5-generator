@@ -508,8 +508,14 @@ export function finalBlockers(
   if (!data.planMetadata?.planName?.trim()) {
     blockers.push({ key: 'header:planName', reason: 'Plan name missing.' });
   }
-  if (!data.planMetadata?.caseNumber?.trim()) {
+  const caseNumber = data.planMetadata?.caseNumber?.trim() ?? '';
+  if (!caseNumber) {
     blockers.push({ key: 'header:caseNumber', reason: 'Case number missing.' });
+  } else if (!/^[0-9]{8}$/.test(caseNumber)) {
+    // G2 (real-case verification, v0.11.1): ALL.CASE is 8 digits, text
+    // with leading zeros. A mistyped number must never reach the
+    // filename or the header of a final document.
+    blockers.push({ key: 'header:caseNumber', reason: 'Case number must be 8 digits.' });
   }
   if (!data.coverPage?.dopt) {
     blockers.push({ key: 'header:dopt', reason: 'DOPT missing.' });

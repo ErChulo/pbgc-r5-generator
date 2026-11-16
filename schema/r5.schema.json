@@ -548,7 +548,8 @@
      ]
     },
     "caseNumber": {
-     "description": "ALL.CASE, text with leading zeros, never a number.",
+     "description": "ALL.CASE, text with leading zeros, never a number. Exactly 8 digits (schema v1.6.1); a payload without a valid case number is refused at import — fill it in before import, or use the flexible import and fill it in Review.",
+     "pattern": "^[0-9]{8}$",
      "type": "string"
     },
     "caseProcessingSection": {

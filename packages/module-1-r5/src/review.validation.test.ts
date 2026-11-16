@@ -538,6 +538,22 @@ describe('defect C — safe approval controls', () => {
     expect(reopenDraft(published.data).documentStatus).toBe('draft');
   });
 
+  // G2 (real-case verification, v0.11.1): ALL.CASE is exactly 8 digits.
+  // A mistyped number blocks the final gate on a fully reviewed demo;
+  // a leading-zero number is valid.
+  it('final gate blocks a mistyped case number, accepts 8 digits incl. leading zero', () => {
+    const { decisions, approvalSource } = approveDemo(completeDemo());
+    const mistyped = completeDemo();
+    mistyped.planMetadata.caseNumber = '1234567';
+    const blocked = finalBlockers(mistyped, decisions, { approvalSource });
+    expect(blocked.find((b) => b.key === 'header:caseNumber')?.reason).toBe('Case number must be 8 digits.');
+    expect(canPublishFinal(mistyped, decisions, { approvalSource })).toBe(false);
+    const leadingZero = completeDemo();
+    leadingZero.planMetadata.caseNumber = '01234567';
+    expect(finalBlockers(leadingZero, decisions, { approvalSource }).find((b) => b.key === 'header:caseNumber')).toBeUndefined();
+    expect(canPublishFinal(leadingZero, decisions, { approvalSource })).toBe(true);
+  });
+
   it('final gate blocks on a page-unknown citation, and verification clears it', () => {
     const data = completeDemo();
     const { decisions, approvalSource } = approveDemo(data);

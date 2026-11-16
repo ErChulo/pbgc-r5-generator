@@ -23,7 +23,7 @@ describe('isIOSDevice (v0.4.10)', () => {
 });
 
 describe('canShareFile (v0.4.10)', () => {
-  const file = { name: 'Plan-Summary-12345600.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+  const file = { name: '98765400R5.docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
   it('true only when navigator.share and canShare both exist and canShare accepts the file', () => {
     expect(canShareFile({ share: () => {}, canShare: () => true }, file)).toBe(true);
   });

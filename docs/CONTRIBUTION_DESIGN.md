@@ -1055,7 +1055,7 @@ reported as warnings / issues, not as package refusal):
 
 Step 5 is "5. Download" (step index 4 in `r5-generator.html`; the
 `.docx` button is `data-action="download-docx"`, filename
-`"Plan-Summary-" + caseNumber + ".docx"`, audit log button
+`caseNumber + "R5.docx"` (closeout name since v0.11.1), audit log button
 `data-action="download-audit"`, filename `"r5-audit-log.json"`).
 
 The builder adds, in the same Step 5 panel, next to the existing buttons:
@@ -1084,8 +1084,8 @@ Handler `download-contribution` (async):
    Filename rule: `"<caseNumber>R5.contribution.json"` — case number
    verbatim as text (leading zeros kept), e.g. `98765400R5.contribution.json`.
    This matches the other generators' filename rule (`<case>BET.xlsx`,
-   `<case>LL.xlsx`); it deliberately differs from the `.docx` name
-   (`Plan-Summary-<case>.docx`), which is unchanged.
+   `<case>LL.xlsx`); the `.docx` follows the same rule since v0.11.1
+   (`<case>R5.docx`).
 8. On success, set `state.contributionExport = { filename, protocolVersion: "0.1.0", productVersion: "0.7.1", sourceSnapshotId: snapshotId, producedAt, status: pkg.status, findingCount: pkg.findings.length, citationCount: pkg.citations.length, warningCount: pkg.warnings.length, openIssueCount: <log.openIssues.length>, actuary: state.data.planMetadata.actuary || null }` and `state.contributionDownloaded = true`; re-render. The
    `.docx` `downloaded` flag is separate and untouched.
 9. `share-contribution` follows the existing `shareBlob` pattern

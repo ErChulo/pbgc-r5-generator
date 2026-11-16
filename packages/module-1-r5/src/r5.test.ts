@@ -55,6 +55,26 @@ describe('schema validation', () => {
     expect(r.valid).toBe(false);
     expect(r.errors.join(' ')).toContain('caseNumber');
   });
+  // G2 (real-case verification, v0.11.1): ALL.CASE is exactly 8 digits,
+  // text with leading zeros. A mistyped number is refused at import.
+  it.each(['1234567', '123456789', '1234567A', '9876540A', '1234 5678'])(
+    'rejects a mistyped case number %s',
+    (badNumber) => {
+      const bad = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+      bad.planMetadata.caseNumber = badNumber;
+      const r = validateR5Json(bad);
+      expect(r.valid).toBe(false);
+      expect(r.errors.join(' ')).toContain('caseNumber');
+    },
+  );
+  it('accepts an 8-digit case number, and refuses an empty one', () => {
+    const ok = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    ok.planMetadata.caseNumber = '01234567';
+    expect(validateR5Json(ok).valid).toBe(true);
+    const empty = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    empty.planMetadata.caseNumber = '';
+    expect(validateR5Json(empty).valid).toBe(false);
+  });
   it('rejects an unknown provision status', () => {
     const bad = JSON.parse(JSON.stringify(DEMO_R5_JSON));
     bad.provisions.groupsCovered[0].status = 'maybe';

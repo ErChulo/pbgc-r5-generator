@@ -1107,3 +1107,62 @@ reference files and `package-lock.json` /
 `packages/module-1-r5/package.json` vs the remote v0.10.0 blobs
 (NOT part of this release, NOT in the push list — needs a separate
 decision). No production readiness declared.
+
+**Real-case verification gaps — BUILT 2026-11-16 (v0.11.1, schema v1.6.1):**
+Gaps G1–G3 from the read-only real-case verification audit of v0.11.0.
+- **G1 — output filename (code).** The .docx was named
+  `Plan-Summary-<case>.docx`; the closeout standard is `<case>R5.docx`.
+  Fixed in both generation paths (draft and final):
+  `(caseNumber||"draft")+"R5.docx"`. Changed: `r5-generator.html`
+  (2 lines, app-code region — the build preserves it), `docs/CONTRIBUTION_DESIGN.md`
+  (§12.2). The dev-reference GUI (`apps/r5-gui/src/App.tsx`) still
+  builds the old name — dev reference only, left unchanged; see the
+  local-drift note below.
+- **G2 — case-number format not validated (code).** The schema accepted
+  any string, so a mistyped case number flowed into the filename and
+  the header unchecked. ALL.CASE is exactly 8 digits, text with
+  leading zeros (BCV Data Dictionary). Now: schema pattern
+  `^(|[0-9]{8})$` (empty only when not yet entered — fill it in
+  Review); the header gate (`headerMissing`) flags a mistyped number
+  the same way it flags a missing one, with the label "Case number
+  (must be 8 digits)"; the final gate (`finalBlockers`, TS +
+  HTML mirror) blocks with "Case number must be 8 digits."; the
+  header form trims stray spaces at the one place it writes the
+  value and says "8 digits" next to the field. Schema v1.6.1
+  (validation tightening, no shape change). Changed:
+  `schema/r5.schema.json`, `types.ts`, `generate.ts`,
+  `r5.test.ts`, `review.validation.test.ts`, `r5-generator.html`,
+  `verify_e2e.cjs` (new G1/G2 section through the real workflow).
+- **G3 — no OCR (workflow, not a code fix).** Scanned image-only PDFs
+  return nearly no text by design — the app has no OCR and none was
+  added. Documented as the OCR-first step in `README.md` (Document
+  text extraction) and `docs/OFFICE_CHECKLIST.md` (steps 6, 13, 14,
+  "What this app does not do"): OCR the scan first with
+  bulk-ocr-studio, then upload the text or JSON it produces; or paste
+  the text; or use the scraper prompt with Copilot.
+- **Version bump to v0.11.1** (`R5_PRODUCT_VERSION`, test/harness
+  pins, "What's new — v0.11.1" body, footer/header labels).
+Verified: 590 tests pass (583 at v0.11.0 + 7 new: 5 schema-pattern
+cases + 1 empty-number case in `r5.test.ts`, 1 final-gate case in
+`review.validation.test.ts`); actuarial 103/103 (26 fixtures),
+precision/recall 1.000, dates 57/57, citation text 103/103, 0
+abstentions; E2E 461/461 (453 + 8 new G1/G2 checks through the real
+workflow), E2E docx 300/300; review mirror 109/109; PDF pages 85/85;
+reconciliation 77/77; template fill 35/35 + 46/46 docx; missing items
+60/60 + 15/15 docx; rates 37/37; contribution 65/65; placement counts
+59/177/354/708 with 0 failures, 2,156 docx checks; a11y 10/10; recall
+St. Rose 39/15/7/0, Blond 41/19/1/0; build byte-identical on rebuild
+(SHA-256 `00085da0331e586f20438bf8db1d35f4990bef36b6b01ee97579dee85f574ae5`,
+1,306,629 bytes, 0 fetch, 0 `Plan-Summary-`, v0.11.1). Timing: 12-doc
+DOCX generation medians 1.131 s and 0.830 s on two runs of the
+identical build (6-doc 0.304 s and 0.588 s) — shared-VM noise, not a
+regression; no v0.11.1 change touches the generation path.
+Release classification: OFFICE ACCEPTANCE CANDIDATE — AUTOMATED GATES
+PASSED; OFFICE VERIFICATION REQUIRED. Still open: office test (Edge
+file://, DOCX in Word, final gate on a real case, office timings);
+merge registry; SPARR-invalidation scope; early-service rendering
+differs by section; pre-existing local drift in the frozen
+`apps/r5-gui` reference files and `package-lock.json` /
+`packages/module-1-r5/package.json` vs the remote v0.10.0 blobs (NOT
+part of this release, NOT in the push list — needs a separate
+decision). No production readiness declared.

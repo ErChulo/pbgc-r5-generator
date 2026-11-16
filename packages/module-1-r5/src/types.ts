@@ -565,6 +565,9 @@ export interface R5Json {
   planMetadata: {
     planName: string;
     planNumber?: string | null;
+    /** ALL.CASE, text with leading zeros, never a number. Exactly 8 digits
+     * (schema v1.6.1); the import validators and both gates refuse
+     * anything else. */
     caseNumber: string;
     caseProcessingSection?: string | null;
     actuary?: string | null;

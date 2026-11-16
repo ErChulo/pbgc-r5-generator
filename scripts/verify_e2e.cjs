@@ -1297,6 +1297,46 @@ try { runFootnoteDocx(); } catch (err) {
   failures.push('footnote docx harness error :: ' + String(err && err.message ? err.message : err));
 }
 
+/* ---- v0.11.1 G1/G2 — closeout filename and 8-digit case-number gate ----
+   Drives the built HTML's own workflow: load the demo, mistype the case
+   number, and confirm the header gate names it, Generate produces no
+   .docx, and the final gate blocks with the 8-digit reason. Then fix
+   the number and confirm the draft .docx is named <case>R5.docx. */
+function runCaseNumberGate() {
+  const app = boot();
+  const { ctx, state, R5 } = app;
+  ctx.loadDemo();
+  check('case-number gate: demo loads with an 8-digit case number', state.data.planMetadata.caseNumber === '98765400', JSON.stringify(state.data.planMetadata.caseNumber));
+  // Mistype: 7 digits.
+  state.data.planMetadata.caseNumber = '1234567';
+  ctx.render();
+  check('case-number gate: header gate names the mistyped number', R5.headerMissing().indexOf('caseNumber') >= 0, JSON.stringify(R5.headerMissing()));
+  check('case-number gate: header label says 8 digits', R5.headerMissingLabels().join(', ').indexOf('must be 8 digits') >= 0, JSON.stringify(R5.headerMissingLabels()));
+  R5.handleAction('generate');
+  check('case-number gate: Generate produces no .docx while mistyped', !state.generated, JSON.stringify(state.generatedName));
+  const blockers = R5.finalBlockers(state.data, {}, {}, null, null);
+  check('case-number gate: final gate blocks with the 8-digit reason', blockers.some((b) => b.key === 'header:caseNumber' && b.reason === 'Case number must be 8 digits.'), JSON.stringify(blockers.map((b) => b.key + ': ' + b.reason)));
+  // Fix the number: the draft .docx takes the closeout name.
+  state.data.planMetadata.caseNumber = '98765400';
+  ctx.render();
+  check('case-number gate: header gate clears on a valid number', R5.headerMissing().length === 0, JSON.stringify(R5.headerMissing()));
+  Object.keys(state.data.provisions).forEach((field) => {
+    (state.data.provisions[field] || []).forEach((a, i) => {
+      if (!a || a.status === 'notApplicable') return;
+      state.decisions[field + ':' + i] = 'approved';
+      state.approvalSource[field + ':' + i] = 'explicit';
+    });
+  });
+  R5.handleAction('generate');
+  check('case-number gate: .docx produced', !!state.generated, JSON.stringify(state.errors));
+  check('case-number gate: draft filename is <case>R5.docx', state.generatedName === '98765400R5.docx', JSON.stringify(state.generatedName));
+}
+try { runCaseNumberGate(); } catch (err) {
+  failed++;
+  console.log('FAIL  case-number gate harness error :: ' + (err && err.stack ? err.stack.split('\n').slice(0, 3).join(' | ') : String(err)));
+  failures.push('case-number gate harness error :: ' + String(err && err.message ? err.message : err));
+}
+
 fs.writeFileSync(path.join(TMP, 'e2e-manifest.json'), JSON.stringify(manifest, null, 2));
 console.log('\nWrote /tmp/e2e-manifest.json (' + manifest.cases.length + ' docx files)');
 console.log('\n==== E2E TOTALS ====');

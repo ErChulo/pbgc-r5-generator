@@ -1,4 +1,4 @@
-# R5 Generator — Office checklist (v0.11.0)
+# R5 Generator — Office checklist (v0.11.1)
 
 Print this sheet. Tick each step as you do it. Write the result.
 Use it for the first office test of one case.
@@ -24,6 +24,9 @@ File used: `r5-generator.html` (version __________)
   Result: ____________________
 - [ ] **6. Import fictional plan documents.**
   Upload `.docx` / `.pdf` / `.txt` / `.md` files, or paste text.
+  A scanned image-only PDF has no text layer: OCR it first with
+  bulk-ocr-studio, then upload the text or JSON it produces — the
+  app cannot read a scan.
   Result: ____________________
 - [ ] **7. Confirm document dates and chronological order.**
   Check each document's effective date and adoption date.
@@ -57,19 +60,22 @@ File used: `r5-generator.html` (version __________)
   Open the downloaded file in Word on the office desktop.
   Result: ____________________
 - [ ] **13. Check its content and layout.**
-  Check the header (plan name and number, case number, dates),
-  the rates cells, and the provisions tables (values, citations,
-  "same" cells, N/A cells). Check any minor-amendment footnote
-  after "Other relevant history…" — it names the amendment and
-  its dates, and your summary when you wrote one. Note every
-  error below.
+  Check the downloaded file is named `<case>R5.docx` (the closeout
+  name). Check the header (plan name and number, case number — 8
+  digits — dates), the rates cells, and the provisions tables
+  (values, citations, "same" cells, N/A cells). Check any
+  minor-amendment footnote after "Other relevant history…" — it
+  names the amendment and its dates, and your summary when you
+  wrote one. Note every error below.
   Result: ____________________
 - [ ] **14. Test the final-publication gate.**
   Press **Generate final .docx**. The gate must block a case with
   missing, ambiguous, or unsupported items, and must pass a clean
   case. Try it with an N/A from a document you have not confirmed
   read in full: the gate must refuse it, and must pass once you
-  tick the box. Record what blocked it, if anything.
+  tick the box. Try a mistyped case number (7 digits): Generate
+  must refuse it, and must pass once you fix it to 8 digits.
+  Record what blocked it, if anything.
   Result: ____________________
 - [ ] **15. Record the results.**
   Fill in the notes below. Save the audit log (Download step).
@@ -91,7 +97,9 @@ File used: `r5-generator.html` (version __________)
 ## What this app does not do
 
 - **No OCR.** The app cannot read text from a scanned image-only PDF.
-  It has no text layer to read. Do one of these instead:
+  It has no text layer to read. OCR the scan first with
+  bulk-ocr-studio (your offline OCR app), then upload the text or
+  the JSON it produces. Or do one of these instead:
   - Paste the text of the document (Step 1, "Paste document text").
   - Upload JSON from the office OCR app (Step 2, "Validate and
     import JSON"). The JSON is mapped to R5 fields by key name.
