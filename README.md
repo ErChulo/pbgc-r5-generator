@@ -309,6 +309,7 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.11.2 — Legacy-import citation misattribution (2026-11-19): a citation that names a document by its short name ("Restated Plan Document") now finds the right column instead of landing on D1 or being dropped. An old single-answer JSON still imports, but its answer now goes to the column its citation names; a short name that fits two columns is never guessed, it stays on D1 and says so in the audit trail. The same fix covers the contribution export and the D-codes in the Word document. Release classification: OFFICE ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION REQUIRED. Verified: 596 tests pass; new legacy-import harness 22/22; actuarial suite 103/103 (26 fixtures), precision 1.000, recall 1.000, 0 abstentions; E2E 461/461, E2E docx 300/300; recall St. Rose 39/15/7/0, Blond 41/19/1/0. Still open: office test (Edge file:// load, DOCX in Word, final gate on a real case), merge registry, SPARR-invalidation scope. Full detail: `docs/RELEASE_NOTES_v0.11.2.md`.
 v0.11.1 — Real-case verification gaps (2026-11-16): (1) the .docx is
 now named `<case>R5.docx`, the closeout name. (2) The case number is
 checked: exactly 8 digits, text with leading zeros (ALL.CASE); a

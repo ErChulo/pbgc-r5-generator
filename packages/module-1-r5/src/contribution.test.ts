@@ -15,6 +15,7 @@ import {
   R5_OPEN_FIELDS, R5_HEADER_SOURCES, CONTRIBUTION_JSON_SCHEMAS, IMAGE_VIEWER_NUMBER_PENDING,
   slugForDocument, findingIdForPair, findingIdForDocument, findingIdForDate,
   evidenceIdForPair, evidenceIdForRates, evidenceIdForHeader, contributionFilename,
+  citationMatchesColumnName, findCitationColumnMatches, resolveCitationColumn,
   resolveImageViewerNumber, headerSourceFor, resolveHeaderSourceKind,
   buildEvidenceRefForAnswer, buildEvidenceRefForAnswerDocument,
   buildEvidenceRefForHeader, buildEvidenceRefForDocument, buildEvidenceRefForRates,
@@ -47,13 +48,13 @@ function allApproved(data) {
 function publish(data, decisions, extra) {
   return publishR5Findings({
     data, decisions: decisions || {}, sameMarks: {},
-    productVersion: '0.11.1', publishedBy: 'system', producedAt: PRODUCED_AT,
+    productVersion: '0.11.2', publishedBy: 'system', producedAt: PRODUCED_AT,
     ...(extra || {}),
   });
 }
 function assemble(log, extra) {
   return assembleR5Contribution({
-    caseId: '98765400', productVersion: '0.11.1', producedAt: PRODUCED_AT,
+    caseId: '98765400', productVersion: '0.11.2', producedAt: PRODUCED_AT,
     publishedBy: 'system', sourceSnapshotId: SNAPSHOT, log, ...(extra || {}),
   });
 }
@@ -73,9 +74,9 @@ describe('protocol version and product identity', () => {
     expect(m && m[1]).toBe('0.1.0');
     expect(R5_CONTRIBUTION_PROTOCOL_VERSION).toBe(m && m[1]);
   });
-  it('product id is "R5" and product version is "0.11.1"', () => {
+  it('product id is "R5" and product version is "0.11.2"', () => {
     expect(R5_PRODUCT_ID).toBe('R5');
-    expect(R5_PRODUCT_VERSION).toBe('0.11.1');
+    expect(R5_PRODUCT_VERSION).toBe('0.11.2');
   });
   it('the 29 R1 topic keys are the AMB set, in AMB order', () => {
     expect(R1_TOPIC_KEYS).toHaveLength(29);
@@ -349,7 +350,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(f.intendedR1Topics).toEqual(['benefit_formula']);
     expect(f.caseId).toBe('98765400');
     expect(f.originatingWorkProduct).toBe('R5');
-    expect(f.originatingVersion).toBe('0.11.1');
+    expect(f.originatingVersion).toBe('0.11.2');
     expect(f.subjectScope).toBe('plan');
     expect(f.subjectIds).toEqual([]);
     expect(f.materiality).toEqual({ material: true, rule: null });
@@ -358,7 +359,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(ref.location).toEqual({ kind: 'document-section', fileName: 'Riverbend Manufacturing Pension Plan (full plan document)', section: '5.1', page: 9 });
     expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-001');
     expect(ref.accessStatus).toBe('verified');
-    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.11.1', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
+    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.11.2', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
   });
   it('a pending pair publishes as draft; an approved pair as reviewed', () => {
     const data = demoData();
@@ -506,6 +507,118 @@ describe('publishR5Findings: dropped evidence', () => {
     const log = publish(data, allApproved(data));
     const f = findingById(log, 'r5:accrualFactor:' + D1_SLUG);
     expect(log.openIssues.some((i) => i.issueId === 'missing-image-viewer-number:' + f.evidenceRefs[0] && i.severity === 'blocking')).toBe(true);
+  });
+});
+
+describe('publishR5Findings: citation short names (v0.11.2)', () => {
+  // FA shape (case 24680135): the restated document is a later column,
+  // and its answers cite the short name "Restated Plan Document" while
+  // the column reads "Restated Plan Document (2019) — Cedar Falls …".
+  // Column names here are INVENTED (Cedar Falls is synthetic) — no real
+  // case data.
+  const FA_RESTATED = 'Restated Plan Document (2019) — Cedar Falls Pension Plan';
+  const FA_RESTATED_2005 = 'Restated Plan Document (2005) — Cedar Falls Pension Plan';
+  function restatedData() {
+    const data = demoData();
+    data.documentColumns.push({
+      documentName: FA_RESTATED,
+      documentType: 'restatement',
+      effectiveDate: '2019-01-01',
+      adoptionDate: '2018-12-15',
+      phaseInPercent: null,
+      phaseInAmount: null,
+      phaseInNote: null,
+      imageViewerDocumentNumbers: ['SYN-DOC-004'],
+      readComplete: true,
+    });
+    return data;
+  }
+  function restatedFindingId(field) {
+    return 'r5:' + field + ':' + slugForDocument(FA_RESTATED);
+  }
+  it('resolveCitationColumn: exact wins, a unique short name resolves, ambiguous and unknown return null', () => {
+    const cols = [{ documentName: 'Original Plan Document (1985) — X' }, { documentName: FA_RESTATED }];
+    expect(resolveCitationColumn(FA_RESTATED, cols)).toBe(cols[1]);
+    expect(resolveCitationColumn('Restated Plan Document', cols)).toBe(cols[1]);
+    expect(resolveCitationColumn('Restated Plan Document', [
+      { documentName: FA_RESTATED_2005 }, { documentName: FA_RESTATED },
+    ])).toBeNull();
+    expect(resolveCitationColumn('A plan that was never loaded', cols)).toBeNull();
+    expect(resolveCitationColumn('', cols)).toBeNull();
+    // A shorter name that is still a prefix resolves; a name longer than
+    // the column name never matches it.
+    expect(resolveCitationColumn('Restated Plan Document (2019)', cols)).toBe(cols[1]);
+    expect(resolveCitationColumn(FA_RESTATED + ' — Extra', cols)).toBeNull();
+    expect(findCitationColumnMatches('Restated Plan Document', [
+      { documentName: FA_RESTATED_2005 }, { documentName: FA_RESTATED },
+    ])).toHaveLength(2);
+    expect(citationMatchesColumnName('Restated Plan Document', FA_RESTATED)).toBe(true);
+    expect(citationMatchesColumnName(FA_RESTATED, FA_RESTATED)).toBe(true);
+    expect(citationMatchesColumnName('Restated Plan Document (2019)', FA_RESTATED)).toBe(true);
+    expect(citationMatchesColumnName(FA_RESTATED + ' — Extra', FA_RESTATED)).toBe(false);
+    expect(citationMatchesColumnName('restated plan document', FA_RESTATED)).toBe(false);
+  });
+  it('a passage citation with a short document name survives (not dropped)', () => {
+    const data = restatedData();
+    data.provisions.planAnniversary.push({
+      status: 'present', value: 'January 1',
+      citation: { document: 'Restated Plan Document', section: '1.2', page: 2, imageViewerDocumentNumber: null },
+      note: null, audit: ['D4 §1.2 p2'],
+    });
+    const log = publish(data, allApproved(data));
+    const f = findingById(log, restatedFindingId('planAnniversary'));
+    expect(f.claimType).toBe('fact');
+    expect(f.valueAndUnits.value).toBe('January 1');
+    expect(f.evidenceRefs).toHaveLength(1);
+    expect(f.missingEvidenceException).toBeNull();
+    expect(log.warnings.some((w) => w.warningId === 'dropped-evidence:' + f.findingId)).toBe(false);
+    expect(log.openIssues.some((i) => i.issueId === 'missing-evidence:' + f.findingId)).toBe(false);
+    const ref = log.evidenceRefs.find((r) => r.evidenceId === f.evidenceRefs[0]);
+    expect(ref.location.kind).toBe('document-section');
+    expect(ref.documentId).toBe('Restated Plan Document');
+    expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-004');
+    // D1 is untouched: the demo's own anniversary stays cited to D1.
+    const d1 = findingById(log, 'r5:planAnniversary:' + D1_SLUG);
+    expect(d1.valueAndUnits.value).toBe('Jan 1');
+    expect(d1.evidenceRefs).toHaveLength(1);
+  });
+  it('a short name matching two columns is dropped with an ambiguity warning, never guessed', () => {
+    const data = restatedData();
+    data.documentColumns[2].documentName = FA_RESTATED_2005;
+    data.provisions.planAnniversary.push({
+      status: 'present', value: 'January 1',
+      citation: { document: 'Restated Plan Document', section: '1.2', page: 2, imageViewerDocumentNumber: null },
+      note: null, audit: ['D4 §1.2 p2'],
+    });
+    const log = publish(data, allApproved(data));
+    const f = findingById(log, restatedFindingId('planAnniversary'));
+    expect(f.evidenceRefs).toEqual([]);
+    expect(f.missingEvidenceException).toContain('matches more than one reviewed document column');
+    const w = log.warnings.find((x) => x.warningId === 'ambiguous-citation:' + f.findingId);
+    expect(w).toBeDefined();
+    expect(w.severity).toBe('blocking');
+    expect(log.openIssues.some((i) => i.issueId === 'missing-evidence:' + f.findingId && i.severity === 'blocking')).toBe(true);
+  });
+  it('a document-level citation with a short document name cites the column (plan document, not "other")', () => {
+    const data = restatedData();
+    data.provisions.planAnniversary.push({
+      status: 'present', value: 'January 1',
+      citation: { document: 'Restated Plan Document', section: null, page: null, imageViewerDocumentNumber: null },
+      note: null, audit: [],
+    });
+    const log = publish(data, allApproved(data));
+    const f = findingById(log, restatedFindingId('planAnniversary'));
+    expect(f.evidenceRefs).toHaveLength(1);
+    expect(f.missingEvidenceException).toBeNull();
+    const ref = log.evidenceRefs.find((r) => r.evidenceId === f.evidenceRefs[0]);
+    expect(ref.location.kind).toBe('document');
+    expect(ref.sourceKind).toBe('plan document');
+    expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-004');
+  });
+  it('resolveHeaderSourceKind: a short source name is a plan document; an ambiguous one is not', () => {
+    expect(resolveHeaderSourceKind('Restated Plan Document', [FA_RESTATED])).toBe('plan-document');
+    expect(resolveHeaderSourceKind('Restated Plan Document', [FA_RESTATED_2005, FA_RESTATED])).toBe('repository-document');
+    expect(resolveHeaderSourceKind(FA_RESTATED, [FA_RESTATED])).toBe('plan-document');
   });
 });
 
@@ -850,7 +963,7 @@ describe('assembleR5Contribution', () => {
     const pkg = assemble(publish(demoData(), allApproved(demoData())));
     expect(pkg.protocolVersion).toBe('0.1.0');
     expect(pkg.productId).toBe('R5');
-    expect(pkg.productVersion).toBe('0.11.1');
+    expect(pkg.productVersion).toBe('0.11.2');
     expect(pkg.caseId).toBe('98765400');
     expect(pkg.sourceSnapshotId).toBe(SNAPSHOT);
     expect(pkg.calculationRunId).toBeNull();
@@ -1101,9 +1214,9 @@ describe('snapshot', () => {
     const a = canonicalContributionInput(data, { b: 'approved' }, {});
     const b = canonicalContributionInput(data, { b: 'approved' }, {});
     expect(a).toBe(b);
-    expect(a).toContain('"productVersion":"0.11.1"');
+    expect(a).toContain('"productVersion":"0.11.2"');
     // Key order does not matter: rebuild the object with keys reversed.
-    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.11.1' };
+    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.11.2' };
     expect(canonicalContributionInput(shuffled.data, shuffled.decisions, shuffled.sameMarks)).toBe(a);
   });
   it('computeSourceSnapshotId is SHA-256 hex and stable; a same-mark change changes it', async () => {

@@ -1043,7 +1043,13 @@ reported as warnings / issues, not as package refusal):
 - A citation naming a document **not** in `documentColumns` is dropped,
   never cited: a blocking warning `dropped-evidence:<findingId>` plus a
   `missing-evidence` open issue for the finding, and the finding carries
-  the §5.1 exception. (AMB dropped-evidence rule, R5 form.)
+  the §5.1 exception. (AMB dropped-evidence rule, R5 form.) A citation
+  may name a column by its short name (v0.11.2): the citation resolves
+  to the one column whose full `documentName` starts with it (exact
+  match wins); a short name matching more than one column is dropped
+  with a distinct blocking warning `ambiguous-citation:<findingId>`
+  and the exception naming the matched columns — never guessed. The
+  same rule resolves document-level citations and header source labels.
 - Adoption-date divergence: when `documentColumns[i].adoptionDate` is
   non-null **and** `provisions.adoptionDate[i]` is `present` with a
   different value, a blocking warning `adoption-date-divergence:D<i+1>`

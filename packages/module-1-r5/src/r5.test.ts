@@ -302,6 +302,22 @@ describe('STE 100 minimal values and citation codes', () => {
     expect(citationCode({ document: docs[2].documentName, page: null, section: null }, docs)).toBe('D3');
     expect(citationCode(null, docs)).toBe('');
   });
+  it('citationCode resolves a short citation name to the one matching column (v0.11.2)', () => {
+    const docs = [
+      { documentName: 'Original Plan Document (1985) — Cedar Falls Pension Plan' },
+      { documentName: 'Restated Plan Document (2019) — Cedar Falls Pension Plan' },
+    ];
+    expect(citationCode({ document: 'Restated Plan Document', page: 3, section: '2.1' }, docs)).toBe('D2 §2.1 p3');
+    expect(citationCode({ document: 'Original Plan Document (1985) — Cedar Falls Pension Plan', page: 1, section: '1' }, docs)).toBe('D1 §1 p1');
+    // A short name matching two columns is never guessed: the full name stays.
+    const two = [
+      { documentName: 'Restated Plan Document (2005) — Cedar Falls Pension Plan' },
+      { documentName: 'Restated Plan Document (2019) — Cedar Falls Pension Plan' },
+    ];
+    expect(citationCode({ document: 'Restated Plan Document', page: 3, section: '2.1' }, two)).toBe('Restated Plan Document §2.1 p3');
+    // Unknown document: fall back to the name, as before.
+    expect(citationCode({ document: 'A plan that was never loaded', page: 3, section: '2.1' }, docs)).toBe('A plan that was never loaded §2.1 p3');
+  });
   it('formatProvisionCell puts value then code, no document name', () => {
     const cell = formatProvisionCell(DEMO_R5_JSON.provisions.groupsCovered[0], DEMO_R5_JSON.documentColumns);
     expect(cell).toBe('Hourly employees; excl. union (separate plan)\nD1 §2.1 p3');

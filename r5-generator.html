@@ -110,7 +110,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.11.1 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.11.2 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -7363,7 +7363,7 @@ if (typeof globalThis !== 'undefined') {
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.11.1';
+var R5_PRODUCT_VERSION = '0.11.2';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -7630,7 +7630,12 @@ function resolveHeaderSourceKind(sourceLabel, columnNames) {
   if (sourceLabel === 'Actuary entry') return 'actuary';
   if (sourceLabel === 'Book of Job') return 'book-of-job';
   if (sourceLabel === 'PA_AMB contribution') return 'work-product';
-  if (Array.isArray(columnNames) && columnNames.indexOf(sourceLabel) !== -1) return 'plan-document';
+  /* A header source may name a column by its short name ("Restated
+     Plan Document" for the "Restated Plan Document (2019) — …" column)
+     — the same citation rule as the provision lookups (v0.11.2). An
+     ambiguous short name matches no column: it stays a
+     repository-document, never a guessed plan document. */
+  if (Array.isArray(columnNames) && resolveCitationColumn(sourceLabel, columnNames) !== null) return 'plan-document';
   return 'repository-document';
 }
 
@@ -7841,6 +7846,62 @@ function contribPairNeedsReview(answer, decision) {
   if (!answer) return true;
   if (answer.status === 'notApplicable' && decision !== 'rejected') return false;
   return decision !== 'approved';
+}
+
+/* ---------------- Citation-to-column resolution (v0.11.2) ---------------- */
+
+/** Whether one citation document name matches one column name: exact
+ * (after trimming), or the citation is a short name for the column —
+ * the column's full documentName starts with it. Citation short names
+ * are NOT full column names: the simulator and the scraper prompt cite
+ * "Restated Plan Document" while the column reads "Restated Plan
+ * Document (2019) — Cedar Falls …". Case-sensitive: names are proper
+ * nouns from the same source, and folding case could match a different
+ * document. One direction only: a citation longer than the column name
+ * never matches it. */
+function citationMatchesColumnName(citationDocument, columnName) {
+  if (typeof citationDocument !== 'string' || typeof columnName !== 'string') return false;
+  var shortName = citationDocument.trim();
+  if (shortName === '') return false;
+  var fullName = columnName.trim();
+  return fullName === shortName || fullName.indexOf(shortName) === 0;
+}
+
+/** The name of one document column, whether the column is an object
+ * with a documentName or a bare name string. The header-source lookup
+ * works on name strings; the provision lookups work on column objects. */
+function citationColumnName(column) {
+  if (typeof column === 'string') return column;
+  return (column && column.documentName) || null;
+}
+
+/** All columns a citation document name matches (exact or short-name
+ * prefix), in column order. An exact match is returned alone: identity
+ * is never ambiguous with a longer name that merely starts the same
+ * way. Returns [] when the citation names no reviewed column. */
+function findCitationColumnMatches(citationDocument, columns) {
+  var out = [];
+  if (typeof citationDocument !== 'string' || citationDocument.trim() === '') return out;
+  if (!Array.isArray(columns)) return out;
+  var shortName = citationDocument.trim();
+  for (var i = 0; i < columns.length; i++) {
+    var name = citationColumnName(columns[i]);
+    if (typeof name !== 'string') continue;
+    if (name.trim() === shortName) return [columns[i]];
+    if (name.trim().indexOf(shortName) === 0) out.push(columns[i]);
+  }
+  return out;
+}
+
+/** The one column a citation document name resolves to, or null. Exact
+ * match wins; a short name must match exactly one column, otherwise
+ * null — never guessed. Callers keep the old behaviour on null
+ * (dropped citation / D1 placement / repository-document kind) and
+ * say so in the exception or audit note. */
+function resolveCitationColumn(citationDocument, columns) {
+  var matches = findCitationColumnMatches(citationDocument, columns);
+  if (matches.length === 1) return matches[0];
+  return null;
 }
 
 /* ---------------- Image Viewer number resolution (§6.2) ---------------- */
@@ -8104,8 +8165,12 @@ function buildEvidenceRefForAnswerDocument(field, docSlug, answer, documentColum
     throw new TypeError('buildEvidenceRefForAnswerDocument: field and docSlug must be strings.');
   }
   var pv = productVersion || R5_PRODUCT_VERSION;
-  var columnNames = documentColumn ? [documentColumn.documentName] : [];
-  var isColumn = columnNames.indexOf(cit.document) !== -1;
+  /* isColumn compares the citation against the ONE column the caller
+     already resolved (exact or unique short-name match, v0.11.2), so a
+     short name must match that column's full name — an exact-only
+     comparison here would misclassify every short-name citation as
+     "other" and drop its Image Viewer number. */
+  var isColumn = !!documentColumn && citationMatchesColumnName(cit.document, documentColumn.documentName);
   var resolution = resolveImageViewerNumber(answer, documentColumn);
   var label = R5_PROVISION_LABELS[field] || null;
   return {
@@ -8333,7 +8398,6 @@ function publishR5Findings(input) {
   var provisions = (data.provisions && typeof data.provisions === 'object') ? data.provisions : {};
   var caseId = (planMetadata.caseNumber === null || planMetadata.caseNumber === undefined)
     ? '' : String(planMetadata.caseNumber);
-  var columnNames = columns.map(function (c) { return c.documentName; });
 
   var findings = [];
   var evidenceRefs = [];
@@ -8490,7 +8554,15 @@ function publishR5Findings(input) {
 
       if (answer.status === 'present' || answer.status === 'ambiguous') {
         if (isCitableAnswer(answer)) {
-          if (columnNames.indexOf(answer.citation.document) === -1) {
+          /* Citation-to-column resolution (v0.11.2): a citation may
+             name a column by its short name ("Restated Plan Document"
+             for the "Restated Plan Document (2019) — …" column). Exact
+             match wins; a short name must match exactly one column.
+             No match drops the citation (unchanged); a short name
+             matching more than one column is never guessed — it is
+             dropped with its own ambiguity warning. */
+          var citedMatches = findCitationColumnMatches(answer.citation.document, columns);
+          if (citedMatches.length === 0) {
             /* Dropped evidence: the citation names a document that is
                not one of the reviewed columns — dropped, never cited. */
             exception = 'Citation names ' + answer.citation.document + ', which is not one of the reviewed document columns; the citation was dropped, never cited.';
@@ -8501,11 +8573,21 @@ function publishR5Findings(input) {
               relatedFindingIds: [findingId],
               relatedEvidenceIds: [],
             });
+          } else if (citedMatches.length > 1) {
+            /* Ambiguous citation: the short name matches more than one
+               reviewed column — never guessed, never cited. */
+            exception = 'Citation names ' + answer.citation.document + ', which matches more than one reviewed document column (' +
+              citedMatches.map(function (c) { return c.documentName; }).join('; ') + '); the citation was not guessed at, never cited.';
+            addWarning({
+              warningId: 'ambiguous-citation:' + findingId,
+              message: 'Citation for ' + findingId + ' names "' + answer.citation.document + '", which matches more than one reviewed document column (' +
+                citedMatches.map(function (c) { return c.documentName; }).join('; ') + '); the citation was not guessed at, never cited.',
+              severity: 'blocking',
+              relatedFindingIds: [findingId],
+              relatedEvidenceIds: [],
+            });
           } else {
-            var citedCol = null;
-            for (var ci = 0; ci < columns.length; ci++) {
-              if (columns[ci].documentName === answer.citation.document) { citedCol = columns[ci]; break; }
-            }
+            var citedCol = citedMatches[0];
             ref = buildEvidenceRefForAnswer(field, docSlug, answer, citedCol, productVersion);
             resolutionReason = resolveImageViewerNumber(answer, citedCol).reason;
           }
@@ -8516,11 +8598,11 @@ function publishR5Findings(input) {
              cites the document itself. No passage section is invented.
              The dropped-citation rule does not apply here: that rule is
              for a PASSAGE claim (with a section) naming a document that
-             is not one of the reviewed columns. */
-          var docCol = null;
-          for (var di2 = 0; di2 < columns.length; di2++) {
-            if (columns[di2].documentName === answer.citation.document) { docCol = columns[di2]; break; }
-          }
+             is not one of the reviewed columns. The column lookup uses
+             the same short-name rule (v0.11.2); an ambiguous short name
+             resolves to no column, and the ref is then recorded at
+             document level with sourceKind "other", as before. */
+          var docCol = resolveCitationColumn(answer.citation.document, columns);
           ref = buildEvidenceRefForAnswerDocument(field, docSlug, answer, docCol, productVersion);
           resolutionReason = 'document-level';
         } else {
@@ -8565,7 +8647,10 @@ function publishR5Findings(input) {
       /* Uncitable present / ambiguous answers carry the exception
          only — no open issue is specified for them (§5.1). */
       if (answer.status === 'present' || answer.status === 'ambiguous') {
-        if (!ref && exception && columnNames.indexOf((answer.citation && answer.citation.document) || '') === -1 && isCitableAnswer(answer)) {
+        /* A present / ambiguous answer whose citation was dropped (no
+           matching column, or an ambiguous short name — both resolve
+           to null, v0.11.2) carries a blocking missing-evidence issue. */
+        if (!ref && exception && resolveCitationColumn((answer.citation && answer.citation.document) || '', columns) === null && isCitableAnswer(answer)) {
           addIssue(contribMissingEvidenceIssue(findingId, exception));
         }
       }
@@ -9261,6 +9346,9 @@ var R5ContributionExport = {
   evidenceIdForRates: evidenceIdForRates,
   evidenceIdForHeader: evidenceIdForHeader,
   contributionFilename: contributionFilename,
+  citationMatchesColumnName: citationMatchesColumnName,
+  findCitationColumnMatches: findCitationColumnMatches,
+  resolveCitationColumn: resolveCitationColumn,
   resolveImageViewerNumber: resolveImageViewerNumber,
   headerSourceFor: headerSourceFor,
   resolveHeaderSourceKind: resolveHeaderSourceKind,
@@ -11465,7 +11553,7 @@ var RATES_CALC_XLSX_B64 =
   "FAAAAAgAUI9UXaE7z04bAQAA3AMAABMAAAAAAAAAAAAAAKSBzh8AAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAkACQBJAgAA" +
   "GiEAAAAA";
 
-/* R5 Generator v0.11.1 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.11.2 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -11530,8 +11618,16 @@ function money(v){ return (v===null||v===undefined)?"":"$"+Number(v).toLocaleStr
 function missingAnswer(audit){ return {status:"missing", value:null, citation:null, note:null, audit:[audit||"no answer for this document"]}; }
 /* Normalize R5 JSON to the v1.1.0 shape on load: every one of the 61
    provision fields becomes an array with one answer per document column
-   (index 0 = D1). A legacy v1.0.0 single answer becomes the D1 answer; a
-   short array is padded with missing answers (never guessed). Called by
+   (index 0 = D1). A legacy v1.0.0 single answer becomes the D1 answer,
+   unless its citation names another document column: a citation short
+   name ("Restated Plan Document") places it at the one column whose
+   full documentName starts with it (v0.11.2 — the old code always put
+   it on D1, so a restated-document answer landed on the Original plan
+   document and the restated column read missing). A short name matching
+   more than one column is never guessed: D1 placement, with the
+   ambiguity in the answer's audit trail. A citation naming no reviewed
+   column, or no citation at all, keeps the old D1 placement. A short
+   array is padded with missing answers (never guessed). Called by
    loadData, so every path in (scraper, JSON import, flexible import,
    demo) is normalized the same way. */
 function normalizeProvisions(d){
@@ -11540,7 +11636,25 @@ function normalizeProvisions(d){
   ITEM_QUESTIONS.forEach(function(q){
     var a=d.provisions[q.field], list;
     if(Array.isArray(a)) list=a;
-    else if(a&&typeof a==="object") list=[a];
+    else if(a&&typeof a==="object"){
+      var at=0, citDoc=a.citation&&a.citation.document;
+      var resolver=(typeof R5Contribution!=="undefined"&&R5Contribution)?R5Contribution.findCitationColumnMatches:null;
+      if(typeof citDoc==="string"&&citDoc.trim()!==""&&resolver){
+        var cols=d.documentColumns||[];
+        var matches=resolver(citDoc, cols);
+        if(!Array.isArray(a.audit)) a.audit=[];
+        if(matches.length===1){
+          at=cols.indexOf(matches[0]);
+          a.audit.push('Legacy single answer placed at D'+(at+1)+' by citation "'+citDoc+'" (short-name match to "'+cols[at].documentName+'").');
+        }else if(matches.length>1){
+          a.audit.push('Citation "'+citDoc+'" matches '+matches.length+' document columns ('+matches.map(function(c){return c.documentName;}).join('; ')+'); placed at D1 by the legacy rule — not guessed, needs review.');
+        }else{
+          a.audit.push('Citation "'+citDoc+'" names no reviewed document column; placed at D1 by the legacy rule.');
+        }
+      }
+      list=[];
+      for(var i=0;i<n;i++) list.push(i===at?a:missingAnswer());
+    }
     else list=[];
     while(list.length<n) list.push(missingAnswer());
     d.provisions[q.field]=list;
@@ -11685,11 +11799,23 @@ function headerPlanNameCell(name, num){
 }
 /* Minimal citation code, ASD STE 100 style: "D1 \u00A72.1 p3".
    D1/D2/D3 = document column 1/2/3. The full document name lives once in
-   the documentColumns header, never repeated in a cell. */
+   the documentColumns header, never repeated in a cell. A citation may
+   name a column by its short name ("Restated Plan Document" for the
+   "Restated Plan Document (2019) — …" column, v0.11.2 — same rule as
+   contribution.js resolveCitationColumn): exact match wins, a short
+   name must match exactly one column, otherwise the full name is kept,
+   never guessed. */
 function citationCode(cit, docs){
   if(!cit || !cit.document) return "";
   var doc=cit.document, i;
-  if(docs){ for(i=0;i<docs.length;i++){ if(docs[i].documentName===cit.document){ doc="D"+(i+1); break; } } }
+  if(docs){
+    for(i=0;i<docs.length;i++){ if(docs[i].documentName===cit.document){ doc="D"+(i+1); break; } }
+    if(doc===cit.document && typeof cit.document==="string" && cit.document.trim()!==""){
+      var hits=[];
+      for(i=0;i<docs.length;i++){ if(typeof docs[i].documentName==="string" && docs[i].documentName.trim().indexOf(cit.document.trim())===0) hits.push(i); }
+      if(hits.length===1) doc="D"+(hits[0]+1);
+    }
+  }
   var parts=[doc];
   if(cit.section) parts.push("\u00A7"+cit.section);
   if(cit.page!==null&&cit.page!==undefined) parts.push("p"+cit.page);
@@ -13867,6 +13993,7 @@ function showHelp(){
     +'<li><strong>Generate is locked.</strong> The header is incomplete (plan name, case number, DOPT), or items are still pending. The locked message names what is missing.</li>'
     +'<li><strong>The .docx will not open.</strong> Check where the file was saved. On an iPhone use Share the .docx. A download from inside another app may not save anywhere at all.</li></ul>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
+    +'<h3>What\u2019s new \u2014 v0.11.2</h3><p class="small">What v0.11.2 added: a citation that names a document by its short name ("Restated Plan Document") now finds the right column — the one whose full name starts with it — instead of landing on D1 or being dropped. An old single-answer JSON still imports, but its answer now goes to the column its citation names; a short name that fits two columns is never guessed, it stays on D1 and says so in the audit trail. The same fix covers the contribution export and the D-codes in the Word document. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.1</h3><p class="small">What v0.11.1 added: the .docx is now named &lt;case&gt;R5.docx, the closeout name — and the case number is checked: exactly 8 digits, leading zeros kept. A mistyped number is refused at import and blocks Generate and the final gate. Scanned PDFs still need OCR first — see the README. What v0.11.0 added: PDF citations now carry the verified page - a one-page PDF cites page 1 from the page tree, and a scan PDF cites no page until you verify it. Document types are now yours to correct in Review (10 types), and a minor amendment goes in a footnote, not a column - with your summary, or none. Eligibility now reads "1,000 hours" without the words "of service", and a sentence whose numbers disagree reads ambiguous, never missing and never a partial value. Re-running the scraper keeps the audit log, and the five-year historical filter now applies when BPD/DOPT are known. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.9.0</h3><p class="small">What v0.9.0 added: office instructions and checks. The Help centre and the README now carry the 15-step office checklist (docs/OFFICE_CHECKLIST.md is the printable record sheet), the Draft and Final rules, the no-OCR note, and a diagnostic list for common failures. The Download step shows the run time per stage when the run records it. A new end-to-end test harness (scripts/verify_e2e.cjs, with python-docx checks in scripts/verify_e2e_docx.py) drives the full sequence from upload to the Word document against hand-written expected results. The performance report (docs/PERFORMANCE_v0.9.0.md) measures each stage separately. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.8.0</h3><p class="small">What v0.8.0 added: citations, dates, and approval controls (audit Phases 2\u20133). Every present provision now carries its supporting text as well as its document, section, and page \u2014 the deterministic scraper reads the text from the plan itself, and a present item with no supporting text is flagged, never filled in. Dates are kept apart: each document has an adoption, effective, execution, freeze, and termination date, each only when a label in the document says what it is \u2014 the first date found is never the effective date, and a date with no label is listed for you to place. Amendments no longer leave a blank cell when they are silent about a provision: the governing rule carries forward with a trace to the document it came from, and N/A counts only with affirmative evidence. \u201CApprove all\u201D now approves only items found with a complete citation; missing, ambiguous, and unsupported items are skipped and listed, and only your per-item Approve clears one for the final document. Editing a value resets its approval, and any edit re-opens a final document to draft. Generate now has two buttons: draft (as before) and final, which runs the final gate \u2014 header complete, every pair reviewed, every citation complete, every date confirmed, imported rates fresh \u2014 and lists what blocks it. A citation whose page is unknown can be verified after you check the document (a \u201CVerify citation\u201D button on the row). Imported rates record the inputs they were calculated under (DOPT, plan anniversary, NOIT / NOD, termination type); changing one clears the rates and says why. The structured extraction pipeline (identify \u2192 conditions \u2192 normalize \u2192 reconcile \u2192 verify \u2192 review) is now inside the file, and the independent actuarial test suite (scripts/verify_actuarial.cjs) checks the scraper against hand-written fictional plans. Recall on the two sample plans is unchanged (St. Rose 39 present / 15 N/A / 7 missing; Blond 41 / 19 / 1). What v0.7.1 added: header facts now cite their real source. Every header fact (plan name, dates, front-page facts) and every document now carries its source in the contribution \u2014 the TWG Memo, Trusteeship Agreement, cms-screens, PIP, a plan document, the Book of Job, a prior work product, or your own entry when you typed it. Each header field has a Source picker in Review; a fact with no source recorded says so (not blocking), never a guessed source and never a blocking missing-evidence flag. Imported JSON records its source per fact; a flex import records its source type. Schema is now v1.3.0 (headerSources, optional). What v0.7.0 added: WorkProductContribution export. Step 5 now has a \u201CDownload contribution (JSON)\u201D button next to the .docx: the same reviewed R5 as a versioned JSON package (<case>R5.contribution.json) for R1 \u2014 one finding per provision per document with its citation, document and date findings, and rates findings only when the calculator output is in. Missing or ambiguous items are flagged, never guessed. The audit log records the export. The .docx is unchanged. What v0.6.0 added: template fill. Generate now fills the official Plan Summary shell (copy B, Version as of 03/30/2023) instead of rebuilding the .docx from scratch \u2014 the header, rates, and provisions tables come from the shell itself, so the layout, styles, and footer are the official ones. Dates: an unknown effective or adoption date is now blank, never a made-up date, and each document has one authoritative adoption date \u2014 a filled adoption-date answer writes through to the document column, and the Review step has a per-document editor for dates and phase-in. Phase-in is now the full provision: percent, dollar amount, and conditions (for example $80/80%). What v0.5.0 added: Missing-items scraper prompt. The deterministic scraper finds most provisions, but some items it never finds \u2014 on the two sample plans, 7 items on St. Rose and 1 on Blond. After the scraper runs, Step 2 now shows how many items are missing and a \u201CDownload missing-items prompt\u201D button. The prompt lists ONLY those missing items, grouped by document, with the same rules as the full scraper prompt (STE 100 minimal values, a citation for every present answer, never guess, one answer per document, PBGC rates left null). Give the prompt and the plan documents to an LLM \u2014 Microsoft Copilot in the office, or any LLM at home \u2014 and feed the JSON it returns back into the app in Step 2. The JSON is partial (only the missing fields): the app validates every answer and merges it into the data already loaded \u2014 it fills only slots that are still missing, never overwrites a value the app already has (an ignored value is listed in Review, never silently dropped), never auto-fills an ambiguous slot, and refuses the whole payload if the document columns do not match or one answer is invalid. The newly filled items need review in Step 3 before Generate, like everything else. The full scraper prompt is unchanged, and the deterministic scraper is unchanged \u2014 the prompt only covers what the scraper could not find. What v0.4.12 added: PBGC rates calculator round-trip: a \u201CPBGC rates \u2014 calculator round-trip\u201D section now sits in Review, under the header form, and its status also shows on Generate and Download. Download the rates calculator (.xlsx) gives you the real pbgc-rates-r5-header-v1.1.2.xlsx, pre-filled from your data \u2014 DOPT, stability M, lookback 1, plan anniversary as MMDD, NOIT and NOD; the termination type (4041(c) / 4042) can be picked in the app or typed in Excel. Open the file in Excel with the ATPBGC add-in, type the termination type if you did not pick it and the UNGB, save, and upload it back \u2014 the app reads the Outputs, checks the PPALSRATE / RATETIER / SPARR formulas are present, the cached values were actually calculated, the lookup date is the first day of the month after your DOPT, and the TID status is OK before SPARR is accepted, and fills the header rates with the BCV function and inputs as provenance. The rates table in the generated Word document now shows the real segment strings (\u201CFirst Segment 0.69% for first 5 years\u201D and so on) instead of the CALCULATED marker. The hard limit stays: the app cannot calculate the rates itself \u2014 the values always come from Excel. A \u201CPaste the Outputs instead\u201D fallback takes the B3:B5 / E3:E4 / B8 lines with a confirmation tick; its provenance says so, because pasted text cannot carry the formulas. What v0.4.11 added: Correction to \u201Csame\u201D: the first column of every repeated provisions block (D1, D4, D7, \u2026) now always shows the full summary value with its own citation, even when the provision is identical to the previous document\u2019s. \u201CSame\u201D only happens inside a block (D2 vs D1, D3 vs D2, D5 vs D4, D6 vs D5, \u2026), so each block stands on its own and its first column anchors it \u2014 a \u201Csame\u201D in D4 would have sent you flipping back to the previous block to find out what it means. The \u201CMark same\u201D button is likewise not offered on a block\u2019s first column. What v0.4.10 added: After a bulk approval the page now scrolls itself to the Continue to Generate button and puts the focus on it, so there is no long scroll back through the 61 items. The scroll happens even when the gate is still blocked (for example after \u201CApprove found only\u201D left items pending) \u2014 the button is there with its blocking reason, so you land exactly where the next action is. Individual Approve / Edit / Reject never scrolls. Download on iPhone: a \u201CShare the .docx\u2026\u201D button now sits next to Download on the Download step. It opens the iPhone share sheet (Save to Files, AirDrop, Mail) and only appears when the browser can share the file; the shared file is the same document the Download button saves, and Download itself is unchanged for desktop. On iPhone the Download step also says plainly where the file should land (Files app, under Downloads, in Safari) and to use Share if it does not appear \u2014 inside another app a download may not save anywhere at all. The audit log has a Share button too, on the same terms. What v0.4.9 added: per-document provision values: each document now keeps its own 61 answers, each with its own citation. A later document no longer overwrites or merges into an earlier one, and a difference between documents is a change, not an ambiguity. In the Word document, a value identical to the previous document renders as just the word \u201Csame\u201D (lowercase) with that document\u2019s own location reference (e.g. \u201Csame / D2 \u00a75.02 s196\u201D) \u2014 except the first column of each block, which always shows the full value (see v0.4.11 above); a changed value renders in full with its own citation; no provision renders \u201CN/A\u201D; nothing found renders \u201C\u2014 missing \u2014\u201D, never guessed. The demo shows it: Amendment 1 raises the accrual factor to 2.0%, so that cell shows the new value in D2, while every unchanged item shows \u201Csame\u201D in D2 and D3. Review is per document too: each item shows one row per document with its own Approve / Edit / Reject, and a \u201CMark same\u201D button when the scraper worded the same content differently. Two bulk buttons sit above the 61 items: \u201CApprove all\u201D approves every item in every column (missing items still render as \u201C\u2014 missing \u2014\u201D, never invented), and \u201CApprove found only\u201D approves only the items the scraper found, leaving ambiguous and missing items for individual review. Both are recorded in the audit log. Header gate fixed: typing a case number or DOPT now reaches the app as you type (the old \u201Cchange\u201D-only saving missed keystrokes on iOS and left the next step locked), and the locked message now names the missing field in plain words (\u201CDOPT\u201D, \u201CCase number\u201D, \u201CPlan name\u201D) instead of a raw key. The gate itself is unchanged: plan name, case number, and DOPT are all still required before Generate. The schema is now v1.1.0: provisions carry one answer per document column; an old single-answer JSON still imports, read as the D1 answer. What v0.4.8 added: start dates fixed (items 7 and 10 read the retirement-date definition and commencement sentences, with flagged inference when the plan only says benefits commence on the retirement date). Recall on the two sample plans is unchanged. Still a single HTML file: double-click to open, no install, no server, no internet. PBGC rates are CALCULATED via BCV add-in function \u2014 no typed rate is accepted.</p>'

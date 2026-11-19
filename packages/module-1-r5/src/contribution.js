@@ -37,7 +37,7 @@
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.11.1';
+var R5_PRODUCT_VERSION = '0.11.2';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -304,7 +304,12 @@ function resolveHeaderSourceKind(sourceLabel, columnNames) {
   if (sourceLabel === 'Actuary entry') return 'actuary';
   if (sourceLabel === 'Book of Job') return 'book-of-job';
   if (sourceLabel === 'PA_AMB contribution') return 'work-product';
-  if (Array.isArray(columnNames) && columnNames.indexOf(sourceLabel) !== -1) return 'plan-document';
+  /* A header source may name a column by its short name ("Restated
+     Plan Document" for the "Restated Plan Document (2019) — …" column)
+     — the same citation rule as the provision lookups (v0.11.2). An
+     ambiguous short name matches no column: it stays a
+     repository-document, never a guessed plan document. */
+  if (Array.isArray(columnNames) && resolveCitationColumn(sourceLabel, columnNames) !== null) return 'plan-document';
   return 'repository-document';
 }
 
@@ -515,6 +520,62 @@ function contribPairNeedsReview(answer, decision) {
   if (!answer) return true;
   if (answer.status === 'notApplicable' && decision !== 'rejected') return false;
   return decision !== 'approved';
+}
+
+/* ---------------- Citation-to-column resolution (v0.11.2) ---------------- */
+
+/** Whether one citation document name matches one column name: exact
+ * (after trimming), or the citation is a short name for the column —
+ * the column's full documentName starts with it. Citation short names
+ * are NOT full column names: the simulator and the scraper prompt cite
+ * "Restated Plan Document" while the column reads "Restated Plan
+ * Document (2019) — Cedar Falls …". Case-sensitive: names are proper
+ * nouns from the same source, and folding case could match a different
+ * document. One direction only: a citation longer than the column name
+ * never matches it. */
+function citationMatchesColumnName(citationDocument, columnName) {
+  if (typeof citationDocument !== 'string' || typeof columnName !== 'string') return false;
+  var shortName = citationDocument.trim();
+  if (shortName === '') return false;
+  var fullName = columnName.trim();
+  return fullName === shortName || fullName.indexOf(shortName) === 0;
+}
+
+/** The name of one document column, whether the column is an object
+ * with a documentName or a bare name string. The header-source lookup
+ * works on name strings; the provision lookups work on column objects. */
+function citationColumnName(column) {
+  if (typeof column === 'string') return column;
+  return (column && column.documentName) || null;
+}
+
+/** All columns a citation document name matches (exact or short-name
+ * prefix), in column order. An exact match is returned alone: identity
+ * is never ambiguous with a longer name that merely starts the same
+ * way. Returns [] when the citation names no reviewed column. */
+function findCitationColumnMatches(citationDocument, columns) {
+  var out = [];
+  if (typeof citationDocument !== 'string' || citationDocument.trim() === '') return out;
+  if (!Array.isArray(columns)) return out;
+  var shortName = citationDocument.trim();
+  for (var i = 0; i < columns.length; i++) {
+    var name = citationColumnName(columns[i]);
+    if (typeof name !== 'string') continue;
+    if (name.trim() === shortName) return [columns[i]];
+    if (name.trim().indexOf(shortName) === 0) out.push(columns[i]);
+  }
+  return out;
+}
+
+/** The one column a citation document name resolves to, or null. Exact
+ * match wins; a short name must match exactly one column, otherwise
+ * null — never guessed. Callers keep the old behaviour on null
+ * (dropped citation / D1 placement / repository-document kind) and
+ * say so in the exception or audit note. */
+function resolveCitationColumn(citationDocument, columns) {
+  var matches = findCitationColumnMatches(citationDocument, columns);
+  if (matches.length === 1) return matches[0];
+  return null;
 }
 
 /* ---------------- Image Viewer number resolution (§6.2) ---------------- */
@@ -778,8 +839,12 @@ function buildEvidenceRefForAnswerDocument(field, docSlug, answer, documentColum
     throw new TypeError('buildEvidenceRefForAnswerDocument: field and docSlug must be strings.');
   }
   var pv = productVersion || R5_PRODUCT_VERSION;
-  var columnNames = documentColumn ? [documentColumn.documentName] : [];
-  var isColumn = columnNames.indexOf(cit.document) !== -1;
+  /* isColumn compares the citation against the ONE column the caller
+     already resolved (exact or unique short-name match, v0.11.2), so a
+     short name must match that column's full name — an exact-only
+     comparison here would misclassify every short-name citation as
+     "other" and drop its Image Viewer number. */
+  var isColumn = !!documentColumn && citationMatchesColumnName(cit.document, documentColumn.documentName);
   var resolution = resolveImageViewerNumber(answer, documentColumn);
   var label = R5_PROVISION_LABELS[field] || null;
   return {
@@ -1007,7 +1072,6 @@ function publishR5Findings(input) {
   var provisions = (data.provisions && typeof data.provisions === 'object') ? data.provisions : {};
   var caseId = (planMetadata.caseNumber === null || planMetadata.caseNumber === undefined)
     ? '' : String(planMetadata.caseNumber);
-  var columnNames = columns.map(function (c) { return c.documentName; });
 
   var findings = [];
   var evidenceRefs = [];
@@ -1164,7 +1228,15 @@ function publishR5Findings(input) {
 
       if (answer.status === 'present' || answer.status === 'ambiguous') {
         if (isCitableAnswer(answer)) {
-          if (columnNames.indexOf(answer.citation.document) === -1) {
+          /* Citation-to-column resolution (v0.11.2): a citation may
+             name a column by its short name ("Restated Plan Document"
+             for the "Restated Plan Document (2019) — …" column). Exact
+             match wins; a short name must match exactly one column.
+             No match drops the citation (unchanged); a short name
+             matching more than one column is never guessed — it is
+             dropped with its own ambiguity warning. */
+          var citedMatches = findCitationColumnMatches(answer.citation.document, columns);
+          if (citedMatches.length === 0) {
             /* Dropped evidence: the citation names a document that is
                not one of the reviewed columns — dropped, never cited. */
             exception = 'Citation names ' + answer.citation.document + ', which is not one of the reviewed document columns; the citation was dropped, never cited.';
@@ -1175,11 +1247,21 @@ function publishR5Findings(input) {
               relatedFindingIds: [findingId],
               relatedEvidenceIds: [],
             });
+          } else if (citedMatches.length > 1) {
+            /* Ambiguous citation: the short name matches more than one
+               reviewed column — never guessed, never cited. */
+            exception = 'Citation names ' + answer.citation.document + ', which matches more than one reviewed document column (' +
+              citedMatches.map(function (c) { return c.documentName; }).join('; ') + '); the citation was not guessed at, never cited.';
+            addWarning({
+              warningId: 'ambiguous-citation:' + findingId,
+              message: 'Citation for ' + findingId + ' names "' + answer.citation.document + '", which matches more than one reviewed document column (' +
+                citedMatches.map(function (c) { return c.documentName; }).join('; ') + '); the citation was not guessed at, never cited.',
+              severity: 'blocking',
+              relatedFindingIds: [findingId],
+              relatedEvidenceIds: [],
+            });
           } else {
-            var citedCol = null;
-            for (var ci = 0; ci < columns.length; ci++) {
-              if (columns[ci].documentName === answer.citation.document) { citedCol = columns[ci]; break; }
-            }
+            var citedCol = citedMatches[0];
             ref = buildEvidenceRefForAnswer(field, docSlug, answer, citedCol, productVersion);
             resolutionReason = resolveImageViewerNumber(answer, citedCol).reason;
           }
@@ -1190,11 +1272,11 @@ function publishR5Findings(input) {
              cites the document itself. No passage section is invented.
              The dropped-citation rule does not apply here: that rule is
              for a PASSAGE claim (with a section) naming a document that
-             is not one of the reviewed columns. */
-          var docCol = null;
-          for (var di2 = 0; di2 < columns.length; di2++) {
-            if (columns[di2].documentName === answer.citation.document) { docCol = columns[di2]; break; }
-          }
+             is not one of the reviewed columns. The column lookup uses
+             the same short-name rule (v0.11.2); an ambiguous short name
+             resolves to no column, and the ref is then recorded at
+             document level with sourceKind "other", as before. */
+          var docCol = resolveCitationColumn(answer.citation.document, columns);
           ref = buildEvidenceRefForAnswerDocument(field, docSlug, answer, docCol, productVersion);
           resolutionReason = 'document-level';
         } else {
@@ -1239,7 +1321,10 @@ function publishR5Findings(input) {
       /* Uncitable present / ambiguous answers carry the exception
          only — no open issue is specified for them (§5.1). */
       if (answer.status === 'present' || answer.status === 'ambiguous') {
-        if (!ref && exception && columnNames.indexOf((answer.citation && answer.citation.document) || '') === -1 && isCitableAnswer(answer)) {
+        /* A present / ambiguous answer whose citation was dropped (no
+           matching column, or an ambiguous short name — both resolve
+           to null, v0.11.2) carries a blocking missing-evidence issue. */
+        if (!ref && exception && resolveCitationColumn((answer.citation && answer.citation.document) || '', columns) === null && isCitableAnswer(answer)) {
           addIssue(contribMissingEvidenceIssue(findingId, exception));
         }
       }
@@ -1935,6 +2020,9 @@ var R5ContributionExport = {
   evidenceIdForRates: evidenceIdForRates,
   evidenceIdForHeader: evidenceIdForHeader,
   contributionFilename: contributionFilename,
+  citationMatchesColumnName: citationMatchesColumnName,
+  findCitationColumnMatches: findCitationColumnMatches,
+  resolveCitationColumn: resolveCitationColumn,
   resolveImageViewerNumber: resolveImageViewerNumber,
   headerSourceFor: headerSourceFor,
   resolveHeaderSourceKind: resolveHeaderSourceKind,

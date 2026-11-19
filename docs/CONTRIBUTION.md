@@ -55,7 +55,12 @@ Every finding has `materiality { material: true, rule: null }`,
   document itself, never an invented section. Only an answer with no
   citation at all → `exception`, never a guessed citation. A passage
   citation naming a document that is not one of the reviewed columns
-  is dropped, never cited (see deviation below).
+  is dropped, never cited (see deviation below). A citation may name a
+  column by its short name ("Restated Plan Document" for the "Restated
+  Plan Document (2019) — …" column, v0.11.2): exact match wins, a short
+  name must match exactly one column, otherwise the citation is dropped
+  — and a short name matching more than one column is dropped with its
+  own ambiguity warning, never guessed.
 
 ## Evidence
 
