@@ -666,6 +666,106 @@ describe('defect C — stale imported rates', () => {
     const noRecord = finalBlockers(data, decisions, { approvalSource });
     expect(noRecord.find((b) => b.key === 'rates')?.reason).toContain('not recorded');
   });
+
+  // v0.11.3 (R5-01a/b): SPARR is SPARR(TID, UNGB), so it is cleared
+  // per-rate — only when a SPARR input changed (NOIT date, NOD date,
+  // termination type) and only when the SPARR is calculator-derived.
+  function sparrData(): { data: R5Json; record: RatesRecord } {
+    const data = completeDemo();
+    data.coverPage.pbgcLumpSumSegments = [
+      { period: 'first 5 years', rate: 0.69 },
+      { period: 'next 15 years', rate: 1.23 },
+      { period: 'thereafter', rate: 1.5 },
+    ];
+    data.coverPage.pbgcAnnuitySchedule = [
+      { period: 'select', rate: 2.1 },
+      { period: 'thereafter', rate: 2.4 },
+    ];
+    data.coverPage.rateProvenance = [
+      { function: 'PPALSRATE', inputs: 'lookupDate=2025-07-01, stabilityPeriod=M, lookbackPeriod=1, planAnniv=0101, segment=1', appliesTo: 'lumpSumSegments' },
+      { function: 'RATETIER', inputs: 'N, DOPT=2025-06-30, SEL', appliesTo: 'annuity' },
+      { function: 'SPARR', inputs: 'TID=2025-08-01, UNGB=151485', appliesTo: 'sparr' },
+    ];
+    data.planMetadata.sparr = 20;
+    const record: RatesRecord = { inputs: ratesInputsFor(data, '4041(c)'), readAt: '2026-11-15T00:00:00.000Z', source: 'file' };
+    return { data, record };
+  }
+
+  it('R5-01a (A): a NOIT-date change clears a calculator-derived SPARR', () => {
+    const { data, record } = sparrData();
+    const changed = { ...data, coverPage: { ...data.coverPage, noitDate: '2025-09-15' } };
+    const res = invalidateStaleRates({ ...changed, documentStatus: 'final' as const }, record, '4041(c)');
+    expect(res.stale).toBe(true);
+    expect(res.changedInputs).toContain('NOIT date');
+    expect(res.data.coverPage.pbgcLumpSumSegments).toBeNull();
+    expect(res.data.coverPage.rateProvenance).toBeNull();
+    expect(res.data.planMetadata.sparr).toBeNull();
+    expect(res.data.documentStatus).toBe('draft');
+  });
+
+  it('R5-01a (B): a NOD-date change clears a calculator-derived SPARR (4042 route)', () => {
+    const { data, record } = sparrData();
+    const changed = { ...data, coverPage: { ...data.coverPage, nodDate: '2025-09-15' } };
+    const res = invalidateStaleRates(changed, record, '4042');
+    expect(res.stale).toBe(true);
+    expect(res.changedInputs).toContain('NOD date');
+    expect(res.data.planMetadata.sparr).toBeNull();
+  });
+
+  it('R5-01a (C): a termination-type flip clears a calculator-derived SPARR', () => {
+    const { data, record } = sparrData();
+    const res = invalidateStaleRates({ ...data, documentStatus: 'final' as const }, record, '4042');
+    expect(res.stale).toBe(true);
+    expect(res.changedInputs).toContain('termination type');
+    expect(res.data.planMetadata.sparr).toBeNull();
+  });
+
+  it('R5-01a (D, control): a DOPT-only change keeps the SPARR; a plan-anniversary-only change keeps it too', () => {
+    const { data, record } = sparrData();
+    const doptChanged = { ...data, coverPage: { ...data.coverPage, dopt: '2025-07-31' } };
+    const doptRes = invalidateStaleRates(doptChanged, record, '4041(c)');
+    expect(doptRes.stale).toBe(true);
+    expect(doptRes.data.coverPage.pbgcLumpSumSegments).toBeNull();
+    expect(doptRes.data.planMetadata.sparr).toBe(20);
+    const annChanged = { ...data, provisions: { ...data.provisions, planAnniversary: [present('February 1', DOC1)] } };
+    const annRes = invalidateStaleRates(annChanged, record, '4041(c)');
+    expect(annRes.stale).toBe(true);
+    expect(annRes.data.planMetadata.sparr).toBe(20);
+  });
+
+  it('R5-01a: a provenance-less SPARR (flex import, actuary entry) is left to reviewer judgment', () => {
+    const { data } = sparrData();
+    const flex = JSON.parse(JSON.stringify(data)) as R5Json;
+    flex.coverPage.rateProvenance = [
+      { function: 'PPALSRATE', inputs: 'lookupDate=2025-07-01, stabilityPeriod=M, lookbackPeriod=1, planAnniv=0101, segment=1', appliesTo: 'lumpSumSegments' },
+    ];
+    const flexRecord: RatesRecord = { inputs: ratesInputsFor(flex, '4041(c)'), readAt: '2026-11-15T00:00:00.000Z', source: 'file' };
+    const changed = { ...flex, coverPage: { ...flex.coverPage, noitDate: '2025-09-15' } };
+    const res = invalidateStaleRates(changed, flexRecord, '4041(c)');
+    expect(res.stale).toBe(true);
+    expect(res.data.planMetadata.sparr).toBe(20);
+  });
+
+  it('R5-01b: a lone calculator-derived SPARR counts as rates, so the final gate freshness-checks it', () => {
+    const data = completeDemo();
+    data.planMetadata.sparr = 20;
+    data.coverPage.rateProvenance = [
+      { function: 'SPARR', inputs: 'TID=2025-08-01, UNGB=151485', appliesTo: 'sparr' },
+    ];
+    expect(dataHasRates(data)).toBe(true);
+    const { decisions, approvalSource } = approveDemo(data);
+    // No rates record at all: the gate blocks, never assumes fresh.
+    const blocked = finalBlockers(data, decisions, { approvalSource });
+    expect(blocked.find((b) => b.key === 'rates')?.reason).toContain('not recorded');
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(false);
+    // With a record taken under the current inputs, the gate passes.
+    const record: RatesRecord = { inputs: ratesInputsFor(data, '4041(c)'), readAt: '2026-11-15T00:00:00.000Z', source: 'file' };
+    expect(canPublishFinal(data, decisions, { approvalSource, ratesRecord: record, terminationType: '4041(c)' })).toBe(true);
+    // A provenance-less SPARR alone still does not count as rates.
+    const flex = completeDemo();
+    flex.planMetadata.sparr = 20;
+    expect(dataHasRates(flex)).toBe(false);
+  });
 });
 
 describe('schema v1.4.0 — backward compatibility', () => {
@@ -975,5 +1075,22 @@ describe('v0.11.0 P1 — uncertain materiality blocks final publication', () => 
     // A non-amendment with the flags set is not blocked.
     d.documentColumns[0] = { ...d.documentColumns[0], minorChange: true, materialityUncertain: true };
     expect(materialityUncertainBlockers(d)).toEqual([]);
+  });
+
+  it('R5-04A (v0.11.3): the TS final gate blocks on uncertain materiality — publishFinal refuses', () => {
+    const data = completeDemo();
+    const { decisions, approvalSource } = approveDemo(data);
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(true);
+    // D2 is the amendment: flag its materiality uncertain, unconfirmed.
+    data.documentColumns[1] = { ...data.documentColumns[1], minorChange: true, materialityUncertain: true };
+    const blocked = finalBlockers(data, decisions, { approvalSource });
+    expect(blocked.find((b) => b.key === 'document:1')?.reason).toContain('materiality uncertain');
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(false);
+    expect(publishFinal(data, decisions, { approvalSource }).ok).toBe(false);
+    // Confirming the classification (minor, materiality confirmed)
+    // clears the gate again.
+    data.documentColumns[1] = { ...data.documentColumns[1], materialityConfirmed: true };
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(true);
+    expect(publishFinal(data, decisions, { approvalSource }).ok).toBe(true);
   });
 });

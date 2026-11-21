@@ -28,6 +28,7 @@ import { PROVISION_FIELDS, hasDocumentedNaBasis, rateProvenanceEntries, rateProv
 import type { DocumentDateKind } from './types';
 import {
   isMateriallyUnresolved,
+  materialityUncertainBlockers,
   pairKey,
   pairReadyForFinal,
   type ApprovalSource,
@@ -494,6 +495,8 @@ function pairBlockerReason(
  *   a hard citation defect — see pairReadyForFinal in review.ts);
  * - any document date with a conflict, or a classifier date whose
  *   meaning the source does not establish (unconfirmed);
+ * - an amendment whose materiality is uncertain (unconfirmed or
+ *   contradictory flags — review.ts materialityUncertainBlockers);
  * - imported rates that are stale (a calculation input changed) or
  *   unverifiable (no rates record).
  * A working draft is never blocked by this gate: it guards only the
@@ -550,6 +553,11 @@ export function finalBlockers(
       }
     }
   });
+  // v0.11.3 (R5-04A): an amendment whose materiality is uncertain
+  // blocks final publication (review.ts materialityUncertainBlockers).
+  // The HTML final gate already inlines this check; the TS gate
+  // omitted it, so an uncertain amendment could publish final.
+  blockers.push(...materialityUncertainBlockers(data));
   if (dataHasRates(data)) {
     const check = checkRatesFreshness(data, opts.ratesRecord ?? null, opts.terminationType ?? null);
     if (!check.fresh) {

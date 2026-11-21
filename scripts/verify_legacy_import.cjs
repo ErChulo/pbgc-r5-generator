@@ -1,4 +1,4 @@
-/* Regression harness for the v0.11.2 legacy-import citation fix, run
+/* Regression harness for the v0.11.2/v0.11.3 legacy-import citation fix, run
  * through the HTML's own code. Saved in the repo so the fix can be
  * re-verified after any rebuild:
  *   node scripts/verify_legacy_import.cjs
@@ -17,7 +17,11 @@
  *      in the audit trail;
  *  (f) the HTML citationCode resolves a short name to the one matching
  *      column (D4 §1.2 p2), never guesses an ambiguous one;
- *  (g) array-form provisions pass through untouched.
+ *  (g) array-form provisions pass through untouched;
+ *  (h) v0.11.3 R5-03: the same ambiguous input with section: null
+ *      (document-level citation) is DROPPED in the contribution
+ *      builder — the D1 finding has no evidence ref and carries the
+ *      ambiguous-citation blocking warning, never "verified" evidence.
  *
  * Column names are INVENTED (Cedar Falls is synthetic) — no real case
  * data. The FA shape is D1 = Original Plan Document (1985), D4 =
@@ -75,7 +79,7 @@ const C = R5.contribution;
 check('R5 export exists', !!R5);
 check('R5.normalizeProvisions exposed', !!R5 && typeof R5.normalizeProvisions === 'function');
 check('R5.contribution.publishR5Findings exposed', !!C && typeof C.publishR5Findings === 'function');
-check('product version is 0.11.2', !!C && C.R5_PRODUCT_VERSION === '0.11.2',
+check('product version is 0.11.3', !!C && C.R5_PRODUCT_VERSION === '0.11.3',
   C && C.R5_PRODUCT_VERSION);
 
 /* ---- FA-shaped columns (synthetic names, no real case data) ---- */
@@ -130,7 +134,7 @@ function demoWithFaColumns() {
     /* ---- (b) the D4 citation survives the contribution builder ---- */
     const log = C.publishR5Findings({
       data, decisions: {}, sameMarks: {},
-      productVersion: '0.11.2', publishedBy: 'system', producedAt: '2026-11-19T00:00:00.000Z',
+      productVersion: '0.11.3', publishedBy: 'system', producedAt: '2026-11-19T00:00:00.000Z',
     });
     const slug = C.slugForDocument(RESTATED);
     const f = log.findings.find((x) => x.findingId === 'r5:planAnniversary:' + slug);
@@ -205,6 +209,36 @@ function demoWithFaColumns() {
       JSON.stringify(arr.provisions.planAnniversary.slice(0, 3)) === JSON.stringify(before) &&
       arr.provisions.planAnniversary[0].value === 'Jan 1' &&
       arr.provisions.planAnniversary[3].status === 'missing');
+
+    /* ---- (h) v0.11.3 R5-03: ambiguous DOCUMENT-LEVEL citation (section null) ---- */
+    const ambDoc = demoWithFaColumns();
+    ambDoc.documentColumns[2].documentName = RESTATED_2005;
+    ambDoc.provisions.planAnniversary = {
+      status: 'present', value: 'January 1',
+      citation: { document: 'Restated Plan Document', section: null, page: null, imageViewerDocumentNumber: null },
+      note: null, audit: [],
+    };
+    R5.normalizeProvisions(ambDoc);
+    check('(h) ambiguous document-level citation still falls back to D1',
+      ambDoc.provisions.planAnniversary[0].value === 'January 1' &&
+      ambDoc.provisions.planAnniversary[3].status === 'missing',
+      JSON.stringify(ambDoc.provisions.planAnniversary.map((x) => x.status + ':' + x.value)));
+    const logH = C.publishR5Findings({
+      data: ambDoc, decisions: {}, sameMarks: {},
+      productVersion: '0.11.3', publishedBy: 'system', producedAt: '2026-11-19T00:00:00.000Z',
+    });
+    const slugH = C.slugForDocument(ORIGINAL);
+    const fH = logH.findings.find((x) => x.findingId === 'r5:planAnniversary:' + slugH);
+    check('(h) D1 finding has NO evidence ref for the ambiguous document-level citation',
+      !!fH && fH.evidenceRefs.length === 0,
+      fH ? 'refs=' + fH.evidenceRefs.length : 'finding missing');
+    check('(h) D1 finding carries the ambiguous-citation exception',
+      !!fH && (fH.missingEvidenceException || '').indexOf('matches more than one reviewed document column') >= 0,
+      fH ? String(fH.missingEvidenceException) : 'finding missing');
+    check('(h) the ambiguous-citation blocking warning is present',
+      !!fH && logH.warnings.some((w) => w.warningId === 'ambiguous-citation:' + fH.findingId && w.severity === 'blocking'));
+    check('(h) a blocking missing-evidence issue is open for the D1 finding',
+      !!fH && logH.openIssues.some((i) => i.issueId === 'missing-evidence:' + fH.findingId && i.severity === 'blocking'));
   } catch (err) {
     failed++;
     console.log('FAIL  harness error :: ' + (err && err.stack ? err.stack : String(err)));

@@ -351,4 +351,40 @@ describe('applying the rates to the R5 JSON', () => {
     var xml = new TextDecoder('utf-8').decode(readZip(new Uint8Array(buf))['word/document.xml']);
     expect(xml).toContain('CALCULATED');
   });
+  it('R5-01c (F, v0.11.3): a re-import whose SPARR was refused clears the old calculator-derived SPARR', () => {
+    var imported = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    imported.coverPage.pbgcLumpSumSegments = [{ period: 'first 5 years', rate: 0.69 }];
+    imported.coverPage.pbgcAnnuitySchedule = [{ period: 'select', rate: 2.1 }];
+    imported.coverPage.rateProvenance = [
+      { function: 'PPALSRATE', inputs: 'lookupDate=2025-07-01, stabilityPeriod=M, lookbackPeriod=1, planAnniv=0101, segment=1', appliesTo: 'lumpSumSegments' },
+      { function: 'SPARR', inputs: 'TID=2025-08-01, UNGB=151485', appliesTo: 'sparr' },
+    ];
+    imported.planMetadata.sparr = 20;
+    // The re-import's SPARR was refused (TID Status not OK, UNGB
+    // missing): parseRatesXlsx returns sparr null + a warning, and
+    // the new provenance has no SPARR entry. The old value must not
+    // survive with no provenance behind it.
+    var refused = {
+      segments: [{ period: 'first 5 years', rate: 0.71 }],
+      annuity: [{ period: 'select', rate: 2.2 }],
+      sparr: null,
+      provenance: [
+        { function: 'PPALSRATE', inputs: 'lookupDate=2025-07-01, stabilityPeriod=M, lookbackPeriod=1, planAnniv=0101, segment=1', appliesTo: 'lumpSumSegments' },
+      ],
+    };
+    var out = applyRatesToData(imported, refused);
+    expect(out.data.planMetadata.sparr).toBeNull();
+    expect(out.applied.sparr).toBe(false);
+    expect(out.data.coverPage.pbgcLumpSumSegments).toEqual(refused.segments);
+    expect(validateR5Json(out.data).valid).toBe(true);
+    // Control: a provenance-less SPARR (flex import, actuary entry)
+    // is left alone by the same refused re-import.
+    var flex = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    flex.coverPage.rateProvenance = [
+      { function: 'PPALSRATE', inputs: 'lookupDate=2025-07-01, stabilityPeriod=M, lookbackPeriod=1, planAnniv=0101, segment=1', appliesTo: 'lumpSumSegments' },
+    ];
+    flex.planMetadata.sparr = 20;
+    var flexOut = applyRatesToData(flex, refused);
+    expect(flexOut.data.planMetadata.sparr).toBe(20);
+  });
 });

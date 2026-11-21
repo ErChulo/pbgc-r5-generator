@@ -768,9 +768,9 @@ const CASES = [
       { field: 'accrualFactor', doc: 0, status: 'present', value: '1.5% per yr benefit svc' },
       { field: 'accrualFactor', doc: 1, status: 'present', value: '2% per yr benefit svc' },
       { field: 'accrualFactor', doc: 2, status: 'present', value: '2% per yr benefit svc' },
-      { field: 'earlyReducedAgeService', doc: 0, status: 'present', value: 'Age 55; 10 yrs service' },
-      { field: 'earlyReducedAgeService', doc: 1, status: 'present', value: 'Age 55; 10 yrs service' },
-      { field: 'earlyReducedAgeService', doc: 2, status: 'present', value: 'Age 57; 10 yrs service' },
+      { field: 'earlyReducedAgeService', doc: 0, status: 'present', value: 'Age 55; 10 yrs vesting svc' }, // v0.11.3 R5-02/2: the sentence names Vesting Service, so the label says so
+      { field: 'earlyReducedAgeService', doc: 1, status: 'present', value: 'Age 55; 10 yrs vesting svc' },
+      { field: 'earlyReducedAgeService', doc: 2, status: 'present', value: 'Age 57; 10 yrs vesting svc' },
       { field: 'normalRetirementAgeService', doc: 0, status: 'present', value: 'Age 65' },
       { field: 'normalRetirementAgeService', doc: 1, status: 'present', value: 'Age 65' },
       { field: 'normalRetirementAgeService', doc: 2, status: 'present', value: 'Age 65' },

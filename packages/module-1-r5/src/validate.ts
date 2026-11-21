@@ -1,7 +1,7 @@
 import Ajv, { type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
 import schema from '../../../schema/r5.schema.json';
-import { normalizeR5Json } from './types';
+import { normalizeR5Json, rateProvenanceEntries } from './types';
 import type { DocumentColumn, ProvisionAnswer, R5Json } from './types';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -162,11 +162,16 @@ export interface RatesInputs {
 
 /** The inputs the imported rates were calculated under, recorded at
  * import time. The HTML mirror stores this in state.ratesInfo.inputs;
- * without it, freshness cannot be checked and rates are unverifiable. */
+ * without it, freshness cannot be checked and rates are unverifiable.
+ * sparrAccepted records whether the import accepted a calculator SPARR
+ * (v0.11.3, R5-01a): a SPARR accepted from the calculator is
+ * calculator-derived even when its provenance entry is gone, so a
+ * SPARR-input change clears it too. */
 export interface RatesRecord {
   inputs: RatesInputs;
   readAt?: string | null;
   source?: string | null;
+  sparrAccepted?: boolean;
 }
 
 const RATES_INPUT_LABELS: Record<keyof RatesInputs, string> = {
@@ -226,7 +231,16 @@ export function checkRatesFreshness(
  * when stale, plus whether anything was cleared and what changed.
  * When nothing is stale — or when the data carries no rates at all —
  * the data is returned unchanged. Clearing also re-opens the document
- * to draft. */
+ * to draft.
+ *
+ * SPARR is cleared per-rate, never blanket (v0.11.3, R5-01a): SPARR =
+ * SPARR(TID, UNGB), so only a termination-type, NOIT-date or NOD-date
+ * change can stale it — a DOPT or plan-anniversary change stales the
+ * other rates but leaves a calculator-derived SPARR alone. And only a
+ * calculator-derived SPARR is cleared: one with a SPARR provenance
+ * entry, or one the record says was accepted from the calculator. A
+ * SPARR that arrived as a plain number with no recorded TID/UNGB
+ * basis (flex import, actuary entry) is left to reviewer judgment. */
 export function invalidateStaleRates(
   data: R5Json,
   record: RatesRecord | null | undefined,
@@ -244,8 +258,17 @@ export function invalidateStaleRates(
     pbgcAnnuitySchedule: null,
     rateProvenance: null,
   };
+  let out: R5Json = { ...data, coverPage, documentStatus: 'draft' };
+  const sparrInputs = ['NOIT date', 'NOD date', 'termination type'];
+  const sparrInputChanged = check.changedInputs.some((c) => sparrInputs.includes(c));
+  const sparrDerived =
+    rateProvenanceEntries(data.coverPage?.rateProvenance).some((e) => e.function === 'SPARR') ||
+    record?.sparrAccepted === true;
+  if (sparrInputChanged && sparrDerived && data.planMetadata?.sparr !== null && data.planMetadata?.sparr !== undefined) {
+    out = { ...out, planMetadata: { ...data.planMetadata, sparr: null } };
+  }
   return {
-    data: { ...data, coverPage, documentStatus: 'draft' },
+    data: out,
     stale: true,
     changedInputs: check.changedInputs,
   };
@@ -253,10 +276,22 @@ export function invalidateStaleRates(
 
 /** True when the data carries any imported rate (value, segment /
  * schedule array, or provenance). With no rates there is nothing to
- * go stale. */
+ * go stale. A lone calculator-derived SPARR counts too (v0.11.3,
+ * R5-01b): planMetadata.sparr with a SPARR provenance entry enters
+ * the final gate's freshness check, so a JSON loaded already-stale is
+ * blocked even when no UI edit ever fires the invalidation. A
+ * provenance-less SPARR (flex import, actuary entry) does not count:
+ * it has no recorded basis to check freshness against. */
 export function dataHasRates(data: R5Json): boolean {
   const c = data.coverPage;
   if (!c) return false;
+  if (
+    data.planMetadata?.sparr !== null &&
+    data.planMetadata?.sparr !== undefined &&
+    rateProvenanceEntries(c.rateProvenance).some((e) => e.function === 'SPARR')
+  ) {
+    return true;
+  }
   return (
     (c.pbgcLumpSumImmediateRate !== null && c.pbgcLumpSumImmediateRate !== undefined) ||
     (c.pbgcLumpSumDeferralRate !== null && c.pbgcLumpSumDeferralRate !== undefined) ||

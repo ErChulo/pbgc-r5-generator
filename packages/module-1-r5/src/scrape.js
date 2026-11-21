@@ -248,8 +248,14 @@ var NUMBER_TOKEN = '(?:\\d[\\d,]*(?:\\.\\d+)?|(?:one|two|three|four|five|six|sev
 // kind the rule is about (Blond §4.02 lists credited-service years
 // and vesting-service years in one sentence).
 function yearsOfServiceMatch(text, qualifier) {
+  // The qualifier alternatives share one "\s+": '(?:(?:eligibility|
+  // participation)\s+)?service' — without the inner group the "\s+"
+  // binds only to the last alternative, so "Year of Eligibility
+  // Service" would not match a 'eligibility|participation' qualifier
+  // (v0.11.3, R5-02/1). A single-word qualifier ('vesting') reads
+  // exactly as before.
   var kind = qualifier
-    ? '(?:' + qualifier + '\\s+)?service\\b'
+    ? '(?:(?:' + qualifier + ')\\s+)?service\\b'
     : '(?:eligibility\\s+|participation\\s+|credited\\s+|vesting\\s+|benefit\\s+)?service\\b';
   var re = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*(\\d+)\\s*\\)\\s*)?(?:or more\\s+)?years?\\s+of\\s+' + kind, 'i');
   var m = String(text || '').match(re);
@@ -271,6 +277,50 @@ function yearsOfServiceMatch(text, qualifier) {
 function yearsOfServiceValue(text, qualifier) {
   var m = yearsOfServiceMatch(text, qualifier);
   return m ? m.value : null;
+}
+
+// Every "N Years of X Service" reading in the text, with its kind —
+// the alternative collector shared by the sentence rules
+// (ageServiceValue, v0.11.3 R5-02/3+4) and the §4.02 block rule. One
+// reading per (number, kind), in document order, each with its span,
+// so the connector between two readings ("or" vs "and") is read from
+// the words between them, never assumed. The kind is the word the
+// sentence names ('credited', 'vesting', 'benefit', 'eligibility',
+// 'participation') or 'service' when it names none ("ten (10) years
+// of Service"). Word-form years use the shared NUMBER_TOKEN reader,
+// so "thirty (30)" reads as 30 — the old block rule's hardcoded
+// (\d+|fifteen|ten) dropped it. "ofVesting" (no space after "of",
+// Blond §4.02(c)) reads too. A word/digit disagreement in a reading
+// ("fifteen (16)") is a conflict, never a pick, mirroring
+// yearsOfServiceMatch: that reading contributes nothing. A match
+// that is only the tail of a longer written number ("five hundred"
+// in "one thousand five hundred years of service") is a fragment,
+// never a reading.
+function collectServiceAlternatives(text) {
+  var low = String(text || '');
+  var re = new RegExp('(' + NUMBER_TOKEN + ')\\s*(?:\\(\\s*([\\d,]+)\\s*\\)\\s*)?(?:or more\\s+)?years?\\s+of\\s*(?:(eligibility|participation|credited|vesting|benefit)\\s*)?service\\b', 'gi');
+  var out = [], m;
+  while ((m = re.exec(low)) !== null) {
+    var before = low.slice(0, m.index).replace(/\s+$/, '');
+    if (new RegExp('(' + NUMBER_TOKEN + ')\\s*$', 'i').test(before)) continue;
+    var word = numWord(m[1]);
+    var digits = m[2] !== undefined ? parseInt(m[2].replace(/,/g, ''), 10) : null;
+    if (word === null && digits === null) continue;
+    if (word !== null && digits !== null && digits !== word) continue;
+    var n = word !== null ? word : digits;
+    var kind = (m[3] || 'service').toLowerCase();
+    var exists = false;
+    for (var i = 0; i < out.length; i++) { if (out[i].n === n && out[i].kind === kind) { exists = true; break; } }
+    if (!exists) out.push({ n: n, kind: kind, index: m.index, end: m.index + m[0].length });
+  }
+  return out;
+}
+
+// One service alternative, labelled as the block rule labels it: a
+// named kind keeps its label ("15 yrs credited svc"), a bare reading
+// stays "service" ("10 yrs service").
+function serviceAlternativeLabel(y) {
+  return y.n + ' yrs ' + (y.kind === 'service' ? 'service' : y.kind + ' svc');
 }
 
 // Hours of Service as a number: "1,000 Hours", "one thousand (1,000)
@@ -471,22 +521,32 @@ function hasDocumentedNaBasis(answer, documentColumn) {
 function ageServiceValue(sent) {
   // "attained age 65 and completed 5 years of service" -> "Age 65; 5 yrs service"
   // Also: "his fifty-fifth (55) birthday", "on or after his 55th birthday".
-  var age = null, yrs = null;
+  // Alternatives are collected with their kinds (v0.11.3, R5-02/3+4):
+  // "age 45 and completing fifteen (15) Years of Credited Service or
+  // ten (10) Years of Vesting Service" -> "Age 45; 15 yrs credited svc,
+  // or 10 yrs vesting svc" — every alternative kept, kind-labelled,
+  // joined with "or" when the sentence says "or". A bare "or" between
+  // the age and the service ("age 55 or completing thirty Years of
+  // Benefit Service") is kept as "Age 55 OR 30 yrs benefit svc": a
+  // '; ' join there would flatten the OR into an AND and change who
+  // qualifies. The age span is kept so the age/service connector is
+  // read from the words between them in either order.
+  var age = null, ageStart = null, ageEnd = null;
   // "sixty-five" must be tried before "sixty": "age sixty-five" otherwise
   // matches the "sixty" prefix and reports 60. The same holds for the
   // space form: "age sixty five" must read as the compound 65, not 60.
   var m = sent.lower.match(/age\s+(?:of\s+)?((?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[- ]?(?:one|two|three|four|five|six|seven|eight|nine)|sixty-five|forty-five|fifty-five|sixty|forty|fifty|\d+)\b/);
-  if (m) age = numWord(m[1]);
+  if (m) { age = numWord(m[1]); ageStart = m.index; ageEnd = m.index + m[0].length; }
   if (age === null) {
     m = sent.lower.match(/attained the age of (forty-five|fifty-five|sixty-five|sixty|fifty|\d+)/);
-    if (m) age = numWord(m[1]);
+    if (m) { age = numWord(m[1]); ageStart = m.index; ageEnd = m.index + m[0].length; }
   }
   if (age === null) {
     // "(62nd) birthday" / "(65th) birthday" / "62nd birthday": the
     // closing paren may follow the ordinal suffix (Blond §1.37 reads
     // "sixty-fifth (65th) birthday").
     m = sent.lower.match(/\(?(\d+)\)?\s*(?:st|nd|rd|th)\)?\s+birthday/);
-    if (m) age = parseInt(m[1], 10);
+    if (m) { age = parseInt(m[1], 10); ageStart = m.index; ageEnd = m.index + m[0].length; }
   }
   if (age === null) {
     // Word-form ordinal birthday: "sixty-fifth (65) birthday",
@@ -500,15 +560,25 @@ function ageServiceValue(sent) {
         .replace('first', 'one').replace('second', 'two').replace('third', 'three')
         .replace('fourth', 'four').replace('fifth', 'five').replace('sixth', 'six')
         .replace('seventh', 'seven').replace('eighth', 'eight').replace('ninth', 'nine');
-      age = numWord(card);
+      age = numWord(card); ageStart = m.index; ageEnd = m.index + m[0].length;
     }
   }
-  yrs = yearsOfServiceValue(sent.lower);
-  if (age === null && yrs === null) return null;
-  var parts = [];
-  if (age !== null) parts.push('Age ' + age);
-  if (yrs !== null) parts.push(yrs + ' yrs service');
-  return parts.join('; ');
+  var alts = collectServiceAlternatives(sent.lower);
+  if (age === null && !alts.length) return null;
+  var svc = null;
+  if (alts.length) {
+    svc = serviceAlternativeLabel(alts[0]);
+    for (var i = 1; i < alts.length; i++) {
+      var between = sent.lower.slice(alts[i - 1].end, alts[i].index);
+      svc += (/\bor\b/.test(between) ? ', or ' : '; ') + serviceAlternativeLabel(alts[i]);
+    }
+  }
+  if (age === null) return svc;
+  if (svc === null) return 'Age ' + age;
+  var ageBetween = ageStart < alts[0].index
+    ? sent.lower.slice(ageEnd, alts[0].index)
+    : sent.lower.slice(alts[0].end, ageStart);
+  return 'Age ' + age + (/\bor\b/.test(ageBetween) ? ' OR ' : '; ') + svc;
 }
 
 function hoursValue(sent) {
@@ -1546,8 +1616,22 @@ var RULES = [
         }
       }
     }
-    var yrsM = yearsOfServiceMatch(s.lower);
+    // The years must attach to Eligibility (or Participation) Service
+    // (v0.11.3, R5-02/1): the unqualified reader took any kind — a
+    // "Year of Vesting Service" or "Year of Credited Service" sentence
+    // read as an eligibility-service rule, identical to the true
+    // Eligibility-Service case. The qualified reader takes only
+    // eligibility / participation years (or a bare "Year of Service"
+    // in an eligibility sentence); a sentence whose years attach to
+    // another named kind declines below (hasUnresolvedYearsPhrase),
+    // never silently dropping the condition.
+    var yrsM = yearsOfServiceMatch(s.lower, 'eligibility|participation');
     var yrs = (yrsM && yrsM.value !== null && yrsM.value !== undefined) ? yrsM.value : null;
+    var yrsKind = 'eligibility';
+    if (yrsM) {
+      var yrsKindM = s.lower.slice(yrsM.index, yrsM.end).match(/eligibility|participation/i);
+      if (yrsKindM) yrsKind = yrsKindM[0].toLowerCase();
+    }
     if (yrsM && yrsM.conflict) return { declined: true, reason: 'years-of-service word/digit disagreement' };
     var hrsM = hoursOfServiceMatch(s.lower);
     var hrs = (hrsM && hrsM.value !== null && hrsM.value !== undefined) ? hrsM.value : null;
@@ -1586,7 +1670,7 @@ var RULES = [
     // span joins with "and": no "or" was evidenced.
     var conds = [];
     if (age !== null) conds.push({ kind: 'age', value: age, label: 'Age ' + age, span: ageSpan });
-    if (yrs !== null) conds.push({ kind: 'service', years: yrs, label: yrs + ' yr service', span: yrsSpan });
+    if (yrs !== null) conds.push({ kind: 'service', years: yrs, serviceKind: yrsKind, label: yrs + ' yr service', span: yrsSpan });
     if (hrs !== null) conds.push({ kind: 'hours', value: hrs, label: '(' + hrs.toLocaleString('en-US') + ' hrs)', span: hrsM ? { start: hrsM.index, end: hrsM.end } : null });
     function connectorBetween(a, b) {
       if (!a.span || !b.span) return 'and';
@@ -1627,7 +1711,7 @@ var RULES = [
         logic: logic,
         materialConditions: conds.map(function (c) {
           return c.kind === 'age' ? { kind: 'age', value: c.value }
-            : (c.kind === 'service' ? { kind: 'service', years: c.years } : { kind: 'hours', value: c.value });
+            : (c.kind === 'service' ? { kind: 'service', serviceKind: c.serviceKind, years: c.years } : { kind: 'hours', value: c.value });
         }),
         connectors: connectors,
         conditions: conditionPhrases(s.text),
@@ -1854,12 +1938,22 @@ var RULES = [
     // Hours-of-service crediting sentences mention disability too ("hours
     // credited during disability leave") — they are not an eligibility rule.
     if (!/eligible|pension|benefit|retirement/i.test(s.lower)) return null;
+    // The years in the age-40 branch are labelled "vesting svc" only
+    // when they attach to Vesting Service (v0.11.3, R5-02/2): the
+    // unqualified reader labelled Credited-Service years "vesting svc"
+    // too, byte-identical to the true Vesting-Service case. Years
+    // attaching to another kind keep the generic "yrs service" label
+    // the non-age branch already uses.
+    var yrsVesting = yearsOfServiceValue(s.lower, 'vesting');
     var yrs = yearsOfServiceValue(s.lower);
     // "has attained age 40" in the same sentence (Blond §4.04).
     var am = s.lower.match(/attained age\s+(\d+|forty)/);
     if (am) {
       var a = numWord(am[1]);
-      if (a !== null) return { value: 'Age ' + a + '; ' + (yrs !== null ? yrs + ' yrs vesting svc; ' : '') + 'Social Security disability' };
+      if (a !== null) {
+        var yrsLabel = yrsVesting !== null ? yrsVesting + ' yrs vesting svc; ' : (yrs !== null ? yrs + ' yrs service; ' : '');
+        return { value: 'Age ' + a + '; ' + yrsLabel + 'Social Security disability' };
+      }
     }
     var v = 'Total + permanent disability';
     if (/social security disability/i.test(s.lower)) v += '; Social Security disability';
@@ -2728,12 +2822,28 @@ var BLOCK_RULES = [
   } },
   // 9 Early reduced — list form (Blond §4.02: (a) Age 45, (b) 15 yrs Credited
   // Service, or (c) 10 yrs Vesting Service + (d) within 10 yrs of NRD).
+  // Any section headed for early retirement, not only §4.02 (v0.11.3,
+  // R5-02/3): a plan numbering it §3.2 gets the same reading — but
+  // only for a LIST-form section (see the list-form guard below): a
+  // single-sentence section is the sentence rule's job (it owns the
+  // unreduced / reduction guards), and a block reading must never
+  // override them. The numbered patterns stay first, so a §4.02 still
+  // wins its own block when both numberings exist in one document.
+  // The section the block actually carries is reported — §3.2 reports
+  // "3.2", never the hardcoded "4.02".
   { field: 'earlyReducedAgeService', run: function (text) {
     var b = sectionBlock(text, [/4\.02[\s\S]{0,40}?early retirement/i, /4\.2\s+early retirement/i]);
+    var generalised = false;
+    if (!b) {
+      b = sectionBlock(text, [/\d+\.\d+\s+early retirement/i]);
+      generalised = !!b;
+    }
     if (!b) return null;
     // Phrases span OCR line breaks ("within ten (10) years\nof his
     // Normal Retirement Date"), and .* does not match \n — flatten first.
     b = flat(b);
+    var secM = b.match(/^\s*(?:section\s+)?(\d+\.\d+)/i);
+    var sec = secM ? secM[1] : '4.02';
     var age = null, yrs = [];
     var am = b.match(/age\s+(?:of\s+)?(\d+|forty-five|fifty-five)/i);
     if (am) age = numWord(am[1]);
@@ -2745,26 +2855,31 @@ var BLOCK_RULES = [
         if (bm2) age = parseInt(bm2[1], 10);
       }
     }
-    // Collect every "N Years of X Service" in the block; plain "Service"
-    // counts too ("ten (10) or more years of Service", St. Rose §4.2).
+    // Collect every "N Years of X Service" in the block with its kind,
+    // in the shared NUMBER_TOKEN reader (v0.11.3, R5-02/4): word-form
+    // years ("thirty (30)") read as 30 — the old hardcoded
+    // (\d+|fifteen|ten) dropped them entirely. Plain "Service" counts
+    // too ("ten (10) or more years of Service", St. Rose §4.2).
     // "ofVesting" (Blond §4.02(c)) has no space after "of", so the space
     // after "of" and after the kind word is optional.
-    var all = b.match(/(\d+|fifteen|ten)\s*(?:\(\d+\))?\s*(?:or more\s+)?years?\s+of\s*(?:credited\s+|vesting\s+|benefit\s+)?service/gi) || [];
-    all.forEach(function (x) {
-      var mm = x.match(/(\d+|fifteen|ten)\s*(?:\(\d+\))?\s*(?:or more\s+)?years?\s+of\s*(?:(credited|vesting|benefit)\s+)?service/i);
-      if (mm) {
-        var entry = { n: numWord(mm[1]), kind: (mm[2] || 'service').toLowerCase() };
-        if (!yrs.some(function (y) { return y.n === entry.n && y.kind === entry.kind; })) yrs.push(entry);
-      }
-    });
+    var collected = collectServiceAlternatives(b);
+    collected.forEach(function (y) { yrs.push({ n: y.n, kind: y.kind }); });
+    if (generalised) {
+      // List-form only: two or more service alternatives, or (a)/(b)
+      // list markers. Anything else is a single-sentence section —
+      // the sentence rule reads it (or deliberately declines it:
+      // an unreduced sentence belongs to item 8, a "reduced by"
+      // sentence is not an eligibility sentence at all).
+      if (yrs.length < 2 && !/\(a\)[^.]{0,80}?\(b\)/i.test(b)) return null;
+    }
     if (age === null && !yrs.length) return null;
     var parts = [];
     if (age !== null) parts.push('Age ' + age);
     if (yrs.length) {
-      parts.push(yrs.map(function (y) { return y.n + ' yrs ' + (y.kind === 'service' ? 'service' : y.kind + ' svc'); }).join(', or '));
+      parts.push(yrs.map(serviceAlternativeLabel).join(', or '));
     }
     if (/within (ten|10).*years? of (his )?normal retirement date/i.test(b)) parts.push('within 10 yrs of NRD');
-    return { value: parts.join('; '), section: '4.02', sourceText: blockQuote(b, [/age\s+(?:of\s+)?(?:\d+|forty-five|fifty-five)/i, /years?\s+of\s*(?:credited\s+|vesting\s+|benefit\s+)?service/i, /within (ten|10).*normal retirement date/i]) };
+    return { value: parts.join('; '), section: sec, sourceText: blockQuote(b, [/age\s+(?:of\s+)?(?:\d+|forty-five|fifty-five)/i, /years?\s+of\s*(?:credited\s+|vesting\s+|benefit\s+)?service/i, /within (ten|10).*normal retirement date/i]) };
   } },
   // 14 Disability eligibility — block form (Blond §4.04, St. Rose §4.3).
   { field: 'disabilityEligibility', run: function (text) {
@@ -3239,6 +3354,14 @@ function sectionBlock(text, headingRes) {
   // cross-references cut blocks too.
   var next = rest.slice(1).search(/\n\s*(?:ARTICLE\s+[IVXLCDM]+|\d+\.\d+\s+[A-Z]|§\s*\d+\.\d+)/);
   if (next > 0) rest = rest.slice(0, next + 1);
+  // A "Section N.N" line-start heading ends a block too — the same cut
+  // sectionBlocks already makes (v0.11.3, R5-02/3): without it a
+  // "Section 3.2 Early Retirement" block runs past "Section 3.3" to
+  // the end of the document and reads later sections' ages ("at age
+  // 65" in §3.3) as its own. A mid-sentence "Section 6.08"
+  // cross-reference has no line break before it, so it never cuts.
+  var cut = rest.search(/\n\s*Section\s+\d+\.\d+/);
+  if (cut > 0) rest = rest.slice(0, cut);
   sectionBlock.lastIndex = start;
   return rest;
 }

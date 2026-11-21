@@ -770,7 +770,7 @@ describe('wording classes are distinct provisions, never collapsed (v0.9.0, P0-1
     expect(r.provisions.eligibilityRequirements.normalized.logic).toBe('and');
     expect(r.provisions.eligibilityRequirements.normalized.materialConditions).toEqual([
       { kind: 'age', value: 21 },
-      { kind: 'service', years: 1 },
+      { kind: 'service', serviceKind: 'eligibility', years: 1 },
       { kind: 'hours', value: 1000 },
     ]);
     // Hours before years, word-only numbers, no comma, "or more".
@@ -1024,7 +1024,9 @@ describe('early unreduced is not read as reduced (v0.9.0, E02)', () => {
     const only = scrape('3.2 Early Retirement. A Participant who has attained age fifty-five (55) and completed ten (10) Years of Vesting Service shall be eligible for an Early Retirement Pension if he retires before his Normal Retirement Date.');
     expect(only.provisions.vestingService.status).toBe('missing');
     expect(only.provisions.earlyReducedAgeService.status).toBe('present');
-    expect(only.provisions.earlyReducedAgeService.value).toBe('Age 55; 10 yrs service');
+    // v0.11.3 (R5-02/3): the kind is kept — "Years of Vesting Service"
+    // reads "10 yrs vesting svc", never the kind-less "10 yrs service".
+    expect(only.provisions.earlyReducedAgeService.value).toBe('Age 55; 10 yrs vesting svc');
     const both = scrape(
       '1.61 "Year of Vesting Service" shall mean a Vesting Computation Period during which an Employee has completed at least one thousand (1,000) Hours of Service.\n' +
       '3.2 Early Retirement. A Participant who has attained age fifty-five (55) and completed ten (10) Years of Vesting Service shall be eligible for an Early Retirement Pension if he retires before his Normal Retirement Date.');
@@ -1185,7 +1187,7 @@ describe('v0.10.0 defect 2: eligibility keeps AND/OR logic', () => {
     expect(a.normalized.logic).toBe('or');
     expect(a.normalized.materialConditions).toEqual([
       { kind: 'age', value: 21 },
-      { kind: 'service', years: 1 },
+      { kind: 'service', serviceKind: 'eligibility', years: 1 },
     ]);
   });
   it('AND in words: age twenty-one and one year with one thousand hours keeps all three', () => {
@@ -1273,5 +1275,72 @@ describe('v0.10.0 defect 3: EEC negation flips the reading; employer is not empl
     const r = scrape('Section 9.01 Voluntary Contributions. Employees may make voluntary contributions to the Plan up to five percent of Compensation.');
     expect(r.provisions.voluntaryEEC.status).toBe('present');
     expect(r.provisions.voluntaryEEC.value).toBe('Voluntary EEC 5% of comp');
+  });
+});
+
+// v0.11.3 (R5-02): the service KIND is the provision — a sentence's
+// years attach to the kind it names, never to any kind the rule wants.
+// Fixtures are the investigator probe sentences (synthetic plan text).
+describe('v0.11.3 R5-02: service years attach to the kind the sentence names', () => {
+  function scrape(text: string, opts: Record<string, unknown> = {}) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp, ...opts });
+  }
+  it('R5-02/1: an eligibility sentence naming Vesting Service is not an eligibility-service rule', () => {
+    const vest = scrape('Each Employee shall become a Participant after attaining age 21 and completing one (1) Year of Vesting Service with at least 1,000 Hours of Service.');
+    expect(vest.provisions.eligibilityRequirements.status).toBe('ambiguous');
+    expect(vest.provisions.eligibilityRequirements.value).toBeNull();
+    const cred = scrape('Each Employee shall become a Participant after attaining age 21 and completing one (1) Year of Credited Service with at least 1,000 Hours of Service.');
+    expect(cred.provisions.eligibilityRequirements.status).toBe('ambiguous');
+    expect(cred.provisions.eligibilityRequirements.value).toBeNull();
+  });
+  it('R5-02/1: the true Eligibility-Service (and Participation-Service) sentence still reads, with its kind', () => {
+    const elig = scrape('Each Employee shall become a Participant after attaining age 21 and completing one (1) Year of Eligibility Service with at least 1,000 Hours of Service.');
+    expect(elig.provisions.eligibilityRequirements.status).toBe('present');
+    expect(elig.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    expect(elig.provisions.eligibilityRequirements.normalized.materialConditions).toEqual([
+      { kind: 'age', value: 21 },
+      { kind: 'service', serviceKind: 'eligibility', years: 1 },
+      { kind: 'hours', value: 1000 },
+    ]);
+    const part = scrape('Each Employee shall become a Participant after attaining age 21 and completing one (1) Year of Participation Service with at least 1,000 Hours of Service.');
+    expect(part.provisions.eligibilityRequirements.status).toBe('present');
+    expect(part.provisions.eligibilityRequirements.value).toBe('Age 21; 1 yr service; (1,000 hrs)');
+    expect(part.provisions.eligibilityRequirements.normalized.materialConditions[1]).toEqual(
+      { kind: 'service', serviceKind: 'participation', years: 1 });
+  });
+  it('R5-02/2: disability age-40 labels Credited-Service years "service", Vesting-Service years "vesting svc"', () => {
+    const cred = scrape('A Participant who has attained age 40 and completed ten (10) Years of Credited Service shall be eligible for a Disability Retirement Pension if he has a Social Security disability as determined under the Social Security Act.');
+    expect(cred.provisions.disabilityEligibility.value).toBe('Age 40; 10 yrs service; Social Security disability');
+    const vest = scrape('A Participant who has attained age 40 and completed ten (10) Years of Vesting Service shall be eligible for a Disability Retirement Pension if he has a Social Security disability as determined under the Social Security Act.');
+    expect(vest.provisions.disabilityEligibility.value).toBe('Age 40; 10 yrs vesting svc; Social Security disability');
+    expect(cred.provisions.disabilityEligibility.value).not.toBe(vest.provisions.disabilityEligibility.value);
+  });
+  it('R5-02/3: an early-reduced list reads the same in a paragraph and in §4.02 — every alternative, kind-labelled, OR kept', () => {
+    const text = 'An Employee shall be eligible for an Early Retirement Pension upon attaining age 45 and completing fifteen (15) Years of Credited Service or ten (10) Years of Vesting Service.';
+    const para = scrape(text);
+    expect(para.provisions.earlyReducedAgeService.value).toBe('Age 45; 15 yrs credited svc, or 10 yrs vesting svc');
+    const sect = scrape('Section 4.02 Early Retirement. ' + text);
+    expect(sect.provisions.earlyReducedAgeService.value).toBe('Age 45; 15 yrs credited svc, or 10 yrs vesting svc');
+    expect(sect.provisions.earlyReducedAgeService.citation.section).toBe('4.02');
+  });
+  it('R5-02/3: a plan numbering its early-retirement section §3.2 gets the same block reading', () => {
+    const r = scrape('Section 3.2 Early Retirement. An Employee shall be eligible for an Early Retirement Pension upon attaining age 45 and completing fifteen (15) Years of Credited Service or ten (10) Years of Vesting Service.');
+    expect(r.provisions.earlyReducedAgeService.value).toBe('Age 45; 15 yrs credited svc, or 10 yrs vesting svc');
+    expect(r.provisions.earlyReducedAgeService.citation.section).toBe('3.2');
+  });
+  it('R5-02/3: a single-sentence §3.2 section stays the sentence rule\'s job — unreduced stays unreduced', () => {
+    const r = scrape('3.2 Early Retirement. A Participant who has attained age 60 and completed thirty (30) Years of Service shall be eligible for an Early Retirement Pension unreduced.');
+    expect(r.provisions.earlyUnreducedAgeService.value).toBe('Age 60; 30 yrs service');
+    expect(r.provisions.earlyReducedAgeService.status).toBe('missing');
+  });
+  it('R5-02/4: word-form years read in §4.02, and the OR survives in the sentence path', () => {
+    const text = 'An Employee shall be eligible for an Early Retirement Pension upon attaining age 55 or completing thirty (30) Years of Benefit Service.';
+    const para = scrape(text);
+    expect(para.provisions.earlyReducedAgeService.value).toBe('Age 55 OR 30 yrs benefit svc');
+    const sect = scrape('Section 4.02 Early Retirement. ' + text);
+    expect(sect.provisions.earlyReducedAgeService.value).toBe('Age 55; 30 yrs benefit svc');
+    // Twenty-five in words only, no digits anywhere.
+    const words = scrape('Section 4.02 Early Retirement. An Employee shall be eligible for an Early Retirement Pension upon attaining age 55 or completing twenty-five Years of Benefit Service.');
+    expect(words.provisions.earlyReducedAgeService.value).toBe('Age 55; 25 yrs benefit svc');
   });
 });

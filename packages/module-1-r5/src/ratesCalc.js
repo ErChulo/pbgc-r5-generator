@@ -685,6 +685,12 @@ function parsePastedOutputs(text, context) {
 /** Apply a parsed result (file or paste) to a copy of the R5 JSON.
  *  Sets coverPage.pbgcLumpSumSegments / pbgcAnnuitySchedule /
  *  rateProvenance and planMetadata.sparr (only when SPARR was accepted).
+ *  When the re-import's SPARR was refused (parsed.sparr null — TID
+ *  Status not OK, UNGB missing), a calculator-derived SPARR already
+ *  in the data is cleared too (v0.11.3, R5-01c): the provenance is
+ *  replaced wholesale, so keeping the old value would leave it with
+ *  no SPARR provenance entry. A provenance-less SPARR (flex import,
+ *  actuary entry) is left alone — it was never calculator-derived.
  *  The single-rate fields are left alone — the rates table renders the
  *  segment/schedule arrays when present, and falls back to the single
  *  rates otherwise. Returns { data, applied, warnings }. */
@@ -697,6 +703,11 @@ function applyRatesToData(data, parsed) {
   if (parsed.sparr !== null && parsed.sparr !== undefined) {
     next.planMetadata.sparr = parsed.sparr;
     sparrApplied = true;
+  } else {
+    var oldProv = (data.coverPage && data.coverPage.rateProvenance) || null;
+    var oldEntries = Array.isArray(oldProv) ? oldProv : (oldProv ? [oldProv] : []);
+    var hadSparrProv = oldEntries.some(function (e) { return e && e.function === 'SPARR'; });
+    if (hadSparrProv && next.planMetadata) next.planMetadata.sparr = null;
   }
   return {
     data: next,

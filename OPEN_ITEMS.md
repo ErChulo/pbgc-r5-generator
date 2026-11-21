@@ -1219,3 +1219,64 @@ pre-existing local drift in the frozen `apps/r5-gui` reference files
 and `package-lock.json` / `packages/module-1-r5/package.json` vs the
 remote v0.10.0 blobs (NOT part of this release, NOT in the push list —
 needs a separate decision). No production readiness declared.
+
+**Eight confirmed defects — BUILT 2026-11-21 (v0.11.3):**
+Four read-only investigations against v0.11.2 confirmed eight
+defects; all eight repaired, each with regression tests.
+- **R5-01a/b/c — SPARR and stale rates.** `invalidateStaleRates`
+  cleared rates and provenance but left `planMetadata.sparr`; a lone
+  calculator SPARR was never freshness-checked; a refused re-import
+  kept the old SPARR. Fixed per-rate: SPARR clears only when a SPARR
+  input changed (NOIT date, NOD date, termination type) and only when
+  calculator-derived; `dataHasRates` counts a lone calculator SPARR;
+  a refused re-import clears the old calculator SPARR. DOPT-only and
+  plan-anniversary-only changes keep it; a provenance-less SPARR is
+  left to reviewer judgment. Mirrored in the HTML.
+- **R5-02/1–4 — scraper service kinds.** Eligibility now reads with
+  the `eligibility|participation` qualifier (vesting/credited
+  sentences decline; kind carried as `serviceKind`); disability
+  age-40 labels by kind; early-reduced lists read the same in a
+  paragraph and in a section (all alternatives, kinds, OR kept;
+  block rule generalised beyond §4.02/§4.2); word-form years read via
+  the shared NUMBER_TOKEN reader. Fixture expected JSONs f01/f02/f11/
+  f25 and three E2E expectations updated to the corrected
+  "10 yrs vesting svc" label (their texts say "Years of Vesting
+  Service") — behaviour changes per the defect fixes, recorded here.
+- **R5-03 — document-level citation.** An ambiguous or no-match
+  document-level citation is now dropped with a blocking
+  ambiguous-citation / dropped-evidence warning and a blocking
+  missing-evidence issue, never cited as verified evidence. Unique
+  match unchanged.
+- **R5-04A — TS final gate.** `finalBlockers` now calls
+  `materialityUncertainBlockers`; uncertain amendment materiality
+  blocks, a confirmed classification clears it.
+- **R5-04B — header edit after final.** A changed `[data-meta]`
+  value (and a `[data-header-source]` change) now re-opens to draft
+  and clears the generated download.
+- **Version bump to v0.11.3** (`R5_PRODUCT_VERSION`, test/harness
+  pins, "What's new — v0.11.3" body, footer/header labels). Schema
+  stays v1.6.1.
+- **New harness** `scripts/verify_placement_blocks.cjs` +
+  `verify_placement_blocks_docx.py` (4- and 9-doc block boundaries,
+  footnote, leading-zero case number): 9/9 + 1,432/1,432.
+Verified: 613 tests pass (596 at v0.11.2 + 17 new); actuarial 103/103
+(26 fixtures), precision/recall 1.000, dates 57/57, citation text
+103/103, 0 abstentions; E2E 461/461, E2E docx 300/300; legacy import
+27/27 (22 + 5 new check-h); review mirror 120/120; PDF pages 85/85;
+reconciliation 77/77; template fill 35/35 + 46/46 docx; missing items
+60/60 + 15/15 docx; rates 37/37; contribution 65/65; placement counts
+59/177/354/708 with 0 failures, 2,156 docx checks; a11y 10/10;
+generation medians 1 doc 0.193 s, 3 docs 0.192 s, 6 docs 0.331 s,
+12 docs 0.703 s — all faster than the references, no regression; build
+byte-identical on rebuild (SHA-256
+`ccb09770c5d22c86ae794ce112ff524b8243dd612341c2e4934f7a3ee0646f29`,
+1,328,596 bytes, 0 fetch, v0.11.3). Release classification: OFFICE
+ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION
+REQUIRED. Still open: office test (Edge file://, DOCX in Word, final
+gate on a real case, office timings); merge registry; 4042
+authorization date / UNGB as R5-side inputs — no R5 JSON field exists,
+design decision for Herick (do NOT add fields); pre-existing local
+drift in the frozen `apps/r5-gui` reference files and
+`package-lock.json` / `packages/module-1-r5/package.json` vs the
+remote v0.10.0 blobs (NOT part of this release, NOT in the push list —
+needs a separate decision). No production readiness declared.

@@ -20,12 +20,16 @@
  *  7b. edit-form citation-section repair (v0.9.0): a citation with
  *      no section blocks final until the Edit form supplies one
  *  8. final gate: blocks the demo (missing citation text), blocks on a
- *     date conflict and on stale rates, passes a clean synthetic case
+ *     date conflict and on stale rates, passes a clean synthetic case;
+ *     v0.11.3 R5-04A: uncertain amendment materiality blocks, and a
+ *     confirmed classification clears it
  *  9. rates invalidation: a header edit clears stale imported rates and
  *     re-opens the document to draft; fresh rates are left alone
  * 10. defect 4 GUI wiring (v0.10.0, gap A): the strict readComplete gate
  *     lives in the built HTML's own final gate, and the reviewer sets
  *     readComplete in the Review document editor (checkbox + Save).
+ * 11. v0.11.3 R5-04B: a header edit after final generation re-opens to
+ *     draft and clears the stale generated file — no stale download.
  */
 const fs = require('fs');
 const vm = require('vm');
@@ -132,6 +136,11 @@ function fireClick(el) {
   const fns = listeners[el.id + ':click'] || [];
   if (!fns.length) throw new Error('no click listener on ' + el.id);
   fns[0]();
+}
+function fireEv(el, ev) {
+  const fns = listeners[el.id + ':' + ev] || [];
+  if (!fns.length) throw new Error('no ' + ev + ' listener on ' + el.id);
+  fns[0].call(el);
 }
 function makeEl(id) {
   const el = {
@@ -452,6 +461,24 @@ check('final gate: publishFinal accepts the clean case', pubClean && pubClean.ok
 R5.handleAction('generate-final');
 check('generate-final: document is final', state.data.documentStatus === 'final');
 check('generate-final: generated .docx set', !!state.generated);
+/* v0.11.3 R5-04A: uncertain amendment materiality blocks the HTML
+   final gate — the demo's D2 is the amendment (Amendment No. 1). */
+state.data.documentColumns[1] = Object.assign({}, state.data.documentColumns[1], { minorChange: true, materialityUncertain: true });
+const effMat = Object.assign({}, state.data, { provisions: ctx.provisions() });
+const matBlockers = R5.finalBlockers(effMat, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType);
+check('final gate (R5-04A): uncertain amendment materiality blocks',
+  matBlockers.some((b) => b.key === 'document:1' && /materiality uncertain/.test(b.reason)),
+  matBlockers.map((b) => b.key + ': ' + b.reason).join(' | '));
+check('final gate (R5-04A): canPublishFinal is false with uncertain materiality',
+  R5.canPublishFinal(effMat, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType) === false);
+check('final gate (R5-04A): publishFinal refuses with uncertain materiality',
+  R5.publishFinal(effMat, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType).ok === false);
+/* confirming the classification clears the gate again */
+state.data.documentColumns[1] = Object.assign({}, state.data.documentColumns[1], { materialityConfirmed: true });
+const effMat2 = Object.assign({}, state.data, { provisions: ctx.provisions() });
+check('final gate (R5-04A): confirmed classification clears the block',
+  R5.finalBlockers(effMat2, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType).length === 0,
+  R5.finalBlockers(effMat2, state.decisions, state.approvalSource, state.ratesInfo, state.ratesTermType).map((b) => b.key + ': ' + b.reason).join(' | '));
 /* stale rates block final on the clean case */
 state.ratesInfo = { inputs: R5.ratesInputsFor(effData, state.ratesTermType), at: new Date().toISOString() };
 state.data.coverPage.pbgcLumpSumImmediateRate = 0.69;
@@ -564,6 +591,55 @@ R5.handleAction('generate-final');
 check('readComplete: generate-final produces the final document',
   state.data.documentStatus === 'final' && !!state.generated,
   'status=' + state.data.documentStatus + ' blockers=' + JSON.stringify(state.finalBlockers));
+
+/* 11. v0.11.3 R5-04B: a header edit after final generation re-opens
+   to draft and clears the stale final download. The clean case is
+   generated final, then the case-number field is edited through the
+   real [data-meta] input/change handlers. */
+R5.handleAction('demo');
+R5.ITEM_QUESTIONS.forEach((q) => {
+  (state.data.provisions[q.field] || []).forEach((a, di) => {
+    if (!a) return;
+    const key = q.field + ':' + di;
+    if (a.status === 'present' || a.status === 'ambiguous') {
+      const ed = Object.assign({}, a, {
+        citation: {
+          document: state.data.documentColumns[di].documentName,
+          section: '5.1', page: 9,
+          text: 'Synthetic supporting text for the harness.',
+          effectiveDate: state.data.documentColumns[di].effectiveDate,
+        },
+      });
+      state.edited[key] = ed;
+    }
+    state.decisions[key] = 'approved';
+    state.approvalSource[key] = 'explicit';
+  });
+});
+R5.handleAction('generate-final');
+check('header edit (R5-04B): clean case is final with a generated file',
+  state.data.documentStatus === 'final' && !!state.generated,
+  'status=' + state.data.documentStatus + ' generated=' + !!state.generated + ' name=' + state.generatedName);
+const genNameBefore = state.generatedName;
+state.step = 2; ctx.render();
+const caseField = qsaCached('[data-meta="caseNumber"]')[0];
+check('header edit (R5-04B): case-number field renders', !!caseField);
+if (caseField) {
+  caseField.value = '12345678';
+  fireEv(caseField, 'input');
+  fireEv(caseField, 'change');
+  check('header edit (R5-04B): case number stored', state.data.planMetadata.caseNumber === '12345678',
+    String(state.data.planMetadata.caseNumber));
+  check('header edit (R5-04B): document re-opened to draft', state.data.documentStatus === 'draft',
+    String(state.data.documentStatus));
+  check('header edit (R5-04B): stale generated file cleared',
+    state.generated === null || state.generated === undefined,
+    'generated=' + !!state.generated);
+  check('header edit (R5-04B): no stale download offered', !state.generated,
+    'generatedName=' + state.generatedName);
+  check('header edit (R5-04B): old filename is gone', state.generatedName !== genNameBefore,
+    'name=' + state.generatedName);
+}
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

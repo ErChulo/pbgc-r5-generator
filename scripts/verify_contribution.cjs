@@ -260,7 +260,7 @@ async function republishLog(pkg) {
   // log (open issues) behind the package and to check the snapshot pin.
   const log = C.publishR5Findings({
     data: ctx.state.data, decisions: ctx.state.decisions, sameMarks: ctx.state.sameMarks,
-    productVersion: '0.11.2', publishedBy: 'system', producedAt: pkg.producedAt,
+    productVersion: '0.11.3', publishedBy: 'system', producedAt: pkg.producedAt,
   });
   const snapshotId = await C.computeSourceSnapshotId(
     C.canonicalContributionInput(ctx.state.data, ctx.state.decisions, ctx.state.sameMarks));
@@ -281,7 +281,7 @@ async function republishLog(pkg) {
     check('Step 5 shows the contribution button', (els.main._html || '').includes('data-action="download-contribution"'));
     const pkg = await downloadContribution();
     check('demo contribution parses as JSON with protocolVersion 0.1.0', pkg.protocolVersion === '0.1.0');
-    check('demo contribution: productId R5, productVersion 0.11.2', pkg.productId === 'R5' && pkg.productVersion === '0.11.2');
+    check('demo contribution: productId R5, productVersion 0.11.3', pkg.productId === 'R5' && pkg.productVersion === '0.11.3');
     check('demo contribution: caseId 98765400', pkg.caseId === '98765400');
     check('demo contribution: calculationRunId null', pkg.calculationRunId === null);
     check('demo contribution: fragments []', Array.isArray(pkg.fragments) && pkg.fragments.length === 0);

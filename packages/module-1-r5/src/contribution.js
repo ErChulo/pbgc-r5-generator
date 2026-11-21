@@ -37,7 +37,7 @@
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.11.2';
+var R5_PRODUCT_VERSION = '0.11.3';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -1270,15 +1270,46 @@ function publishR5Findings(input) {
              document is recorded — the flex-import case, where the
              citation carries a document but no section — so the finding
              cites the document itself. No passage section is invented.
-             The dropped-citation rule does not apply here: that rule is
-             for a PASSAGE claim (with a section) naming a document that
-             is not one of the reviewed columns. The column lookup uses
-             the same short-name rule (v0.11.2); an ambiguous short name
-             resolves to no column, and the ref is then recorded at
-             document level with sourceKind "other", as before. */
-          var docCol = resolveCitationColumn(answer.citation.document, columns);
-          ref = buildEvidenceRefForAnswerDocument(field, docSlug, answer, docCol, productVersion);
-          resolutionReason = 'document-level';
+             The dropped / ambiguous-citation rule DOES apply here
+             (v0.11.3, R5-03): the column lookup uses the same
+             short-name rule (v0.11.2), and a short name matching no
+             reviewed column, or more than one, is dropped with the
+             same warning and blocking missing-evidence issue as the
+             passage branch — never cited as verified evidence. Only
+             a unique match cites the column (sourceKind "plan
+             document", Image Viewer number from the column). */
+          var docMatches = findCitationColumnMatches(answer.citation.document, columns);
+          if (docMatches.length === 0) {
+            /* Dropped evidence: the citation names a document that is
+               not one of the reviewed columns — dropped, never cited. */
+            exception = 'Citation names ' + answer.citation.document + ', which is not one of the reviewed document columns; the citation was dropped, never cited.';
+            addWarning({
+              warningId: 'dropped-evidence:' + findingId,
+              message: 'Citation for ' + findingId + ' names "' + answer.citation.document + '", which is not one of the reviewed document columns; the citation was dropped, never cited.',
+              severity: 'blocking',
+              relatedFindingIds: [findingId],
+              relatedEvidenceIds: [],
+            });
+            addIssue(contribMissingEvidenceIssue(findingId, exception));
+          } else if (docMatches.length > 1) {
+            /* Ambiguous citation: the short name matches more than one
+               reviewed column — never guessed, never cited. */
+            exception = 'Citation names ' + answer.citation.document + ', which matches more than one reviewed document column (' +
+              docMatches.map(function (c) { return c.documentName; }).join('; ') + '); the citation was not guessed at, never cited.';
+            addWarning({
+              warningId: 'ambiguous-citation:' + findingId,
+              message: 'Citation for ' + findingId + ' names "' + answer.citation.document + '", which matches more than one reviewed document column (' +
+                docMatches.map(function (c) { return c.documentName; }).join('; ') + '); the citation was not guessed at, never cited.',
+              severity: 'blocking',
+              relatedFindingIds: [findingId],
+              relatedEvidenceIds: [],
+            });
+            addIssue(contribMissingEvidenceIssue(findingId, exception));
+          } else {
+            var docCol = docMatches[0];
+            ref = buildEvidenceRefForAnswerDocument(field, docSlug, answer, docCol, productVersion);
+            resolutionReason = 'document-level';
+          }
         } else {
           exception = 'No citation is recorded for ' + label + ' in ' + docName + '; no source document is recorded for this answer.';
         }

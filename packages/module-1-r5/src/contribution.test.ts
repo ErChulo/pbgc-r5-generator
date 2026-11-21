@@ -48,13 +48,13 @@ function allApproved(data) {
 function publish(data, decisions, extra) {
   return publishR5Findings({
     data, decisions: decisions || {}, sameMarks: {},
-    productVersion: '0.11.2', publishedBy: 'system', producedAt: PRODUCED_AT,
+    productVersion: '0.11.3', publishedBy: 'system', producedAt: PRODUCED_AT,
     ...(extra || {}),
   });
 }
 function assemble(log, extra) {
   return assembleR5Contribution({
-    caseId: '98765400', productVersion: '0.11.2', producedAt: PRODUCED_AT,
+    caseId: '98765400', productVersion: '0.11.3', producedAt: PRODUCED_AT,
     publishedBy: 'system', sourceSnapshotId: SNAPSHOT, log, ...(extra || {}),
   });
 }
@@ -74,9 +74,9 @@ describe('protocol version and product identity', () => {
     expect(m && m[1]).toBe('0.1.0');
     expect(R5_CONTRIBUTION_PROTOCOL_VERSION).toBe(m && m[1]);
   });
-  it('product id is "R5" and product version is "0.11.2"', () => {
+  it('product id is "R5" and product version is "0.11.3"', () => {
     expect(R5_PRODUCT_ID).toBe('R5');
-    expect(R5_PRODUCT_VERSION).toBe('0.11.2');
+    expect(R5_PRODUCT_VERSION).toBe('0.11.3');
   });
   it('the 29 R1 topic keys are the AMB set, in AMB order', () => {
     expect(R1_TOPIC_KEYS).toHaveLength(29);
@@ -350,7 +350,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(f.intendedR1Topics).toEqual(['benefit_formula']);
     expect(f.caseId).toBe('98765400');
     expect(f.originatingWorkProduct).toBe('R5');
-    expect(f.originatingVersion).toBe('0.11.2');
+    expect(f.originatingVersion).toBe('0.11.3');
     expect(f.subjectScope).toBe('plan');
     expect(f.subjectIds).toEqual([]);
     expect(f.materiality).toEqual({ material: true, rule: null });
@@ -359,7 +359,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(ref.location).toEqual({ kind: 'document-section', fileName: 'Riverbend Manufacturing Pension Plan (full plan document)', section: '5.1', page: 9 });
     expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-001');
     expect(ref.accessStatus).toBe('verified');
-    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.11.2', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
+    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.11.3', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
   });
   it('a pending pair publishes as draft; an approved pair as reviewed', () => {
     const data = demoData();
@@ -400,18 +400,23 @@ describe('publishR5Findings: provision findings', () => {
     expect(findingById(log, 'r5:additionalProvisions:' + D2_SLUG).intendedR1Topics).toEqual(['plan_documents', 'interpretations']);
     expect(findingById(log, 'r5:additionalProvisions:' + D3_SLUG).intendedR1Topics).toEqual(['plan_documents', 'interpretations']);
   });
-  it('flex-import answers (document, no section) cite the document itself — no section invented (v0.7.1)', () => {
+  it('flex-import answers (document, no section) naming no reviewed column are dropped, never cited as verified (v0.7.1 + v0.11.3 R5-03)', () => {
     const data = demoData();
     answer(data, 'accrualFactor', 0).citation = { document: 'Pasted text', page: null, section: null, imageViewerDocumentNumber: null };
     const log = publish(data, allApproved(data));
     const f = findingById(log, 'r5:accrualFactor:' + D1_SLUG);
-    expect(f.evidenceRefs).toEqual(['r5-ev:accrualFactor:' + D1_SLUG]);
-    expect(f.missingEvidenceException).toBeNull();
-    expect(f.rationale).toContain('Cited Pasted text (document-level; no passage section recorded). ');
-    const ref = log.evidenceRefs.find((r) => r.evidenceId === f.evidenceRefs[0]);
-    expect(ref.documentId).toBe('Pasted text');
-    expect(ref.location).toEqual({ kind: 'document', fileName: 'Pasted text', section: null, page: null });
-    expect(ref.sourceKind).toBe('other');
+    // "Pasted text" is not one of the reviewed document columns: the
+    // document-level citation is dropped with the same warning and
+    // blocking issue as a passage citation naming no column — never
+    // cited as verified evidence with sourceKind "other" (v0.11.2
+    // behaviour, removed by R5-03). No section is invented anywhere.
+    expect(f.evidenceRefs).toEqual([]);
+    expect(f.missingEvidenceException).toContain('not one of the reviewed document columns');
+    expect(f.rationale).toContain('No passage citation recorded. ');
+    const w = log.warnings.find((x) => x.warningId === 'dropped-evidence:' + f.findingId);
+    expect(w).toBeDefined();
+    expect(w.severity).toBe('blocking');
+    expect(log.openIssues.some((i) => i.issueId === 'missing-evidence:' + f.findingId && i.severity === 'blocking')).toBe(true);
   });
   it('a present answer with no citation at all takes the exception path, never an invented ref', () => {
     const data = demoData();
@@ -614,6 +619,39 @@ describe('publishR5Findings: citation short names (v0.11.2)', () => {
     expect(ref.location.kind).toBe('document');
     expect(ref.sourceKind).toBe('plan document');
     expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-004');
+  });
+  it('R5-03 (v0.11.3): a document-level citation with a short name matching two columns is dropped with an ambiguity warning, never cited as verified evidence', () => {
+    const data = restatedData();
+    data.documentColumns[2].documentName = FA_RESTATED_2005;
+    data.provisions.planAnniversary.push({
+      status: 'present', value: 'January 1',
+      citation: { document: 'Restated Plan Document', section: null, page: null, imageViewerDocumentNumber: null },
+      note: null, audit: [],
+    });
+    const log = publish(data, allApproved(data));
+    const f = findingById(log, restatedFindingId('planAnniversary'));
+    expect(f.evidenceRefs).toEqual([]);
+    expect(f.missingEvidenceException).toContain('matches more than one reviewed document column');
+    const w = log.warnings.find((x) => x.warningId === 'ambiguous-citation:' + f.findingId);
+    expect(w).toBeDefined();
+    expect(w.severity).toBe('blocking');
+    expect(log.openIssues.some((i) => i.issueId === 'missing-evidence:' + f.findingId && i.severity === 'blocking')).toBe(true);
+  });
+  it('R5-03 (v0.11.3): a document-level citation naming no reviewed column is dropped with a dropped-evidence warning', () => {
+    const data = restatedData();
+    data.provisions.planAnniversary.push({
+      status: 'present', value: 'January 1',
+      citation: { document: 'A plan that was never loaded', section: null, page: null, imageViewerDocumentNumber: null },
+      note: null, audit: [],
+    });
+    const log = publish(data, allApproved(data));
+    const f = findingById(log, restatedFindingId('planAnniversary'));
+    expect(f.evidenceRefs).toEqual([]);
+    expect(f.missingEvidenceException).toContain('not one of the reviewed document columns');
+    const w = log.warnings.find((x) => x.warningId === 'dropped-evidence:' + f.findingId);
+    expect(w).toBeDefined();
+    expect(w.severity).toBe('blocking');
+    expect(log.openIssues.some((i) => i.issueId === 'missing-evidence:' + f.findingId && i.severity === 'blocking')).toBe(true);
   });
   it('resolveHeaderSourceKind: a short source name is a plan document; an ambiguous one is not', () => {
     expect(resolveHeaderSourceKind('Restated Plan Document', [FA_RESTATED])).toBe('plan-document');
@@ -963,7 +1001,7 @@ describe('assembleR5Contribution', () => {
     const pkg = assemble(publish(demoData(), allApproved(demoData())));
     expect(pkg.protocolVersion).toBe('0.1.0');
     expect(pkg.productId).toBe('R5');
-    expect(pkg.productVersion).toBe('0.11.2');
+    expect(pkg.productVersion).toBe('0.11.3');
     expect(pkg.caseId).toBe('98765400');
     expect(pkg.sourceSnapshotId).toBe(SNAPSHOT);
     expect(pkg.calculationRunId).toBeNull();
@@ -1214,9 +1252,9 @@ describe('snapshot', () => {
     const a = canonicalContributionInput(data, { b: 'approved' }, {});
     const b = canonicalContributionInput(data, { b: 'approved' }, {});
     expect(a).toBe(b);
-    expect(a).toContain('"productVersion":"0.11.2"');
+    expect(a).toContain('"productVersion":"0.11.3"');
     // Key order does not matter: rebuild the object with keys reversed.
-    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.11.2' };
+    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.11.3' };
     expect(canonicalContributionInput(shuffled.data, shuffled.decisions, shuffled.sameMarks)).toBe(a);
   });
   it('computeSourceSnapshotId is SHA-256 hex and stable; a same-mark change changes it', async () => {
