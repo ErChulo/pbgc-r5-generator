@@ -115,7 +115,19 @@ def zip_parts(data):
         return {n: z.read(n) for n in z.namelist()}
 
 
-expected = json.loads(Path("/tmp/placement-expected.json").read_text())
+# H1 (v0.11.4-rc.2): the harness (verify_placement_counts.cjs) always
+# writes the expected JSON and every .docx below when it runs — it has
+# no skip path — so a missing file means the harness crashed or never
+# ran: fail, never skip.
+EXPECTED = Path("/tmp/placement-expected.json")
+if not EXPECTED.exists():
+    print("FAIL  /tmp/placement-expected.json is missing (run node scripts/verify_placement_counts.cjs first)")
+    raise SystemExit(1)
+try:
+    expected = json.loads(EXPECTED.read_text())
+except (ValueError, OSError) as exc:
+    print(f"FAIL  /tmp/placement-expected.json cannot be read: {exc}")
+    raise SystemExit(1)
 rows = expected["rows"]
 # R2 (v0.11.4): the vendored shell, via the shared loader — the
 # committed .b64 copy stands in when the binary is absent.
@@ -131,7 +143,11 @@ generic_checks = {1: 0, 3: 0, 6: 0, 12: 0}
 for n in (1, 3, 6, 12):
     data = expected["variants"][str(n)]
     docs = data["documentColumns"]
-    doc = Document("/tmp/placement-%d.docx" % n)
+    docx_path = Path("/tmp/placement-%d.docx" % n)
+    if not docx_path.exists():
+        check("%d-doc: .docx file exists" % n, False, str(docx_path))
+        continue
+    doc = Document(str(docx_path))
     nblocks = (n + 2) // 3
     check("%d-doc: %d tables" % (n, 2 + nblocks), len(doc.tables) == 2 + nblocks,
           "got %d" % len(doc.tables))

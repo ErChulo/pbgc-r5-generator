@@ -1383,6 +1383,29 @@ authorization date / UNGB as R5-side inputs — no R5 JSON field exists,
 design decision for Herick (do NOT add fields). No production
 readiness declared.
 
+**RC follow-up — BUILT 2026-11-29 (v0.11.4-rc.2), GATE
+INCOMPLETE:** D3b (scraper now reads the text before the removal
+verb; fixtures f32–f37) + H1 (.docx checks skip cleanly on a
+skipped harness, fail on a missing input file). Version bump to
+v0.11.4-rc.2 (`R5_PRODUCT_VERSION`, test/harness pins, "What's
+new — v0.11.4-rc.2" body, footer/header labels). Build
+byte-identical on two clean-copy rebuilds (SHA-256
+`d4590d19ffc181f7669c658b98bbb21a727ff1f16ac3315586e9ea3d1cdaba3c`,
+1,344,718 bytes, 0 fetch, v0.11.4-rc.2); the shipped SHA matches
+both builds and differs from the accidental in-repo intermediate
+SHA `20e432ee…` (see `docs/AUDIT_v0.11.4-rc.2.md`). Verified on
+the final build: 639 unit tests, actuarial 106/106 (37 fixtures),
+precision/recall 1.000, dates 79/79, citation 106/106. NOT
+verified: the fresh-clone gate (`npm test` + `verify_all.sh` in
+`/tmp/r5-clone`) and the final in-repo `verify_all.sh` run did
+NOT run — the runtime raised an execution-risk check and ordered
+the work to stop and ask the user first. `npm ci` in the clone
+passed (exit 0, 352 packages). RC decision: FAIL against the
+rc.1 §11 acceptance conditions (gate blocked, not a failed
+defect). Do NOT push until the user clears the gate and the two
+runs pass. Performance timings were not re-run (no generation-path
+change); `docs/PERFORMANCE_v0.11.4.md` is unchanged.
+
 **Unrelated findings recorded during the v0.11.4 recovery (not part
 of it, not fixed here):**
 - **contribution.js N/A-basis gap (D2 E13 not applied).**

@@ -57,7 +57,16 @@ def zip_parts(data):
 
 
 if not MANIFEST.exists():
-    print("NO MANIFEST: run node scripts/verify_e2e.cjs first")
+    # H1 (v0.11.4-rc.2): the harness (verify_e2e.cjs) always writes the
+    # manifest when it runs — it has no skip path — so a missing
+    # manifest means the harness crashed or never ran: fail, never skip.
+    print("FAIL  /tmp/e2e-manifest.json is missing (run node scripts/verify_e2e.cjs first)")
+    sys.exit(1)
+
+try:
+    manifest = json.loads(MANIFEST.read_text())
+except (ValueError, OSError) as exc:
+    print(f"FAIL  /tmp/e2e-manifest.json cannot be read: {exc}")
     sys.exit(1)
 
 # R2 (v0.11.4): the vendored shell, via the shared loader — the
@@ -68,7 +77,6 @@ shell_parts = zip_parts(shell_bytes)
 shell = Document(io.BytesIO(shell_bytes))
 shell_prov_labels = [row.cells[0].text for row in shell.tables[2].rows]
 
-manifest = json.loads(MANIFEST.read_text())
 cases = manifest.get("cases", [])
 check("manifest has cases", len(cases) > 0, f"got {len(cases)}")
 

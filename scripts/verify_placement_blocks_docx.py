@@ -75,7 +75,19 @@ def provision_cell(answers, d, docs):
     return "\n".join(lines)
 
 
-expected = json.loads(Path("/tmp/placement-blocks-expected.json").read_text())
+# H1 (v0.11.4-rc.2): the harness (verify_placement_blocks.cjs) always
+# writes the expected JSON and every .docx below when it runs — it has
+# no skip path — so a missing file means the harness crashed or never
+# ran: fail, never skip.
+EXPECTED = Path("/tmp/placement-blocks-expected.json")
+if not EXPECTED.exists():
+    print("FAIL  /tmp/placement-blocks-expected.json is missing (run node scripts/verify_placement_blocks.cjs first)")
+    raise SystemExit(1)
+try:
+    expected = json.loads(EXPECTED.read_text())
+except (ValueError, OSError) as exc:
+    print(f"FAIL  /tmp/placement-blocks-expected.json cannot be read: {exc}")
+    raise SystemExit(1)
 rows = expected["rows"]
 generic_rows = [(ri, pr) for ri, pr in enumerate(rows)
                 if ri >= 8 and pr.get("kind") == "provision" and pr.get("field")]
@@ -83,7 +95,11 @@ generic_rows = [(ri, pr) for ri, pr in enumerate(rows)
 for n in (4, 9):
     data = expected["variants"][str(n)]
     docs = data["documentColumns"]
-    doc = Document("/tmp/placement-%d.docx" % n)
+    docx_path = Path("/tmp/placement-%d.docx" % n)
+    if not docx_path.exists():
+        check("%d-doc: .docx file exists" % n, False, str(docx_path))
+        continue
+    doc = Document(str(docx_path))
     nblocks = (n + 2) // 3
     check("%d-doc: %d tables" % (n, 2 + nblocks), len(doc.tables) == 2 + nblocks,
           "got %d" % len(doc.tables))
@@ -132,10 +148,14 @@ for n in (4, 9):
 
 # Leading zeros: the case-number cell (table 0, row 1, col 1) is the
 # string '01234567', never the number 1234567.
-zero = Document("/tmp/placement-9-leading-zero.docx")
-check("leading-zero: case-number cell is '01234567'",
-      zero.tables[0].rows[1].cells[1].text == "01234567",
-      repr(zero.tables[0].rows[1].cells[1].text))
+zero_path = Path("/tmp/placement-9-leading-zero.docx")
+if zero_path.exists():
+    zero = Document(str(zero_path))
+    check("leading-zero: case-number cell is '01234567'",
+          zero.tables[0].rows[1].cells[1].text == "01234567",
+          repr(zero.tables[0].rows[1].cells[1].text))
+else:
+    check("leading-zero: .docx file exists", False, str(zero_path))
 
 # Minor-amendment footnote: D2 is footnoted, so the kept columns are
 # D1, D3, D4 in one block — RENUMBERED D1/D2/D3 in the .docx (the
@@ -143,27 +163,31 @@ check("leading-zero: case-number cell is '01234567'",
 # effective indices and effective columns, exactly as the app's
 # effectiveFillData remaps them — never the original indices.
 foot = expected["variants"]["4-footnote"]
-foot_doc = Document("/tmp/placement-4-footnote.docx")
-full = "\n".join(p.text for p in foot_doc.paragraphs)
-tables_text = "\n".join(c.text for t in foot_doc.tables for r in t.rows for c in r.cells)
-check("footnote: footnote text names Amendment No. 1 with its summary",
-      "Minor amendment: Amendment No. 1" in full + tables_text and
-      "Corrects a typo in Section 2.1." in full + tables_text,
-      repr((full + tables_text)[:400]))
-check("footnote: one provisions block (3 kept columns)",
-      len(foot_doc.tables) == 3, "got %d tables" % len(foot_doc.tables))
-kept = [0, 2, 3]  # original D1, D3, D4 — original D2 (index 1) is the footnote
-eff_docs = [foot["documentColumns"][d] for d in kept]
-for slot, d in enumerate(kept):
-    for ri, pr in generic_rows:
-        eff_answers = [foot["provisions"][pr["field"]][k] for k in kept]
-        want = provision_cell(eff_answers, slot, eff_docs)
-        got = foot_doc.tables[2].rows[ri].cells[1 + slot].text
-        check("footnote: kept D%d (slot %d) row %d cell" % (d + 1, slot, ri),
-              norm(got) == norm(want), "want=%r got=%r" % (want, got))
-        if slot == 0:
-            check("footnote: kept D%d row %d first column never 'same'" % (d + 1, ri),
-                  not got.split("\n")[0].strip() == "same", repr(got))
+foot_path = Path("/tmp/placement-4-footnote.docx")
+if not foot_path.exists():
+    check("footnote: .docx file exists", False, str(foot_path))
+else:
+    foot_doc = Document(str(foot_path))
+    full = "\n".join(p.text for p in foot_doc.paragraphs)
+    tables_text = "\n".join(c.text for t in foot_doc.tables for r in t.rows for c in r.cells)
+    check("footnote: footnote text names Amendment No. 1 with its summary",
+          "Minor amendment: Amendment No. 1" in full + tables_text and
+          "Corrects a typo in Section 2.1." in full + tables_text,
+          repr((full + tables_text)[:400]))
+    check("footnote: one provisions block (3 kept columns)",
+          len(foot_doc.tables) == 3, "got %d tables" % len(foot_doc.tables))
+    kept = [0, 2, 3]  # original D1, D3, D4 — original D2 (index 1) is the footnote
+    eff_docs = [foot["documentColumns"][d] for d in kept]
+    for slot, d in enumerate(kept):
+        for ri, pr in generic_rows:
+            eff_answers = [foot["provisions"][pr["field"]][k] for k in kept]
+            want = provision_cell(eff_answers, slot, eff_docs)
+            got = foot_doc.tables[2].rows[ri].cells[1 + slot].text
+            check("footnote: kept D%d (slot %d) row %d cell" % (d + 1, slot, ri),
+                  norm(got) == norm(want), "want=%r got=%r" % (want, got))
+            if slot == 0:
+                check("footnote: kept D%d row %d first column never 'same'" % (d + 1, ri),
+                      not got.split("\n")[0].strip() == "same", repr(got))
 
 print("\n%d passed, %d failed" % (passed, failed))
 raise SystemExit(1 if failed else 0)

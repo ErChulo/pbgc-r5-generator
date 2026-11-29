@@ -3,7 +3,28 @@ the 7 SIMULATED values the merge filled appear in the provisions table,
 and the already-present accrual factor was NOT overwritten by the payload.
 Usage: python3 scripts/verify_missing_items_docx.py
 """
+from pathlib import Path
+
 from docx import Document
+
+# H1 (v0.11.4-rc.2): the harness (verify_missing_items.cjs) writes this
+# marker only when it skips before it writes the .docx — the St. Rose
+# PDF is not on this machine (R5_PLAN_DOCS unset). The harness clears
+# the marker at the start of each run, so a marker means its latest
+# run skipped. Check it first: a stale .docx from an earlier full run
+# must not be checked when the latest run skipped.
+MARKER = Path("/tmp/missing-filled.skipped")
+DOCX = Path("/tmp/missing-filled.docx")
+if MARKER.exists():
+    reason = MARKER.read_text(encoding="utf-8").strip()
+    print("SKIP  /tmp/missing-filled.docx: " + (reason or "the harness skipped and wrote no file"))
+    raise SystemExit(0)
+if not DOCX.exists():
+    # The harness ran (no marker) and wrote no file: fail, never skip.
+    print("FAIL  /tmp/missing-filled.docx is missing (the harness ran, so the file must be there)")
+    raise SystemExit(1)
+
+doc = Document(str(DOCX))
 
 SIMULATED = [
     ("compensationUsed", "SIMULATED base pay"),
@@ -21,7 +42,6 @@ SIMULATED = [
 # is not a date, so the merge write-through correctly leaves the column
 # alone at 1985-06-15; see docs/TEMPLATE_FILL.md.
 
-doc = Document("/tmp/missing-filled.docx")
 passed = failed = 0
 
 

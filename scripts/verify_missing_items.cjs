@@ -34,7 +34,14 @@
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
-const { planDocBytes } = require('./planDocs.cjs');
+const { planDocBytes, planDocPath } = require('./planDocs.cjs');
+
+// H1 (v0.11.4-rc.2): the .docx check (verify_missing_items_docx.py)
+// skips only when this harness skips before it writes the file, so
+// this harness leaves a marker when it skips. Clear a stale marker
+// from an earlier run first, so a full run never leaves one behind.
+const SKIP_MARKER = '/tmp/missing-filled.skipped';
+try { fs.unlinkSync(SKIP_MARKER); } catch (e) { /* no marker: fine */ }
 
 const ROOT = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(ROOT, 'r5-generator.html'), 'utf8');
@@ -132,6 +139,10 @@ if (!pdfBytes) {
   // R3 (v0.11.4): every remaining check in this script reads the
   // St. Rose PDF, so a skip here ends the run — the checks above
   // already ran, and nothing failed.
+  // H1 (v0.11.4-rc.2): leave a marker with the reason, so the .docx
+  // check can tell this skip (SKIP, exit 0) from a run that wrote no
+  // file (FAIL). The marker is cleared at the start of each run.
+  fs.writeFileSync(SKIP_MARKER, 'St. Rose PDF absent (R5_PLAN_DOCS unset; looked for ' + planDocPath('1985_Plan_Document.pdf') + ')');
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 }

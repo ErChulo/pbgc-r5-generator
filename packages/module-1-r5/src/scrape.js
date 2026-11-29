@@ -1476,15 +1476,49 @@ var EXPLICIT_REMOVAL = [
   { field: 'supplementalDuration', phrases: ['supplemental benefit'] },
   { field: 'shortServiceFactor', phrases: ['short service factor'] },
 ];
+// D3b: the removal verb in a lower-cased sentence, for the rule.na
+// path, which knows no match span. Returns the text before the
+// earliest removal marker, or '' when the sentence carries none.
+var REMOVAL_VERB = /\b(provides?\s+no|does\s+not\s+provide|do\s+not\s+provide|shall\s+not\s+provide|will\s+not\s+provide|does\s+not\s+offer|provides?\s+not|is\s+not\s+provided|are\s+not\s+provided|not\s+provided|is\s+not\s+a|are\s+not|no\s+cash\s+balance|no\s+supplemental\s+benefit|no\s+mandatory|no\s+contributions\s+are\s+required)\b/;
+function removalHead(low) {
+  var m = String(low || '').match(REMOVAL_VERB);
+  return m ? String(low).slice(0, m.index) : '';
+}
 // Conditional-denial constructions (D3, v0.11.4): a removal sentence is
 // only an unconditional absence when the rest of the sentence carries no
 // exception, population scope, or cap. Constructions, never lone words:
 // a marker word plus the grammatical material that gives it scope.
 // `tail` is the text after the matched benefit phrase (the whole
 // sentence when no span is known); `low` is the full lower-cased
-// sentence. Returns {kind, detail} or null.
-function conditionalDenial(low, tail) {
+// sentence; `head` is the text before the removal verb ('' when no
+// span is known). Returns {kind, detail} or null.
+// D3b (v0.11.4): the text BEFORE the removal verb is read too. An
+// exception or a population limit placed before the verb ("Except as
+// provided in Section 7.3, the Plan does not provide ...") makes the
+// denial conditional, never an unconditional N/A. A leading
+// effective-date clause ("Effective January 1, 2010,") is stripped
+// first: a date prefix is not an exception. After the phrase,
+// "however" / "but" after a comma or semicolon also marks a
+// conditional denial ("...; however, benefits of $5,000 or less
+// are paid as a single sum"). D3b firings carry d3b: true so the
+// assembly uses the fixed D3b note.
+function conditionalDenial(low, tail, head) {
   var t = String(tail || '');
+  var h = String(head || '');
+  // D3b head check: exception / population / date-scope triggers
+  // before the removal verb. Whole words and phrases only.
+  var hClean = h.replace(/^\s*effective\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+\d{4}\s*,?\s*/i, '');
+  var hm = hClean.match(/\b(on or after|provided that|subject to|other than|notwithstanding|prior to|for participants?|for employees?|except|unless|if|only|hired|employed|who|before|after)\b([\s\S]*)$/i);
+  if (hm) {
+    var trig = String(hm[1] || '').toLowerCase();
+    var hKind = /for participants?|for employees?|hired|employed|who/.test(trig) ? 'population' : 'exception';
+    return { kind: hKind, detail: hm[0].trim(), d3b: true };
+  }
+  // D3b tail check: "however" / "but" only after a comma or semicolon.
+  var hb = t.match(/(?:,|;)\s*(however|but)\b([\s\S]*)$/);
+  if (hb) {
+    return { kind: 'exception', detail: t.slice(hb.index).trim().replace(/^[;,]\s*/, ''), d3b: true };
+  }
   // Exception: except / other than / unless / provided that / subject
   // to, with grant material after it — a dollar amount, a named
   // provision, a section reference, or an age/service/date threshold.
@@ -1536,9 +1570,11 @@ function explicitRemovalField(sent) {
         if (/\bexcept\b|\bother than\b|\bunless\b/i.test(m[0])) return;
         // D3: read the rest of the sentence. An exception, a
         // population scope, or a cap after the phrase means the denial
-        // is conditional, never an unconditional N/A.
+        // is conditional, never an unconditional N/A. D3b: read the
+        // text before the removal verb too.
         var tail = low.slice(m.index + m[0].length);
-        var cond = conditionalDenial(low, tail);
+        var head = low.slice(0, m.index);
+        var cond = conditionalDenial(low, tail, head);
         if (cond) {
           if (!bestCond || phrase.length > bestCond.phrase.length) bestCond = { field: entry.field, phrase: phrase, index: m.index, conditional: cond };
           return;
@@ -3582,7 +3618,8 @@ function scrapePlanText(text, opts) {
         // D3: the same tail inspection as the explicit-removal
         // pre-pass — a conditional denial is ambiguous, never N/A.
         // No match span is known here, so the whole sentence is read.
-        var cond = conditionalDenial(sent.lower || '', sent.lower || '');
+        // D3b: the head (text before the removal verb) is read too.
+        var cond = conditionalDenial(sent.lower || '', sent.lower || '', removalHead(sent.lower || ''));
         if (cond) {
           if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
             sentence: sent,
@@ -4001,7 +4038,9 @@ function scrapePlanText(text, opts) {
             section: condRem.sentence.section, text: condRem.sentence.text,
             imageViewerDocumentNumber: opts.imageViewerDocumentNumber || null,
             effectiveDate: opts.effectiveDate || null },
-          note: 'Conditional removal (' + condRem.conditional.kind + '): ' + condRem.conditional.detail + ' — review the sentence; no N/A basis.',
+          note: (condRem.conditional && condRem.conditional.d3b)
+            ? 'removal language with an exception or a population limit — review the sentence.'
+            : 'Conditional removal (' + condRem.conditional.kind + '): ' + condRem.conditional.detail + ' — review the sentence; no N/A basis.',
           audit: [code(condRem.sentence) + ': conditional removal — ' + condRem.conditional.kind],
           sourceText: condRem.sentence.text, operativeText: condRem.sentence.text, normalized: null };
         return;

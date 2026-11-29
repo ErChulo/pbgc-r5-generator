@@ -110,7 +110,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.11.4-rc.1 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.11.4-rc.2 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -1703,15 +1703,49 @@ var EXPLICIT_REMOVAL = [
   { field: 'supplementalDuration', phrases: ['supplemental benefit'] },
   { field: 'shortServiceFactor', phrases: ['short service factor'] },
 ];
+// D3b: the removal verb in a lower-cased sentence, for the rule.na
+// path, which knows no match span. Returns the text before the
+// earliest removal marker, or '' when the sentence carries none.
+var REMOVAL_VERB = /\b(provides?\s+no|does\s+not\s+provide|do\s+not\s+provide|shall\s+not\s+provide|will\s+not\s+provide|does\s+not\s+offer|provides?\s+not|is\s+not\s+provided|are\s+not\s+provided|not\s+provided|is\s+not\s+a|are\s+not|no\s+cash\s+balance|no\s+supplemental\s+benefit|no\s+mandatory|no\s+contributions\s+are\s+required)\b/;
+function removalHead(low) {
+  var m = String(low || '').match(REMOVAL_VERB);
+  return m ? String(low).slice(0, m.index) : '';
+}
 // Conditional-denial constructions (D3, v0.11.4): a removal sentence is
 // only an unconditional absence when the rest of the sentence carries no
 // exception, population scope, or cap. Constructions, never lone words:
 // a marker word plus the grammatical material that gives it scope.
 // `tail` is the text after the matched benefit phrase (the whole
 // sentence when no span is known); `low` is the full lower-cased
-// sentence. Returns {kind, detail} or null.
-function conditionalDenial(low, tail) {
+// sentence; `head` is the text before the removal verb ('' when no
+// span is known). Returns {kind, detail} or null.
+// D3b (v0.11.4): the text BEFORE the removal verb is read too. An
+// exception or a population limit placed before the verb ("Except as
+// provided in Section 7.3, the Plan does not provide ...") makes the
+// denial conditional, never an unconditional N/A. A leading
+// effective-date clause ("Effective January 1, 2010,") is stripped
+// first: a date prefix is not an exception. After the phrase,
+// "however" / "but" after a comma or semicolon also marks a
+// conditional denial ("...; however, benefits of $5,000 or less
+// are paid as a single sum"). D3b firings carry d3b: true so the
+// assembly uses the fixed D3b note.
+function conditionalDenial(low, tail, head) {
   var t = String(tail || '');
+  var h = String(head || '');
+  // D3b head check: exception / population / date-scope triggers
+  // before the removal verb. Whole words and phrases only.
+  var hClean = h.replace(/^\s*effective\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+\d{4}\s*,?\s*/i, '');
+  var hm = hClean.match(/\b(on or after|provided that|subject to|other than|notwithstanding|prior to|for participants?|for employees?|except|unless|if|only|hired|employed|who|before|after)\b([\s\S]*)$/i);
+  if (hm) {
+    var trig = String(hm[1] || '').toLowerCase();
+    var hKind = /for participants?|for employees?|hired|employed|who/.test(trig) ? 'population' : 'exception';
+    return { kind: hKind, detail: hm[0].trim(), d3b: true };
+  }
+  // D3b tail check: "however" / "but" only after a comma or semicolon.
+  var hb = t.match(/(?:,|;)\s*(however|but)\b([\s\S]*)$/);
+  if (hb) {
+    return { kind: 'exception', detail: t.slice(hb.index).trim().replace(/^[;,]\s*/, ''), d3b: true };
+  }
   // Exception: except / other than / unless / provided that / subject
   // to, with grant material after it — a dollar amount, a named
   // provision, a section reference, or an age/service/date threshold.
@@ -1763,9 +1797,11 @@ function explicitRemovalField(sent) {
         if (/\bexcept\b|\bother than\b|\bunless\b/i.test(m[0])) return;
         // D3: read the rest of the sentence. An exception, a
         // population scope, or a cap after the phrase means the denial
-        // is conditional, never an unconditional N/A.
+        // is conditional, never an unconditional N/A. D3b: read the
+        // text before the removal verb too.
         var tail = low.slice(m.index + m[0].length);
-        var cond = conditionalDenial(low, tail);
+        var head = low.slice(0, m.index);
+        var cond = conditionalDenial(low, tail, head);
         if (cond) {
           if (!bestCond || phrase.length > bestCond.phrase.length) bestCond = { field: entry.field, phrase: phrase, index: m.index, conditional: cond };
           return;
@@ -3809,7 +3845,8 @@ function scrapePlanText(text, opts) {
         // D3: the same tail inspection as the explicit-removal
         // pre-pass — a conditional denial is ambiguous, never N/A.
         // No match span is known here, so the whole sentence is read.
-        var cond = conditionalDenial(sent.lower || '', sent.lower || '');
+        // D3b: the head (text before the removal verb) is read too.
+        var cond = conditionalDenial(sent.lower || '', sent.lower || '', removalHead(sent.lower || ''));
         if (cond) {
           if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
             sentence: sent,
@@ -4228,7 +4265,9 @@ function scrapePlanText(text, opts) {
             section: condRem.sentence.section, text: condRem.sentence.text,
             imageViewerDocumentNumber: opts.imageViewerDocumentNumber || null,
             effectiveDate: opts.effectiveDate || null },
-          note: 'Conditional removal (' + condRem.conditional.kind + '): ' + condRem.conditional.detail + ' — review the sentence; no N/A basis.',
+          note: (condRem.conditional && condRem.conditional.d3b)
+            ? 'removal language with an exception or a population limit — review the sentence.'
+            : 'Conditional removal (' + condRem.conditional.kind + '): ' + condRem.conditional.detail + ' — review the sentence; no N/A basis.',
           audit: [code(condRem.sentence) + ': conditional removal — ' + condRem.conditional.kind],
           sourceText: condRem.sentence.text, operativeText: condRem.sentence.text, normalized: null };
         return;
@@ -7661,7 +7700,7 @@ if (typeof globalThis !== 'undefined') {
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.11.4-rc.1';
+var R5_PRODUCT_VERSION = '0.11.4-rc.2';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -11882,7 +11921,7 @@ var RATES_CALC_XLSX_B64 =
   "FAAAAAgAUI9UXaE7z04bAQAA3AMAABMAAAAAAAAAAAAAAKSBzh8AAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAkACQBJAgAA" +
   "GiEAAAAA";
 
-/* R5 Generator v0.11.4-rc.1 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.11.4-rc.2 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -14388,6 +14427,7 @@ function showHelp(){
     +'<li><strong>Generate is locked.</strong> The header is incomplete (plan name, case number, DOPT), or items are still pending. The locked message names what is missing.</li>'
     +'<li><strong>The .docx will not open.</strong> Check where the file was saved. On an iPhone use Share the .docx. A download from inside another app may not save anywhere at all.</li></ul>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
+    +'<h3>What\u2019s new \u2014 v0.11.4-rc.2</h3><p class="small">What v0.11.4-rc.2 fixed: a removal sentence now reads the words before the removal verb too — an exception or a population limit placed before the verb ("Except as provided in Section 7.3, the Plan does not provide ...") now reads ambiguous and goes to review, never N/A. A leading effective-date clause is not an exception, and "however" or "but" after a comma or semicolon after the phrase also marks a conditional denial. The .docx checks now skip cleanly when the harness that writes their input file skipped first, so a skipped check no longer reads as a failure. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.4-rc.1</h3><p class="small">What v0.11.4-rc.1 fixed: the final gate now checks every provision in every document column — a missing answer in any column blocks final, and an answer past the last column blocks final too. A conditional removal sentence (an exception, a population limit, or a dollar cap) now reads ambiguous and goes to review, never N/A. A rates record now counts only when it has entries — an empty record no longer blocks final. The test and build checks now run from a clean copy with no outside files: the compromise library and the shell and rates files are vendored in the repo, and the sample-plan checks skip cleanly when the sample plans are not on the machine. The Help text and the checklist now state the N/A rules as the code runs them: an N/A needs a documented basis, a quoted sentence needs no read-in-full tick, and no approval clears an N/A with no basis. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.3</h3><p class="small">What v0.11.3 fixed: eight defects found in review. A stale rates import now clears the SPARR too, but only when a SPARR input changed (NOIT date, NOD date, or termination type) and only when the SPARR came from the calculator; a lone calculator SPARR is now freshness-checked by the final gate; and a re-import whose SPARR was refused no longer keeps the old SPARR. The scraper now reads the service kind a sentence names — a Vesting-Service or Credited-Service sentence is no longer read as an eligibility rule, disability years keep their kind, early-retirement lists keep every alternative and the OR, and word-form years such as thirty now read in section blocks. A document-level citation that fits two columns, or names no reviewed column, is now dropped with a blocking warning instead of being cited as verified evidence. The final gate now blocks on uncertain amendment materiality in the same way the app already did, and editing the header after final generation now re-opens the document to draft and clears the stale download. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.2</h3><p class="small">What v0.11.2 added: a citation that names a document by its short name ("Restated Plan Document") now finds the right column — the one whose full name starts with it — instead of landing on D1 or being dropped. An old single-answer JSON still imports, but its answer now goes to the column its citation names; a short name that fits two columns is never guessed, it stays on D1 and says so in the audit trail. The same fix covers the contribution export and the D-codes in the Word document. Office Word and office browser checks are still office verification, not claimed here.</p>'

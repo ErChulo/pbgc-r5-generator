@@ -19,7 +19,7 @@ LOGDIR="/tmp/r5-verify-all"
 rm -rf "$LOGDIR"
 mkdir -p "$LOGDIR"
 
-VERSION="0.11.4-rc.1"
+VERSION="0.11.4-rc.2"
 HTML="$ROOT/r5-generator.html"
 
 declare -A SEC_STATUS SEC_DETAIL
@@ -189,7 +189,11 @@ OFFLINE_FAILS=0
 [ "$(grep -c 'href="http' "$HTML")" -eq 0 ]; offline_check "0 http href attributes" $?
 [ "$(grep -c 'url(http' "$HTML")" -eq 0 ]; offline_check "0 http CSS urls" $?
 [ "$(grep -c "connect-src 'none'" "$HTML")" -ge 1 ]; offline_check "CSP connect-src 'none'" $?
-[ -f "$ROOT/vendor/Plan_Summary_Shell.docx" ] || [ -f "$ROOT/vendor/Plan_Summary_Shell.docx.b64" ]; offline_check "vendored shell present (binary or .b64)" $?
+[ -f "$ROOT/vendor/Plan_Summary_Shell.docx" ] || [ -f "$ROOT/vendor/plan-summary-shell.docx.b64" ]; offline_check "vendored shell present (binary or .b64)" $?
+# NOTE: the .b64 name above is plan-summary-shell.docx.b64 — the same
+# fallback scripts/build_single_file.py uses (shell_docx_region). The
+# binary is local-only and never pushed, so a fresh clone has only the
+# .b64 copy; the old name (Plan_Summary_Shell.docx.b64) matches no file.
 [ -f "$ROOT/vendor/pbgc-rates-r5-header-v1.1.2.xlsx" ] || [ -f "$ROOT/vendor/pbgc-rates-r5-header-v1.1.2.xlsx.b64" ]; offline_check "vendored rates file present (binary or .b64)" $?
 [ -f "$ROOT/vendor/compromise-14.14.4.js" ]; offline_check "vendored compromise present" $?
 OFFLINE_FAILS="$(count_lines "$OFFLINE_LOG" '^[[:space:]]*FAIL[[:space:]]')"

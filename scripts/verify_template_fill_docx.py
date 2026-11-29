@@ -53,6 +53,13 @@ shell = Document(io.BytesIO(shell_bytes))
 check("shell has 3 tables", len(shell.tables) == 3)
 
 # --- the filled demo --------------------------------------------------------
+# H1 (v0.11.4-rc.2): the harness (verify_template_fill.cjs) always
+# writes these two files when it runs — it has no skip path — so a
+# missing file means the harness crashed or never ran: fail, never skip.
+if not Path("/tmp/template-fill-demo.docx").exists():
+    check("demo .docx file exists", False, "run node scripts/verify_template_fill.cjs first")
+    print(f"\n{passed} passed, {failed} failed")
+    raise SystemExit(1)
 demo = Document("/tmp/template-fill-demo.docx")
 check("demo: 3 tables", len(demo.tables) == 3, f"got {len(demo.tables)}")
 header, rates, prov = demo.tables[0], demo.tables[1], demo.tables[2]
@@ -119,6 +126,10 @@ check("all parts except document.xml byte-identical", len(identical) == len(shel
 check("document.xml differs (it was filled)", demo_parts["word/document.xml"] != shell_parts["word/document.xml"])
 
 # --- the 6-document case ----------------------------------------------------
+if not Path("/tmp/template-fill-six.docx").exists():
+    check("6-doc .docx file exists", False, "run node scripts/verify_template_fill.cjs first")
+    print(f"\n{passed} passed, {failed} failed")
+    raise SystemExit(1)
 six = Document("/tmp/template-fill-six.docx")
 check("6-doc: 4 tables (3 shell + 1 clone)", len(six.tables) == 4, f"got {len(six.tables)}")
 check("6-doc: cloned provisions table is 78x4", len(six.tables[3].rows) == 78 and len(six.tables[3].rows[0].cells) == 4)
@@ -133,6 +144,11 @@ check("6-doc: D6 adoption date in the cloned table",
 # regenerate it so the comparison always uses the current demo.
 r = subprocess.run(["npx", "tsx", "scripts/gen-old-demo.mts"], cwd=ROOT, capture_output=True, text=True)
 check("old demo regenerates", r.returncode == 0 and Path("/tmp/old-demo.docx").exists(), r.stderr[-300:])
+if not Path("/tmp/old-demo.docx").exists():
+    # The "old demo regenerates" check above already failed; the
+    # old-vs-new comparison cannot run without the file.
+    print(f"\n{passed} passed, {failed} failed")
+    raise SystemExit(1)
 old = Document("/tmp/old-demo.docx")
 check("old demo: 3 tables", len(old.tables) == 3, f"got {len(old.tables)}")
 
