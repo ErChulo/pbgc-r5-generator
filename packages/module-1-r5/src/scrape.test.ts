@@ -222,6 +222,66 @@ describe('conditional removal sentences (D3)', () => {
   });
 });
 
+// D3c (v0.11.4-rc.3): the exception guard is a whitelist, not a word
+// list. A removal sentence is an explicit N/A ONLY when the whole
+// sentence matches one of the three unconditional forms; every other
+// removal sentence is ambiguous and goes to review — the exception
+// words "save as provided", "with the exception of", and the
+// population limit "to Participants covered by ..." are not on the
+// D3/D3b word list, so they read N/A before this fix.
+describe('conditional removal sentences (D3c)', () => {
+  function scrapeOne(text: string) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp: null, documentType: 'full plan document' });
+  }
+  const D3C_NOTE = 'removal language with an exception or a population limit — review the sentence.';
+  it('"Save as provided in Section 6.4" head is ambiguous, not N/A (f38)', () => {
+    const r = scrapeOne('Section 6.5 Disability Benefit. Save as provided in Section 6.4, the Plan does not provide a disability benefit.');
+    expect(r.provisions.disabilityEligibility.status).toBe('ambiguous');
+    expect(r.provisions.disabilityEligibility.value).toBeNull();
+    expect(r.provisions.disabilityEligibility.naBasis ?? null).toBeNull();
+    expect(r.provisions.disabilityEligibility.note).toBe(D3C_NOTE);
+    expect(r.provisions.disabilityEligibility.citation?.text).toBe('Save as provided in Section 6.4, the Plan does not provide a disability benefit.');
+  });
+  it('"With the exception of mandatory cash-outs" head is ambiguous, not N/A (f39)', () => {
+    const r = scrapeOne('Section 7.2 Lump Sum. With the exception of mandatory cash-outs, the Plan provides no lump sum option.');
+    expect(r.provisions.consensualLumpSum.status).toBe('ambiguous');
+    expect(r.provisions.consensualLumpSum.value).toBeNull();
+    expect(r.provisions.consensualLumpSum.naBasis ?? null).toBeNull();
+    expect(r.provisions.consensualLumpSum.note).toBe(D3C_NOTE);
+    expect(r.provisions.consensualLumpSum.citation?.text).toBe('With the exception of mandatory cash-outs, the Plan provides no lump sum option.');
+  });
+  it('a collective-bargaining population limit is ambiguous, not N/A (f40)', () => {
+    const r = scrapeOne('Section 3.2 Early Retirement. The Plan provides no early retirement benefit to Participants covered by a collective bargaining agreement.');
+    expect(r.provisions.earlyReducedAgeService.status).toBe('ambiguous');
+    expect(r.provisions.earlyReducedAgeService.value).toBeNull();
+    expect(r.provisions.earlyReducedAgeService.naBasis ?? null).toBeNull();
+    expect(r.provisions.earlyReducedAgeService.note).toBe(D3C_NOTE);
+    expect(r.provisions.earlyReducedAgeService.citation?.text).toBe('The Plan provides no early retirement benefit to Participants covered by a collective bargaining agreement.');
+  });
+  it('"No lump sum option is provided under the Plan" stays N/A (f41)', () => {
+    const r = scrapeOne('Section 7.2 Lump Sum. No lump sum option is provided under the Plan.');
+    expect(r.provisions.consensualLumpSum.status).toBe('notApplicable');
+    expect(r.provisions.consensualLumpSum.naBasis?.kind).toBe('explicit');
+    expect(r.provisions.consensualLumpSum.naBasis?.text).toBe('No lump sum option is provided under the Plan.');
+  });
+  it('"does not provide for suspension of benefits" stays N/A (f42)', () => {
+    const r = scrapeOne('Section 8.3 Suspension of Benefits. The Plan does not provide for suspension of benefits.');
+    expect(r.provisions.suspensionOfBenefits.status).toBe('notApplicable');
+    expect(r.provisions.suspensionOfBenefits.naBasis?.kind).toBe('explicit');
+    expect(r.provisions.suspensionOfBenefits.naBasis?.text).toBe('The Plan does not provide for suspension of benefits.');
+  });
+  it('the whitelist still accepts the plain forms and the D3b controls', () => {
+    const a = scrapeOne('Section 7.2 Lump Sum. The Plan does not provide a lump sum distribution.');
+    expect(a.provisions.consensualLumpSum.status).toBe('notApplicable');
+    const b = scrapeOne('Section 7.2 Lump Sum. Effective January 1, 2010, the Plan does not provide a lump sum option.');
+    expect(b.provisions.consensualLumpSum.status).toBe('notApplicable');
+    const c = scrapeOne('Section 3.2 Early Retirement. The Plan provides no unreduced Early Retirement Pension.');
+    expect(c.provisions.earlyUnreducedAgeService.status).toBe('notApplicable');
+    const d = scrapeOne('Section 7.2 Lump Sum. The Plan does not provide a lump sum distribution for any Participant.');
+    expect(d.provisions.consensualLumpSum.status).toBe('notApplicable');
+  });
+});
+
 // Recall fixes (2026-11-08): wording variants found in the two sample plan
 // documents (St. Rose 1985, Blond 2006). Each test uses a short synthetic
 // sentence or a short verbatim-style excerpt — no long passages, no real

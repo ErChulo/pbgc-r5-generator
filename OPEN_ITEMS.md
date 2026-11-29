@@ -1406,6 +1406,33 @@ defect). Do NOT push until the user clears the gate and the two
 runs pass. Performance timings were not re-run (no generation-path
 change); `docs/PERFORMANCE_v0.11.4.md` is unchanged.
 
+**RC follow-up — BUILT 2026-11-29 (v0.11.4-rc.3), GATE
+INCOMPLETE:** D3c (a removal sentence is an explicit N/A only
+when the whole sentence matches one of three plain forms;
+fixtures f38–f42). Version bump to v0.11.4-rc.3
+(`R5_PRODUCT_VERSION`, test/harness pins, "What's new —
+v0.11.4-rc.3" body, footer/header labels). Build
+byte-identical on two clean-copy rebuilds (SHA-256
+`09e72fae0dec6a63024eac330007b4a216195a8b87a41bf020d1e39cacc3b3ec`,
+1,351,469 bytes, 0 fetch, v0.11.4-rc.3); the shipped SHA matches
+both builds. The first full-copy build attempt failed on a full
+/tmp (512 MB tmpfs; `/tmp/r5-clone` 360 MB untouched) and
+truncated only the /tmp copy's HTML — the in-repo file was never
+at risk; both shipped builds ran from minimal clean copies
+holding exactly the files the build script reads (see
+`docs/AUDIT_v0.11.4-rc.3.md`). Verified on the final build:
+645 unit tests, actuarial 106/106 (42 fixtures),
+precision/recall 1.000, dates 89/89, citation 106/106; gate
+parity 7/7, review mirror 120/120, rates round-trip 37/37.
+NOT verified: the fresh-clone gate and the full verify_all.sh
+run did NOT run — the verification worker runs the gate after
+this fix lands. Do NOT push until the gate passes. Performance
+timings were not re-run (scraper-only change);
+`docs/PERFORMANCE_v0.11.4.md` is unchanged. Boundary recorded
+(not expanded): in the `rule.na` path the whitelist applies
+only when the field has removal phrases in `EXPLICIT_REMOVAL`
+(see `docs/AUDIT_v0.11.4-rc.3.md`).
+
 **Unrelated findings recorded during the v0.11.4 recovery (not part
 of it, not fixed here):**
 - **contribution.js N/A-basis gap (D2 E13 not applied).**

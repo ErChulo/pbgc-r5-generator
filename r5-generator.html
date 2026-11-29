@@ -110,7 +110,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.11.4-rc.2 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.11.4-rc.3 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -1777,8 +1777,90 @@ function conditionalDenial(low, tail, head) {
   if (above) return { kind: 'limit', detail: above[0].trim() };
   return null;
 }
+// D3c (v0.11.4-rc.3): the unconditional-removal whitelist. The D3/D3b
+// exception guard is a word list; sentences with exception words not
+// on the list still read as an explicit N/A — "Save as provided in
+// Section 6.4, the Plan does not provide a disability benefit",
+// "With the exception of mandatory cash-outs, the Plan provides no
+// lump sum option", "The Plan provides no early retirement benefit
+// to Participants covered by a collective bargaining agreement".
+// An explicit N/A is recorded ONLY when the WHOLE sentence matches
+// one of these three forms, for the provision phrase named:
+//   [Effective <date>,] The|This Plan does not|shall not|will not
+//     provide [for] [a|an|any] <phrase> [option|election|distribution|
+//     form] [under the|this Plan]
+//   [Effective <date>,] The|This Plan provides no <phrase>
+//     [option|election|distribution|form]
+//   No <phrase> [option|election|distribution|form] is|shall be
+//     provided [under the|this Plan]
+// Permitted besides the forms: leading and trailing whitespace, a
+// section-number prefix, the final period — and a universal tail
+// ("for any Participant", "for all Participants"), which restricts
+// nothing: the D3 population rule already treats universal scope as
+// no restriction, so the whitelist must accept f31. The phrase may
+// end in a plural ("Supplemental Benefits"). Nothing else: any other
+// head, tail, or mid-sentence material fails the whitelist and the
+// sentence reads ambiguous, never N/A. The word list (D3/D3b) stays
+// as a second check, and the whitelist is tested FIRST, so it must
+// not decline a sentence the whitelist accepts.
+var WHITELIST_MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december';
+function removalWhitelist(low, phrase) {
+  var esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?';
+  // Optional head: a section-number prefix, then an effective-date
+  // clause (the same month-name form D3b strips).
+  var head = '(?:\\s*(?:section\\s+)?\\d+(?:\\.\\d+)*\\s+)?(?:effective\\s+(?:' + WHITELIST_MONTHS + ')\\s+\\d{1,2},?\\s+\\d{4},?\\s*)?';
+  // Optional tail: "under the|this Plan", then a universal scope.
+  var tail = '(?:\\s+under\\s+(?:the|this)\\s+plan)?(?:\\s+for\\s+(?:any|all)\\s+(?:participants?|employees?|members?))?\\s*\\.?\\s*';
+  var word = '(?:\\s+(?:option|election|distribution|form))?';
+  var forms = [
+    head + '(?:the|this)\\s+plan\\s+(?:does\\s+not|shall\\s+not|will\\s+not)\\s+provide(?:\\s+for)?(?:\\s+(?:a|an|any))?\\s+' + esc + word + tail,
+    head + '(?:the|this)\\s+plan\\s+provides?\\s+no\\s+' + esc + word + tail,
+    head + 'no\\s+' + esc + word + '\\s+(?:is|shall\\s+be)\\s+provided' + tail,
+  ];
+  for (var i = 0; i < forms.length; i++) {
+    if (new RegExp('^\\s*' + forms[i] + '$').test(String(low || ''))) return true;
+  }
+  return false;
+}
+// The field whose longest phrase the sentence whitelists, or null.
+function removalWhitelistField(low) {
+  var best = null;
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    entry.phrases.forEach(function (phrase) {
+      if (removalWhitelist(low, phrase) && (!best || phrase.length > best.phrase.length)) best = { field: entry.field, phrase: phrase };
+    });
+  });
+  return best ? best.field : null;
+}
+// True when any of the field's phrases whitelists the sentence.
+function removalWhitelistForField(low, field) {
+  var ok = false;
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    if (entry.field !== field) return;
+    entry.phrases.forEach(function (phrase) { if (removalWhitelist(low, phrase)) ok = true; });
+  });
+  return ok;
+}
+// The removal verbs the pre-pass reads. The three whitelist forms use
+// does/shall/will not provide, provides no, and no ... is provided;
+// "does not offer" and "provides not" are removal verbs too, and a
+// sentence using them matches no whitelist form.
+var REMOVAL_VERB_FAMILY = /\b(provides?\s+no|does\s+not\s+provide|do\s+not\s+provide|shall\s+not\s+provide|will\s+not\s+provide|does\s+not\s+offer|provides?\s+not)\b|\bno\b[^.]{0,60}?\b(?:is|shall\s+be)\s+provided\b/;
+function removalVerbPresent(low) { return REMOVAL_VERB_FAMILY.test(String(low || '')); }
+// D3c: classify a whitelist failure for the audit line — a population
+// limit names the people it covers; anything else is an exception.
+function whitelistFailureKind(low) {
+  return /\b(participants?|employees?|members?|covered by|collective bargaining|hired|employed)\b/i.test(String(low || '')) ? 'population' : 'exception';
+}
 function explicitRemovalField(sent) {
   var low = String(sent.lower || '');
+  // D3c: the whitelist runs FIRST. A sentence that matches one of the
+  // three unconditional forms for a phrase records an explicit N/A
+  // for that phrase's field, whatever the word list says — the word
+  // list is a second check and must not decline a whitelisted
+  // sentence. Longest phrase wins, as in the main loop below.
+  var white = removalWhitelistField(low);
+  if (white) return white;
   var best = null; // {field, phrase, index}
   var bestCond = null; // {field, phrase, index, conditional}
   EXPLICIT_REMOVAL.forEach(function (entry) {
@@ -1814,7 +1896,14 @@ function explicitRemovalField(sent) {
   // ambiguous for its field and never promotes a shorter unconditional
   // match for another field to N/A on the same sentence.
   if (bestCond && (!best || bestCond.phrase.length >= best.phrase.length)) return { field: bestCond.field, conditional: bestCond.conditional };
-  return best ? best.field : null;
+  // D3c: the word list alone no longer promotes a removal sentence to
+  // N/A. A match the word list calls unconditional is an explicit N/A
+  // only when the whole sentence matches a whitelist form for that
+  // phrase — the whitelist pass above already tested every phrase,
+  // so reaching here means it failed — otherwise the sentence is a
+  // conditional removal: ambiguous, with the fixed D3c note (d3b).
+  if (best) return { field: best.field, conditional: { kind: whitelistFailureKind(low), detail: sent.text, d3b: true } };
+  return null;
 }
 
 var RULES = [
@@ -3851,6 +3940,25 @@ function scrapePlanText(text, opts) {
           if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
             sentence: sent,
             conditional: cond,
+            auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+          };
+          return;
+        }
+        // D3c: a removal sentence is an explicit N/A ONLY when the
+        // whole sentence matches one of the whitelist forms. The
+        // whitelist is parameterised by the field's removal phrases
+        // (EXPLICIT_REMOVAL); a field with no phrases there (cash
+        // balance, mandatory EEC, top-heavy details) keeps its
+        // field-specific N/A reading — its N/A sentences are
+        // definitional negations ("is not a Cash Balance Plan", "no
+        // contributions are required"), not removal sentences — and
+        // a sentence with no removal verb at all is not a removal
+        // sentence either: the rule's own reading stands. The word
+        // list above stays as the second check.
+        if (removalVerbPresent(sent.lower || '') && !removalWhitelistForField(sent.lower || '', rule.field)) {
+          if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
+            sentence: sent,
+            conditional: { kind: whitelistFailureKind(sent.lower || ''), detail: sent.text, d3b: true },
             auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
           };
           return;
@@ -7700,7 +7808,7 @@ if (typeof globalThis !== 'undefined') {
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.11.4-rc.2';
+var R5_PRODUCT_VERSION = '0.11.4-rc.3';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -11921,7 +12029,7 @@ var RATES_CALC_XLSX_B64 =
   "FAAAAAgAUI9UXaE7z04bAQAA3AMAABMAAAAAAAAAAAAAAKSBzh8AAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAkACQBJAgAA" +
   "GiEAAAAA";
 
-/* R5 Generator v0.11.4-rc.2 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.11.4-rc.3 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -14427,7 +14535,7 @@ function showHelp(){
     +'<li><strong>Generate is locked.</strong> The header is incomplete (plan name, case number, DOPT), or items are still pending. The locked message names what is missing.</li>'
     +'<li><strong>The .docx will not open.</strong> Check where the file was saved. On an iPhone use Share the .docx. A download from inside another app may not save anywhere at all.</li></ul>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
-    +'<h3>What\u2019s new \u2014 v0.11.4-rc.2</h3><p class="small">What v0.11.4-rc.2 fixed: a removal sentence now reads the words before the removal verb too — an exception or a population limit placed before the verb ("Except as provided in Section 7.3, the Plan does not provide ...") now reads ambiguous and goes to review, never N/A. A leading effective-date clause is not an exception, and "however" or "but" after a comma or semicolon after the phrase also marks a conditional denial. The .docx checks now skip cleanly when the harness that writes their input file skipped first, so a skipped check no longer reads as a failure. Office Word and office browser checks are still office verification, not claimed here.</p>'
+    +'<h3>What\u2019s new \u2014 v0.11.4-rc.3</h3><p class="small">What v0.11.4-rc.3 fixed: a removal sentence is now an explicit N/A only when the whole sentence matches one of three plain forms — "The Plan does not provide a lump sum option.", "The Plan provides no lump sum option.", "No lump sum option is provided under the Plan." An effective-date clause at the start is not an exception, and "for any Participant" limits nothing. Every other removal sentence — an exception the word list does not know ("Save as provided in Section 6.4, ...", "With the exception of mandatory cash-outs, ...") or a population limit ("... to Participants covered by a collective bargaining agreement") — now reads ambiguous and goes to review, never N/A. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.4-rc.1</h3><p class="small">What v0.11.4-rc.1 fixed: the final gate now checks every provision in every document column — a missing answer in any column blocks final, and an answer past the last column blocks final too. A conditional removal sentence (an exception, a population limit, or a dollar cap) now reads ambiguous and goes to review, never N/A. A rates record now counts only when it has entries — an empty record no longer blocks final. The test and build checks now run from a clean copy with no outside files: the compromise library and the shell and rates files are vendored in the repo, and the sample-plan checks skip cleanly when the sample plans are not on the machine. The Help text and the checklist now state the N/A rules as the code runs them: an N/A needs a documented basis, a quoted sentence needs no read-in-full tick, and no approval clears an N/A with no basis. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.3</h3><p class="small">What v0.11.3 fixed: eight defects found in review. A stale rates import now clears the SPARR too, but only when a SPARR input changed (NOIT date, NOD date, or termination type) and only when the SPARR came from the calculator; a lone calculator SPARR is now freshness-checked by the final gate; and a re-import whose SPARR was refused no longer keeps the old SPARR. The scraper now reads the service kind a sentence names — a Vesting-Service or Credited-Service sentence is no longer read as an eligibility rule, disability years keep their kind, early-retirement lists keep every alternative and the OR, and word-form years such as thirty now read in section blocks. A document-level citation that fits two columns, or names no reviewed column, is now dropped with a blocking warning instead of being cited as verified evidence. The final gate now blocks on uncertain amendment materiality in the same way the app already did, and editing the header after final generation now re-opens the document to draft and clears the stale download. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.2</h3><p class="small">What v0.11.2 added: a citation that names a document by its short name ("Restated Plan Document") now finds the right column — the one whose full name starts with it — instead of landing on D1 or being dropped. An old single-answer JSON still imports, but its answer now goes to the column its citation names; a short name that fits two columns is never guessed, it stays on D1 and says so in the audit trail. The same fix covers the contribution export and the D-codes in the Word document. Office Word and office browser checks are still office verification, not claimed here.</p>'

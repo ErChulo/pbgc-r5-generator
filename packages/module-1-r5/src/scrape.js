@@ -1550,8 +1550,90 @@ function conditionalDenial(low, tail, head) {
   if (above) return { kind: 'limit', detail: above[0].trim() };
   return null;
 }
+// D3c (v0.11.4-rc.3): the unconditional-removal whitelist. The D3/D3b
+// exception guard is a word list; sentences with exception words not
+// on the list still read as an explicit N/A — "Save as provided in
+// Section 6.4, the Plan does not provide a disability benefit",
+// "With the exception of mandatory cash-outs, the Plan provides no
+// lump sum option", "The Plan provides no early retirement benefit
+// to Participants covered by a collective bargaining agreement".
+// An explicit N/A is recorded ONLY when the WHOLE sentence matches
+// one of these three forms, for the provision phrase named:
+//   [Effective <date>,] The|This Plan does not|shall not|will not
+//     provide [for] [a|an|any] <phrase> [option|election|distribution|
+//     form] [under the|this Plan]
+//   [Effective <date>,] The|This Plan provides no <phrase>
+//     [option|election|distribution|form]
+//   No <phrase> [option|election|distribution|form] is|shall be
+//     provided [under the|this Plan]
+// Permitted besides the forms: leading and trailing whitespace, a
+// section-number prefix, the final period — and a universal tail
+// ("for any Participant", "for all Participants"), which restricts
+// nothing: the D3 population rule already treats universal scope as
+// no restriction, so the whitelist must accept f31. The phrase may
+// end in a plural ("Supplemental Benefits"). Nothing else: any other
+// head, tail, or mid-sentence material fails the whitelist and the
+// sentence reads ambiguous, never N/A. The word list (D3/D3b) stays
+// as a second check, and the whitelist is tested FIRST, so it must
+// not decline a sentence the whitelist accepts.
+var WHITELIST_MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december';
+function removalWhitelist(low, phrase) {
+  var esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?';
+  // Optional head: a section-number prefix, then an effective-date
+  // clause (the same month-name form D3b strips).
+  var head = '(?:\\s*(?:section\\s+)?\\d+(?:\\.\\d+)*\\s+)?(?:effective\\s+(?:' + WHITELIST_MONTHS + ')\\s+\\d{1,2},?\\s+\\d{4},?\\s*)?';
+  // Optional tail: "under the|this Plan", then a universal scope.
+  var tail = '(?:\\s+under\\s+(?:the|this)\\s+plan)?(?:\\s+for\\s+(?:any|all)\\s+(?:participants?|employees?|members?))?\\s*\\.?\\s*';
+  var word = '(?:\\s+(?:option|election|distribution|form))?';
+  var forms = [
+    head + '(?:the|this)\\s+plan\\s+(?:does\\s+not|shall\\s+not|will\\s+not)\\s+provide(?:\\s+for)?(?:\\s+(?:a|an|any))?\\s+' + esc + word + tail,
+    head + '(?:the|this)\\s+plan\\s+provides?\\s+no\\s+' + esc + word + tail,
+    head + 'no\\s+' + esc + word + '\\s+(?:is|shall\\s+be)\\s+provided' + tail,
+  ];
+  for (var i = 0; i < forms.length; i++) {
+    if (new RegExp('^\\s*' + forms[i] + '$').test(String(low || ''))) return true;
+  }
+  return false;
+}
+// The field whose longest phrase the sentence whitelists, or null.
+function removalWhitelistField(low) {
+  var best = null;
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    entry.phrases.forEach(function (phrase) {
+      if (removalWhitelist(low, phrase) && (!best || phrase.length > best.phrase.length)) best = { field: entry.field, phrase: phrase };
+    });
+  });
+  return best ? best.field : null;
+}
+// True when any of the field's phrases whitelists the sentence.
+function removalWhitelistForField(low, field) {
+  var ok = false;
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    if (entry.field !== field) return;
+    entry.phrases.forEach(function (phrase) { if (removalWhitelist(low, phrase)) ok = true; });
+  });
+  return ok;
+}
+// The removal verbs the pre-pass reads. The three whitelist forms use
+// does/shall/will not provide, provides no, and no ... is provided;
+// "does not offer" and "provides not" are removal verbs too, and a
+// sentence using them matches no whitelist form.
+var REMOVAL_VERB_FAMILY = /\b(provides?\s+no|does\s+not\s+provide|do\s+not\s+provide|shall\s+not\s+provide|will\s+not\s+provide|does\s+not\s+offer|provides?\s+not)\b|\bno\b[^.]{0,60}?\b(?:is|shall\s+be)\s+provided\b/;
+function removalVerbPresent(low) { return REMOVAL_VERB_FAMILY.test(String(low || '')); }
+// D3c: classify a whitelist failure for the audit line — a population
+// limit names the people it covers; anything else is an exception.
+function whitelistFailureKind(low) {
+  return /\b(participants?|employees?|members?|covered by|collective bargaining|hired|employed)\b/i.test(String(low || '')) ? 'population' : 'exception';
+}
 function explicitRemovalField(sent) {
   var low = String(sent.lower || '');
+  // D3c: the whitelist runs FIRST. A sentence that matches one of the
+  // three unconditional forms for a phrase records an explicit N/A
+  // for that phrase's field, whatever the word list says — the word
+  // list is a second check and must not decline a whitelisted
+  // sentence. Longest phrase wins, as in the main loop below.
+  var white = removalWhitelistField(low);
+  if (white) return white;
   var best = null; // {field, phrase, index}
   var bestCond = null; // {field, phrase, index, conditional}
   EXPLICIT_REMOVAL.forEach(function (entry) {
@@ -1587,7 +1669,14 @@ function explicitRemovalField(sent) {
   // ambiguous for its field and never promotes a shorter unconditional
   // match for another field to N/A on the same sentence.
   if (bestCond && (!best || bestCond.phrase.length >= best.phrase.length)) return { field: bestCond.field, conditional: bestCond.conditional };
-  return best ? best.field : null;
+  // D3c: the word list alone no longer promotes a removal sentence to
+  // N/A. A match the word list calls unconditional is an explicit N/A
+  // only when the whole sentence matches a whitelist form for that
+  // phrase — the whitelist pass above already tested every phrase,
+  // so reaching here means it failed — otherwise the sentence is a
+  // conditional removal: ambiguous, with the fixed D3c note (d3b).
+  if (best) return { field: best.field, conditional: { kind: whitelistFailureKind(low), detail: sent.text, d3b: true } };
+  return null;
 }
 
 var RULES = [
@@ -3624,6 +3713,25 @@ function scrapePlanText(text, opts) {
           if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
             sentence: sent,
             conditional: cond,
+            auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+          };
+          return;
+        }
+        // D3c: a removal sentence is an explicit N/A ONLY when the
+        // whole sentence matches one of the whitelist forms. The
+        // whitelist is parameterised by the field's removal phrases
+        // (EXPLICIT_REMOVAL); a field with no phrases there (cash
+        // balance, mandatory EEC, top-heavy details) keeps its
+        // field-specific N/A reading — its N/A sentences are
+        // definitional negations ("is not a Cash Balance Plan", "no
+        // contributions are required"), not removal sentences — and
+        // a sentence with no removal verb at all is not a removal
+        // sentence either: the rule's own reading stands. The word
+        // list above stays as the second check.
+        if (removalVerbPresent(sent.lower || '') && !removalWhitelistForField(sent.lower || '', rule.field)) {
+          if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
+            sentence: sent,
+            conditional: { kind: whitelistFailureKind(sent.lower || ''), detail: sent.text, d3b: true },
             auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
           };
           return;

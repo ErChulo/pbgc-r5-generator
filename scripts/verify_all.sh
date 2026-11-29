@@ -19,7 +19,7 @@ LOGDIR="/tmp/r5-verify-all"
 rm -rf "$LOGDIR"
 mkdir -p "$LOGDIR"
 
-VERSION="0.11.4-rc.2"
+VERSION="0.11.4-rc.3"
 HTML="$ROOT/r5-generator.html"
 
 declare -A SEC_STATUS SEC_DETAIL

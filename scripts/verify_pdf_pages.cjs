@@ -565,13 +565,13 @@ function section301TwoPagePdf() {
   check('14. DOCX: cell cites D1 §3.01 p1', docxText.includes('D1 §3.01 p1'), JSON.stringify(docxText.slice(Math.max(0, docxText.indexOf('3.01') - 40), docxText.indexOf('3.01') + 40)));
   const log = app.R5.contribution.publishR5Findings({
     data: app.state.data, decisions: app.state.decisions, sameMarks: app.state.sameMarks,
-    productVersion: app.ctx.R5_PRODUCT_VERSION || '0.11.4-rc.2', publishedBy: 'system', producedAt: new Date().toISOString(),
+    productVersion: app.ctx.R5_PRODUCT_VERSION || '0.11.4-rc.3', publishedBy: 'system', producedAt: new Date().toISOString(),
   });
   const refs301 = (log.evidenceRefs || []).filter((r) => r.location && r.location.section === '3.01');
   check('14. contribution: §3.01 citation exported (count > 0)', refs301.length > 0, 'refs=' + refs301.length);
   check('14. contribution: §3.01 citation page is 1', refs301.length > 0 && refs301.every((r) => r.location.page === 1), JSON.stringify(refs301.map((r) => r.location)));
   const pkg = app.R5.contribution.assembleR5Contribution({
-    caseId: '91000014', productVersion: app.ctx.R5_PRODUCT_VERSION || '0.11.4-rc.2',
+    caseId: '91000014', productVersion: app.ctx.R5_PRODUCT_VERSION || '0.11.4-rc.3',
     producedAt: new Date().toISOString(), publishedBy: 'system',
     sourceSnapshotId: 'sha256:' + '0'.repeat(64), log,
   });
