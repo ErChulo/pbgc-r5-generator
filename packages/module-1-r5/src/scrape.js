@@ -1476,9 +1476,166 @@ var EXPLICIT_REMOVAL = [
   { field: 'supplementalDuration', phrases: ['supplemental benefit'] },
   { field: 'shortServiceFactor', phrases: ['short service factor'] },
 ];
+// D3b: the removal verb in a lower-cased sentence, for the rule.na
+// path, which knows no match span. Returns the text before the
+// earliest removal marker, or '' when the sentence carries none.
+var REMOVAL_VERB = /\b(provides?\s+no|does\s+not\s+provide|do\s+not\s+provide|shall\s+not\s+provide|will\s+not\s+provide|does\s+not\s+offer|provides?\s+not|is\s+not\s+provided|are\s+not\s+provided|not\s+provided|is\s+not\s+a|are\s+not|no\s+cash\s+balance|no\s+supplemental\s+benefit|no\s+mandatory|no\s+contributions\s+are\s+required)\b/;
+function removalHead(low) {
+  var m = String(low || '').match(REMOVAL_VERB);
+  return m ? String(low).slice(0, m.index) : '';
+}
+// Conditional-denial constructions (D3, v0.11.4): a removal sentence is
+// only an unconditional absence when the rest of the sentence carries no
+// exception, population scope, or cap. Constructions, never lone words:
+// a marker word plus the grammatical material that gives it scope.
+// `tail` is the text after the matched benefit phrase (the whole
+// sentence when no span is known); `low` is the full lower-cased
+// sentence; `head` is the text before the removal verb ('' when no
+// span is known). Returns {kind, detail} or null.
+// D3b (v0.11.4): the text BEFORE the removal verb is read too. An
+// exception or a population limit placed before the verb ("Except as
+// provided in Section 7.3, the Plan does not provide ...") makes the
+// denial conditional, never an unconditional N/A. A leading
+// effective-date clause ("Effective January 1, 2010,") is stripped
+// first: a date prefix is not an exception. After the phrase,
+// "however" / "but" after a comma or semicolon also marks a
+// conditional denial ("...; however, benefits of $5,000 or less
+// are paid as a single sum"). D3b firings carry d3b: true so the
+// assembly uses the fixed D3b note.
+function conditionalDenial(low, tail, head) {
+  var t = String(tail || '');
+  var h = String(head || '');
+  // D3b head check: exception / population / date-scope triggers
+  // before the removal verb. Whole words and phrases only.
+  var hClean = h.replace(/^\s*effective\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+\d{4}\s*,?\s*/i, '');
+  var hm = hClean.match(/\b(on or after|provided that|subject to|other than|notwithstanding|prior to|for participants?|for employees?|except|unless|if|only|hired|employed|who|before|after)\b([\s\S]*)$/i);
+  if (hm) {
+    var trig = String(hm[1] || '').toLowerCase();
+    var hKind = /for participants?|for employees?|hired|employed|who/.test(trig) ? 'population' : 'exception';
+    return { kind: hKind, detail: hm[0].trim(), d3b: true };
+  }
+  // D3b tail check: "however" / "but" only after a comma or semicolon.
+  var hb = t.match(/(?:,|;)\s*(however|but)\b([\s\S]*)$/);
+  if (hb) {
+    return { kind: 'exception', detail: t.slice(hb.index).trim().replace(/^[;,]\s*/, ''), d3b: true };
+  }
+  // Exception: except / other than / unless / provided that / subject
+  // to, with grant material after it — a dollar amount, a named
+  // provision, a section reference, or an age/service/date threshold.
+  // A bare cross-reference ("except as provided in Section 9") is
+  // still conditional: the reviewer must read it, never a guessed N/A.
+  var exc = t.match(/\b(except|other than|unless|provided that|subject to)\b([\s\S]*)$/);
+  if (exc && String(exc[2] || '').trim() !== '') {
+    return { kind: 'exception', detail: exc[0].trim() };
+  }
+  // Population restriction: `for` + participant noun + a restrictive
+  // clause — `who`/`that` + a condition, or a hiring/retirement
+  // threshold. Universal ("for any Participant", "for all
+  // Participants") has no restrictive clause and never fires.
+  var pop = String(low || '').match(/\bfor\s+(?:any\s+|all\s+)?(participants?|employees?|members?)\s+(who|that|hired|employed|retir\w+)\b([\s\S]*)$/);
+  if (pop) {
+    var rest = pop[3] || '';
+    if (/hired|employed|retir\w+|attain\w+|\bage\b|years?|on or after|on or before|before|after|with fewer|with less|\d{4}/i.test(rest)) {
+      return { kind: 'population', detail: pop[0].trim() };
+    }
+  }
+  // Limit (cap): the existing list, plus "not to exceed", "up to",
+  // "capped at" — read to the end of the sentence, not a 40-char
+  // window. A cap is not a removal. "above" fires only with a
+  // threshold after it ("above $5,000", "above age 65") — "as
+  // described above" is a cross-reference, not a cap.
+  var lim = t.match(/\b(in excess of|greater than|exceeding|more than|not to exceed|up to|capped at)\b([\s\S]*)$/);
+  if (lim) return { kind: 'limit', detail: lim[0].trim() };
+  var above = t.match(/\babove\s+(\$|age\s+\d|\d)([\s\S]*)$/);
+  if (above) return { kind: 'limit', detail: above[0].trim() };
+  return null;
+}
+// D3c (v0.11.4-rc.3): the unconditional-removal whitelist. The D3/D3b
+// exception guard is a word list; sentences with exception words not
+// on the list still read as an explicit N/A — "Save as provided in
+// Section 6.4, the Plan does not provide a disability benefit",
+// "With the exception of mandatory cash-outs, the Plan provides no
+// lump sum option", "The Plan provides no early retirement benefit
+// to Participants covered by a collective bargaining agreement".
+// An explicit N/A is recorded ONLY when the WHOLE sentence matches
+// one of these three forms, for the provision phrase named:
+//   [Effective <date>,] The|This Plan does not|shall not|will not
+//     provide [for] [a|an|any] <phrase> [option|election|distribution|
+//     form] [under the|this Plan]
+//   [Effective <date>,] The|This Plan provides no <phrase>
+//     [option|election|distribution|form]
+//   No <phrase> [option|election|distribution|form] is|shall be
+//     provided [under the|this Plan]
+// Permitted besides the forms: leading and trailing whitespace, a
+// section-number prefix, the final period — and a universal tail
+// ("for any Participant", "for all Participants"), which restricts
+// nothing: the D3 population rule already treats universal scope as
+// no restriction, so the whitelist must accept f31. The phrase may
+// end in a plural ("Supplemental Benefits"). Nothing else: any other
+// head, tail, or mid-sentence material fails the whitelist and the
+// sentence reads ambiguous, never N/A. The word list (D3/D3b) stays
+// as a second check, and the whitelist is tested FIRST, so it must
+// not decline a sentence the whitelist accepts.
+var WHITELIST_MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december';
+function removalWhitelist(low, phrase) {
+  var esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?';
+  // Optional head: a section-number prefix, then an effective-date
+  // clause (the same month-name form D3b strips).
+  var head = '(?:\\s*(?:section\\s+)?\\d+(?:\\.\\d+)*\\s+)?(?:effective\\s+(?:' + WHITELIST_MONTHS + ')\\s+\\d{1,2},?\\s+\\d{4},?\\s*)?';
+  // Optional tail: "under the|this Plan", then a universal scope.
+  var tail = '(?:\\s+under\\s+(?:the|this)\\s+plan)?(?:\\s+for\\s+(?:any|all)\\s+(?:participants?|employees?|members?))?\\s*\\.?\\s*';
+  var word = '(?:\\s+(?:option|election|distribution|form))?';
+  var forms = [
+    head + '(?:the|this)\\s+plan\\s+(?:does\\s+not|shall\\s+not|will\\s+not)\\s+provide(?:\\s+for)?(?:\\s+(?:a|an|any))?\\s+' + esc + word + tail,
+    head + '(?:the|this)\\s+plan\\s+provides?\\s+no\\s+' + esc + word + tail,
+    head + 'no\\s+' + esc + word + '\\s+(?:is|shall\\s+be)\\s+provided' + tail,
+  ];
+  for (var i = 0; i < forms.length; i++) {
+    if (new RegExp('^\\s*' + forms[i] + '$').test(String(low || ''))) return true;
+  }
+  return false;
+}
+// The field whose longest phrase the sentence whitelists, or null.
+function removalWhitelistField(low) {
+  var best = null;
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    entry.phrases.forEach(function (phrase) {
+      if (removalWhitelist(low, phrase) && (!best || phrase.length > best.phrase.length)) best = { field: entry.field, phrase: phrase };
+    });
+  });
+  return best ? best.field : null;
+}
+// True when any of the field's phrases whitelists the sentence.
+function removalWhitelistForField(low, field) {
+  var ok = false;
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    if (entry.field !== field) return;
+    entry.phrases.forEach(function (phrase) { if (removalWhitelist(low, phrase)) ok = true; });
+  });
+  return ok;
+}
+// The removal verbs the pre-pass reads. The three whitelist forms use
+// does/shall/will not provide, provides no, and no ... is provided;
+// "does not offer" and "provides not" are removal verbs too, and a
+// sentence using them matches no whitelist form.
+var REMOVAL_VERB_FAMILY = /\b(provides?\s+no|does\s+not\s+provide|do\s+not\s+provide|shall\s+not\s+provide|will\s+not\s+provide|does\s+not\s+offer|provides?\s+not)\b|\bno\b[^.]{0,60}?\b(?:is|shall\s+be)\s+provided\b/;
+function removalVerbPresent(low) { return REMOVAL_VERB_FAMILY.test(String(low || '')); }
+// D3c: classify a whitelist failure for the audit line — a population
+// limit names the people it covers; anything else is an exception.
+function whitelistFailureKind(low) {
+  return /\b(participants?|employees?|members?|covered by|collective bargaining|hired|employed)\b/i.test(String(low || '')) ? 'population' : 'exception';
+}
 function explicitRemovalField(sent) {
   var low = String(sent.lower || '');
+  // D3c: the whitelist runs FIRST. A sentence that matches one of the
+  // three unconditional forms for a phrase records an explicit N/A
+  // for that phrase's field, whatever the word list says — the word
+  // list is a second check and must not decline a whitelisted
+  // sentence. Longest phrase wins, as in the main loop below.
+  var white = removalWhitelistField(low);
+  if (white) return white;
   var best = null; // {field, phrase, index}
+  var bestCond = null; // {field, phrase, index, conditional}
   EXPLICIT_REMOVAL.forEach(function (entry) {
     entry.phrases.forEach(function (phrase) {
       var esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1493,14 +1650,33 @@ function explicitRemovalField(sent) {
         // pension" GRANTS the provision — an exception clause between
         // the removal language and the phrase is not a removal.
         if (/\bexcept\b|\bother than\b|\bunless\b/i.test(m[0])) return;
-        // A limit is not a removal: "no lump sum in excess of $5,000".
-        var after = low.slice(m.index + m[0].length, m.index + m[0].length + 40);
-        if (/in excess of|greater than|exceeding|more than|above/i.test(after)) return;
+        // D3: read the rest of the sentence. An exception, a
+        // population scope, or a cap after the phrase means the denial
+        // is conditional, never an unconditional N/A. D3b: read the
+        // text before the removal verb too.
+        var tail = low.slice(m.index + m[0].length);
+        var head = low.slice(0, m.index);
+        var cond = conditionalDenial(low, tail, head);
+        if (cond) {
+          if (!bestCond || phrase.length > bestCond.phrase.length) bestCond = { field: entry.field, phrase: phrase, index: m.index, conditional: cond };
+          return;
+        }
         if (!best || phrase.length > best.phrase.length) best = { field: entry.field, phrase: phrase, index: m.index };
       });
     });
   });
-  return best ? best.field : null;
+  // The longest match wins; a conditional longest match yields
+  // ambiguous for its field and never promotes a shorter unconditional
+  // match for another field to N/A on the same sentence.
+  if (bestCond && (!best || bestCond.phrase.length >= best.phrase.length)) return { field: bestCond.field, conditional: bestCond.conditional };
+  // D3c: the word list alone no longer promotes a removal sentence to
+  // N/A. A match the word list calls unconditional is an explicit N/A
+  // only when the whole sentence matches a whitelist form for that
+  // phrase — the whitelist pass above already tested every phrase,
+  // so reaching here means it failed — otherwise the sentence is a
+  // conditional removal: ambiguous, with the fixed D3c note (d3b).
+  if (best) return { field: best.field, conditional: { kind: whitelistFailureKind(low), detail: sent.text, d3b: true } };
+  return null;
 }
 
 var RULES = [
@@ -3481,6 +3657,11 @@ function scrapePlanText(text, opts) {
   // assembly below). Any rule may decline this way; only the
   // eligibility rule does so today (v0.11.0, requirement 4).
   var naHits = {}; // field -> {sentence, basis, auditText} (explicit "no such provision" sentence, or a document-search N/A)
+  var conditionalRemoval = {}; // field -> {sentence, conditional, auditText}:
+  // a removal sentence whose denial is conditional (exception,
+  // population scope, or cap) — ambiguous at assembly, never N/A, and
+  // never a minted naBasis. A present value from another sentence
+  // still wins (see the assembly below).
   // Explicit-removal pre-pass (E02): a sentence that states the plan
   // provides no such provision records an explicit N/A for exactly
   // the provision its longest phrase names — before any rule runs,
@@ -3488,8 +3669,18 @@ function scrapePlanText(text, opts) {
   // it with a weaker reading. A present value in the same document
   // still wins at assembly (candidates beat naHits).
   sentences.forEach(function (sent) {
-    var removedField = explicitRemovalField(sent);
-    if (!removedField || naHits[removedField]) return;
+    var removed = explicitRemovalField(sent);
+    if (!removed) return;
+    var removedField = typeof removed === 'string' ? removed : removed.field;
+    if (removed && typeof removed === 'object' && removed.conditional) {
+      if (!conditionalRemoval[removedField]) conditionalRemoval[removedField] = {
+        sentence: sent,
+        conditional: removed.conditional,
+        auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+      };
+      return;
+    }
+    if (naHits[removedField]) return;
     naHits[removedField] = {
       sentence: sent,
       basis: { kind: 'explicit', text: sent.text, section: sent.section || null, documentTypeEstablished: true },
@@ -3513,6 +3704,38 @@ function scrapePlanText(text, opts) {
         return;
       }
       if (r.value === 'N/A' && rule.na) {
+        // D3: the same tail inspection as the explicit-removal
+        // pre-pass — a conditional denial is ambiguous, never N/A.
+        // No match span is known here, so the whole sentence is read.
+        // D3b: the head (text before the removal verb) is read too.
+        var cond = conditionalDenial(sent.lower || '', sent.lower || '', removalHead(sent.lower || ''));
+        if (cond) {
+          if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
+            sentence: sent,
+            conditional: cond,
+            auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+          };
+          return;
+        }
+        // D3c: a removal sentence is an explicit N/A ONLY when the
+        // whole sentence matches one of the whitelist forms. The
+        // whitelist is parameterised by the field's removal phrases
+        // (EXPLICIT_REMOVAL); a field with no phrases there (cash
+        // balance, mandatory EEC, top-heavy details) keeps its
+        // field-specific N/A reading — its N/A sentences are
+        // definitional negations ("is not a Cash Balance Plan", "no
+        // contributions are required"), not removal sentences — and
+        // a sentence with no removal verb at all is not a removal
+        // sentence either: the rule's own reading stands. The word
+        // list above stays as the second check.
+        if (removalVerbPresent(sent.lower || '') && !removalWhitelistForField(sent.lower || '', rule.field)) {
+          if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
+            sentence: sent,
+            conditional: { kind: whitelistFailureKind(sent.lower || ''), detail: sent.text, d3b: true },
+            auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+          };
+          return;
+        }
         // An explicit "no such provision" sentence IS affirmative
         // evidence — but only when the sentence is kept. The basis is
         // the sentence itself (text + section), recorded on naBasis so
@@ -3907,6 +4130,27 @@ function scrapePlanText(text, opts) {
           note: dec.reason + ' — no value picked; review the sentence.',
           audit: [code(dec.sentence) + ': ' + dec.reason],
           sourceText: dec.sentence.text, operativeText: dec.sentence.text, normalized: null };
+        return;
+      }
+      var condRem = conditionalRemoval[field];
+      if (condRem) {
+        // D3: a conditional denial (exception, population scope, or
+        // cap) is ambiguous, never N/A — no naBasis is minted, so the
+        // pipeline cannot treat it as evidenced absence. A decline
+        // still outranks it (checked above); a present value still
+        // outranks it (cands.length > 0 skips this branch).
+        var condPg = condRem.sentence.page;
+        if ((condPg === null || condPg === undefined) && condRem.sentence.section) condPg = sectionPage(condRem.sentence.section);
+        provisions[field] = { status: 'ambiguous', value: null,
+          citation: { document: docName, page: (condPg === undefined || condPg === null) ? null : condPg,
+            section: condRem.sentence.section, text: condRem.sentence.text,
+            imageViewerDocumentNumber: opts.imageViewerDocumentNumber || null,
+            effectiveDate: opts.effectiveDate || null },
+          note: (condRem.conditional && condRem.conditional.d3b)
+            ? 'removal language with an exception or a population limit — review the sentence.'
+            : 'Conditional removal (' + condRem.conditional.kind + '): ' + condRem.conditional.detail + ' — review the sentence; no N/A basis.',
+          audit: [code(condRem.sentence) + ': conditional removal — ' + condRem.conditional.kind],
+          sourceText: condRem.sentence.text, operativeText: condRem.sentence.text, normalized: null };
         return;
       }
       if (naHits[field]) {

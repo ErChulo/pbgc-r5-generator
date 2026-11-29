@@ -95,7 +95,8 @@ check('R5.ratesCalc exposed', !!R5.ratesCalc);
 check('R5.RATES_CALC_XLSX_B64 exposed', typeof R5.RATES_CALC_XLSX_B64 === 'string');
 
 // 1. embedded blob == vendor file
-const vendor = fs.readFileSync(path.join(ROOT, 'vendor', 'pbgc-rates-r5-header-v1.1.2.xlsx'));
+const { loadRatesXlsx } = require('./vendorBinaries.cjs');
+const vendor = loadRatesXlsx();
 const decoded = R5.ratesCalc.decodeBase64ToBytes(R5.RATES_CALC_XLSX_B64);
 check('embedded calculator decodes to 9,081 bytes', decoded.length === 9081, 'got ' + decoded.length);
 const sha = crypto.createHash('sha256').update(Buffer.from(decoded)).digest('hex');

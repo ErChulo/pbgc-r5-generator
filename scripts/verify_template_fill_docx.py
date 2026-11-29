@@ -10,16 +10,16 @@ Usage:
   python3 scripts/verify_template_fill_docx.py
 """
 import hashlib
+import io
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 from docx import Document
+from vendor_binaries import SHELL_DOCX_SHA256 as SHELL_SHA256, load_shell_docx
 
 ROOT = Path(__file__).resolve().parent.parent
-SHELL = ROOT / "vendor" / "Plan_Summary_Shell.docx"
-SHELL_SHA256 = "415a895bba675ef0b8052d82c24c7bdf7e5450aa34b7ffe85d71c6e736c47fee"
 
 passed = failed = 0
 
@@ -34,19 +34,32 @@ def check(name, cond, extra=""):
         print("FAIL  " + name + (" :: " + extra if extra else ""))
 
 
-def zip_parts(path):
-    with zipfile.ZipFile(path) as z:
+def zip_parts(data):
+    # A path (generated .docx on disk) or raw bytes (the vendored shell).
+    if isinstance(data, (bytes, bytearray)):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return {n: z.read(n) for n in z.namelist()}
+    with zipfile.ZipFile(data) as z:
         return {n: z.read(n) for n in z.namelist()}
 
 
 # --- the shell itself -------------------------------------------------------
-shell_bytes = SHELL.read_bytes()
+# R2 (v0.11.4): the vendored shell, via the shared loader — the
+# committed .b64 copy stands in when the binary is absent.
+shell_bytes = load_shell_docx()
 check("shell B SHA-256", hashlib.sha256(shell_bytes).hexdigest() == SHELL_SHA256)
-shell_parts = zip_parts(SHELL)
-shell = Document(str(SHELL))
+shell_parts = zip_parts(shell_bytes)
+shell = Document(io.BytesIO(shell_bytes))
 check("shell has 3 tables", len(shell.tables) == 3)
 
 # --- the filled demo --------------------------------------------------------
+# H1 (v0.11.4-rc.2): the harness (verify_template_fill.cjs) always
+# writes these two files when it runs — it has no skip path — so a
+# missing file means the harness crashed or never ran: fail, never skip.
+if not Path("/tmp/template-fill-demo.docx").exists():
+    check("demo .docx file exists", False, "run node scripts/verify_template_fill.cjs first")
+    print(f"\n{passed} passed, {failed} failed")
+    raise SystemExit(1)
 demo = Document("/tmp/template-fill-demo.docx")
 check("demo: 3 tables", len(demo.tables) == 3, f"got {len(demo.tables)}")
 header, rates, prov = demo.tables[0], demo.tables[1], demo.tables[2]
@@ -113,6 +126,10 @@ check("all parts except document.xml byte-identical", len(identical) == len(shel
 check("document.xml differs (it was filled)", demo_parts["word/document.xml"] != shell_parts["word/document.xml"])
 
 # --- the 6-document case ----------------------------------------------------
+if not Path("/tmp/template-fill-six.docx").exists():
+    check("6-doc .docx file exists", False, "run node scripts/verify_template_fill.cjs first")
+    print(f"\n{passed} passed, {failed} failed")
+    raise SystemExit(1)
 six = Document("/tmp/template-fill-six.docx")
 check("6-doc: 4 tables (3 shell + 1 clone)", len(six.tables) == 4, f"got {len(six.tables)}")
 check("6-doc: cloned provisions table is 78x4", len(six.tables[3].rows) == 78 and len(six.tables[3].rows[0].cells) == 4)
@@ -127,6 +144,11 @@ check("6-doc: D6 adoption date in the cloned table",
 # regenerate it so the comparison always uses the current demo.
 r = subprocess.run(["npx", "tsx", "scripts/gen-old-demo.mts"], cwd=ROOT, capture_output=True, text=True)
 check("old demo regenerates", r.returncode == 0 and Path("/tmp/old-demo.docx").exists(), r.stderr[-300:])
+if not Path("/tmp/old-demo.docx").exists():
+    # The "old demo regenerates" check above already failed; the
+    # old-vs-new comparison cannot run without the file.
+    print(f"\n{passed} passed, {failed} failed")
+    raise SystemExit(1)
 old = Document("/tmp/old-demo.docx")
 check("old demo: 3 tables", len(old.tables) == 3, f"got {len(old.tables)}")
 

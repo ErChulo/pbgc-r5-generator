@@ -504,6 +504,9 @@ Two user-reported Review-step problems, fixed in v0.4.9:
   header is complete). Decision logic lives in `review.ts`
   (`bulkApproveAll` / `bulkApproveFound`) with tests; the HTML mirrors
   it in `bulkApprove()`.
+
+  Note (v0.9.0 and later): for the final document, an N/A also needs
+  a documented basis. See Defect 4 below.
 - **Header gate bug.** The user entered the case number as the GUI
   asked and still could not go to the next step. Root cause, verified
   in the code (not patched over): the header form inputs (`[data-meta]`
@@ -746,7 +749,10 @@ unless noted).
 **P1 — consistent with the code (not all line-checked):**
 - N/A can be assigned without affirmative evidence in some rules
   (scraper infers N/A from absence in places); distinguish
-  "not found" from "not applicable".
+  "not found" from "not applicable". (Re-check: the scraper now
+  records `naBasis` on the explicit and document-search paths, and
+  reconciliation downgrades a bare claim. Confirm this item is
+  still open, or close it.)
 - A new full JSON import replaces existing case data and review
   state; no source registry or conflict-aware merge.
 - Amendments are not reconciled across effective dates; document
@@ -1280,3 +1286,185 @@ drift in the frozen `apps/r5-gui` reference files and
 `package-lock.json` / `packages/module-1-r5/package.json` vs the
 remote v0.10.0 blobs (NOT part of this release, NOT in the push list —
 needs a separate decision). No production readiness declared.
+
+**RC recovery — BUILT 2026-11-29 (v0.11.4-rc.1):**
+Four investigations (D1–D4) plus clean-clone gaps (R1–R3) against
+v0.11.3; all repaired, each with a regression test written before
+the fix.
+- **D1 — final gate checks the document grid.** `finalBlockers`
+  (TS + HTML mirror) now loops the document grid from
+  `documentColumns`, never the stored answers array: an absent
+  position blocks with "No answer for this document — needs review.";
+  an answer past the last column blocks as "No such document column
+  (Dn)"; an empty field blocks every column. `remainingPairs` /
+  `bulkApproveSafe` are grid-driven the same way. Strict validators
+  reject a provision array whose length ≠ document columns (field +
+  both counts named). A legacy single answer is placed by citation
+  (TS adopts the HTML v0.11.2 rule); a long array is never truncated.
+  Flex import pads with "flex import: no answer for this document";
+  a partial merge reports still-missing coverage. The explicit-review
+  policy for ordinary missing answers is unchanged (pinned by T8).
+- **D3 — conditional removals read ambiguous, never N/A.**
+  Whole-sentence inspection; exception / population / limit
+  constructions (never lone words) make a removal sentence ambiguous
+  with the sentence + explanation, no naBasis minted; present-beats-
+  absence preserved; unconditional absence stays N/A with an explicit
+  basis. The same tail inspection applies to all 17 rule.na tests.
+  New fixtures f27–f29 (ambiguous), f30 (unconditional N/A guard),
+  f31 (control: "for any Participant" stays N/A). The actuarial
+  harness now asserts status equality for non-present expectations,
+  so a wrong status fails instead of passing.
+- **D4 — rates detection.** `dataHasRates` now uses
+  `rateProvenanceEntries(...).length > 0`: an absent key, null, or []
+  means no rates; a single entry counts. SPARR branches unchanged.
+  A rate-less document now publishes final.
+- **R1 — vendored compromise.** `vendor/compromise-14.14.4.js`
+  (SHA-256
+  `104c3a47e772d3d40b672f7935114b1b71fbce7a0a4a90cb76e29b164e49ba2a`,
+  351,120 bytes) via a vitest alias; scrape + pipeline tests pass
+  with `node_modules/compromise` absent (184/184 in a clean copy).
+- **R2 — shared vendor-binary loader.** One helper per language (TS
+  `src/vendorBinaries.ts`, CJS `scripts/vendorBinaries.cjs`, Python
+  `scripts/vendor_binaries.py`), binary → Base64 → SHA-256; all six
+  consumers converted (shell
+  `415a895bba675ef0b8052d82c24c7bdf7e5450aa34b7ffe85d71c6e736c47fee`,
+  rates
+  `cd57425a24a4ee57b9c86d6c600e3b32c7b3953835964c2d522a5c598082ce20`).
+- **R3 — outside files are optional.** `R5_AMB_REPO` (contribution
+  protocol cross-check) and `R5_PLAN_DOCS` (sample-plan PDFs) skip
+  with a printed SKIP line naming the variable and path when
+  unset/absent, and hard-fail when set-but-missing;
+  `extract.test.ts` shell tests now read the in-repo vendored shell.
+- **D2 — N/A wording (docs only).** README, OFFICE_CHECKLIST, and
+  in-app Help now state the N/A rules as the code runs them (E1–E12,
+  E14, E15): a basis is a quoted sentence or a full-document search;
+  a quoted sentence needs no read-in-full tick; a search counts only
+  for a full plan document with the tick; no approval clears an N/A
+  with no basis; a rejected N/A blocks final. No policy change.
+  CONTRIBUTION.md left as-is (E13 not applied — see the unrelated
+  finding below).
+- **TypeScript.** The production check is clean: the one production
+  error (`review.ts:508`, widened to `DocumentColumn | null`) is
+  fixed, plus three strict-null errors the new D1 code introduced in
+  `types.ts` (`placed.audit` pushes go through a local array). New
+  `packages/module-1-r5/tsconfig.prod.json`;
+  `scripts/verify_all.sh` runs the production-only check.
+- **Version bump to v0.11.4-rc.1** (`R5_PRODUCT_VERSION`, test/harness
+  pins, "What's new — v0.11.4-rc.1" body, footer/header labels; the
+  build-script `--version` regexes accept an optional `-rc.N`).
+  Schema stays v1.6.1.
+- **New harnesses** `scripts/verify_all.sh` (the §7 R5 RELEASE
+  VERIFICATION block) and `scripts/verify_gate_parity.cjs` +
+  `scripts/gate_parity_ts.ts` (TS/HTML final-gate parity on the
+  T6/T7/T9 fixtures): 7/7.
+- **Two justified expectation changes** (recorded in
+  `docs/AUDIT_v0.11.4.md`): `review.validation.test.ts`
+  bulkApproveSafe skipped list (array-driven → full grid);
+  `scrape.test.ts` cap sentence ("no lump sum in excess of $5,000")
+  now ambiguous per the D3 spec.
+Verified: 639 tests pass (613 at v0.11.3 + 26 new); actuarial 104/104
+(31 fixtures), precision/recall 1.000, dates 67/67, citation text
+104/104, 0 abstentions; E2E 461/461, E2E docx 300/300; legacy import
+27/27; review mirror 120/120; gate parity 7/7; PDF pages 85/85;
+reconciliation 77/77; template fill 35/35 + 46/46 docx; missing items
+60/60 + 15/15 docx; rates 37/37; contribution 65/65; placement counts
+59/177/354/708 with 0 failures, 2,157 docx checks; placement blocks
+9/9 + 1,432/1,432; a11y 10/10; clean-clone verification: fresh copy
+(no node_modules), `npm ci` exit 0 (352 packages), `npm test` 639/639,
+`bash scripts/verify_all.sh` RC PASS; scrape + pipeline tests 184/184
+with `node_modules/compromise` absent. Build byte-identical on two
+clean-copy rebuilds (SHA-256
+`fc047fe180352313561d23de20f09cecbdad814c9301603a571f0f02164d7fce`,
+1,341,232 bytes, 0 fetch, v0.11.4-rc.1). Release classification: OFFICE
+ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION
+REQUIRED. Still open: office test (Edge file://, DOCX in Word, final
+gate on a real case, office timings); merge registry; 4042
+authorization date / UNGB as R5-side inputs — no R5 JSON field exists,
+design decision for Herick (do NOT add fields). No production
+readiness declared.
+
+**RC follow-up — BUILT 2026-11-29 (v0.11.4-rc.2), GATE
+INCOMPLETE:** D3b (scraper now reads the text before the removal
+verb; fixtures f32–f37) + H1 (.docx checks skip cleanly on a
+skipped harness, fail on a missing input file). Version bump to
+v0.11.4-rc.2 (`R5_PRODUCT_VERSION`, test/harness pins, "What's
+new — v0.11.4-rc.2" body, footer/header labels). Build
+byte-identical on two clean-copy rebuilds (SHA-256
+`d4590d19ffc181f7669c658b98bbb21a727ff1f16ac3315586e9ea3d1cdaba3c`,
+1,344,718 bytes, 0 fetch, v0.11.4-rc.2); the shipped SHA matches
+both builds and differs from the accidental in-repo intermediate
+SHA `20e432ee…` (see `docs/AUDIT_v0.11.4-rc.2.md`). Verified on
+the final build: 639 unit tests, actuarial 106/106 (37 fixtures),
+precision/recall 1.000, dates 79/79, citation 106/106. NOT
+verified: the fresh-clone gate (`npm test` + `verify_all.sh` in
+`/tmp/r5-clone`) and the final in-repo `verify_all.sh` run did
+NOT run — the runtime raised an execution-risk check and ordered
+the work to stop and ask the user first. `npm ci` in the clone
+passed (exit 0, 352 packages). RC decision: FAIL against the
+rc.1 §11 acceptance conditions (gate blocked, not a failed
+defect). Do NOT push until the user clears the gate and the two
+runs pass. Performance timings were not re-run (no generation-path
+change); `docs/PERFORMANCE_v0.11.4.md` is unchanged.
+
+**RC follow-up — BUILT 2026-11-29 (v0.11.4-rc.3), GATE
+INCOMPLETE:** D3c (a removal sentence is an explicit N/A only
+when the whole sentence matches one of three plain forms;
+fixtures f38–f42). Version bump to v0.11.4-rc.3
+(`R5_PRODUCT_VERSION`, test/harness pins, "What's new —
+v0.11.4-rc.3" body, footer/header labels). Build
+byte-identical on two clean-copy rebuilds (SHA-256
+`09e72fae0dec6a63024eac330007b4a216195a8b87a41bf020d1e39cacc3b3ec`,
+1,351,469 bytes, 0 fetch, v0.11.4-rc.3); the shipped SHA matches
+both builds. The first full-copy build attempt failed on a full
+/tmp (512 MB tmpfs; `/tmp/r5-clone` 360 MB untouched) and
+truncated only the /tmp copy's HTML — the in-repo file was never
+at risk; both shipped builds ran from minimal clean copies
+holding exactly the files the build script reads (see
+`docs/AUDIT_v0.11.4-rc.3.md`). Verified on the final build:
+645 unit tests, actuarial 106/106 (42 fixtures),
+precision/recall 1.000, dates 89/89, citation 106/106; gate
+parity 7/7, review mirror 120/120, rates round-trip 37/37.
+NOT verified: the fresh-clone gate and the full verify_all.sh
+run did NOT run — the verification worker runs the gate after
+this fix lands. Do NOT push until the gate passes. Performance
+timings were not re-run (scraper-only change);
+`docs/PERFORMANCE_v0.11.4.md` is unchanged. Boundary recorded
+(not expanded): in the `rule.na` path the whitelist applies
+only when the field has removal phrases in `EXPLICIT_REMOVAL`
+(see `docs/AUDIT_v0.11.4-rc.3.md`).
+
+**Unrelated findings recorded during the v0.11.4 recovery (not part
+of it, not fixed here):**
+- **contribution.js N/A-basis gap (D2 E13 not applied).**
+  `contribution.js:509-513` (`reviewStateForPair`) and `:1209-1216`
+  (N/A finding) map every unrejected N/A to `reviewed` / `fact`
+  with no basis check, so an unsupported N/A — which blocks final —
+  contributes as a clean fact with no issue. `docs/CONTRIBUTION.md`
+  was left as-is; the E13 wording fix would misstate the code. Owner
+  decision needed: either the contribution mapping gains a basis
+  check, or the doc records the divergence.
+- **React dev app has no final gate (D1 F7, out of scope).**
+  `apps/r5-gui` is a frozen dev reference with no final gate and is
+  not the office deliverable; it was not touched.
+- **468 test-only TypeScript errors (separate item).** Full
+  `tsc --noEmit` reports 468 errors, all test-only, across 13 test
+  files (452 across 12 files at the v0.11.3 investigation; the
+  v0.11.4 recovery added 16 — flexImport T4/T5 +14, the new
+  finalGateCompleteness file +2). Production files are clean (see
+  `tsconfig.prod.json`). By file: contribution.test.ts 215,
+  templateFill.test.ts 93, flexImport.test.ts 81, ratesCalc.test.ts
+  47, missingPrompt.test.ts 9, ordering.test.ts 5,
+  review.validation.test.ts 4, extract.test.ts 4,
+  dates.validation.test.ts 4, r5.test.ts 2,
+  finalGateCompleteness.test.ts 2, scrape.test.ts 1,
+  pipeline.test.ts 1. Dominant codes: TS2554 171, TS7006 160,
+  TS18047 90, TS7016 13, TS2345 9, TS18046 6, TS18048 4, TS7053 3,
+  TS2532 3, TS7031 2, TS2533 2, TS2353 2, TS2352 1, TS2339 1,
+  TS18049 1. Root causes: missing `.d.ts` for plain-JS modules
+  (`contribution.js`, `templateFill.js`, `pipeline.js`,
+  `ordering.js`, `scrape.js` — TS7016 13×, driving the implicit-any
+  TS7006 and arity TS2554 errors); unchecked nullables in tests
+  (TS18047/TS18046/TS18048); `tsc` is not part of `npm test`. Fix
+  direction: add the five missing `.d.ts` files, then fix the
+  remaining errors file by file. Not fixed in this round; the
+  production-only check (`tsconfig.prod.json`) is clean.

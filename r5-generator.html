@@ -110,7 +110,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.11.3 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.11.4-rc.3 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -1703,9 +1703,166 @@ var EXPLICIT_REMOVAL = [
   { field: 'supplementalDuration', phrases: ['supplemental benefit'] },
   { field: 'shortServiceFactor', phrases: ['short service factor'] },
 ];
+// D3b: the removal verb in a lower-cased sentence, for the rule.na
+// path, which knows no match span. Returns the text before the
+// earliest removal marker, or '' when the sentence carries none.
+var REMOVAL_VERB = /\b(provides?\s+no|does\s+not\s+provide|do\s+not\s+provide|shall\s+not\s+provide|will\s+not\s+provide|does\s+not\s+offer|provides?\s+not|is\s+not\s+provided|are\s+not\s+provided|not\s+provided|is\s+not\s+a|are\s+not|no\s+cash\s+balance|no\s+supplemental\s+benefit|no\s+mandatory|no\s+contributions\s+are\s+required)\b/;
+function removalHead(low) {
+  var m = String(low || '').match(REMOVAL_VERB);
+  return m ? String(low).slice(0, m.index) : '';
+}
+// Conditional-denial constructions (D3, v0.11.4): a removal sentence is
+// only an unconditional absence when the rest of the sentence carries no
+// exception, population scope, or cap. Constructions, never lone words:
+// a marker word plus the grammatical material that gives it scope.
+// `tail` is the text after the matched benefit phrase (the whole
+// sentence when no span is known); `low` is the full lower-cased
+// sentence; `head` is the text before the removal verb ('' when no
+// span is known). Returns {kind, detail} or null.
+// D3b (v0.11.4): the text BEFORE the removal verb is read too. An
+// exception or a population limit placed before the verb ("Except as
+// provided in Section 7.3, the Plan does not provide ...") makes the
+// denial conditional, never an unconditional N/A. A leading
+// effective-date clause ("Effective January 1, 2010,") is stripped
+// first: a date prefix is not an exception. After the phrase,
+// "however" / "but" after a comma or semicolon also marks a
+// conditional denial ("...; however, benefits of $5,000 or less
+// are paid as a single sum"). D3b firings carry d3b: true so the
+// assembly uses the fixed D3b note.
+function conditionalDenial(low, tail, head) {
+  var t = String(tail || '');
+  var h = String(head || '');
+  // D3b head check: exception / population / date-scope triggers
+  // before the removal verb. Whole words and phrases only.
+  var hClean = h.replace(/^\s*effective\s+(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},?\s+\d{4}\s*,?\s*/i, '');
+  var hm = hClean.match(/\b(on or after|provided that|subject to|other than|notwithstanding|prior to|for participants?|for employees?|except|unless|if|only|hired|employed|who|before|after)\b([\s\S]*)$/i);
+  if (hm) {
+    var trig = String(hm[1] || '').toLowerCase();
+    var hKind = /for participants?|for employees?|hired|employed|who/.test(trig) ? 'population' : 'exception';
+    return { kind: hKind, detail: hm[0].trim(), d3b: true };
+  }
+  // D3b tail check: "however" / "but" only after a comma or semicolon.
+  var hb = t.match(/(?:,|;)\s*(however|but)\b([\s\S]*)$/);
+  if (hb) {
+    return { kind: 'exception', detail: t.slice(hb.index).trim().replace(/^[;,]\s*/, ''), d3b: true };
+  }
+  // Exception: except / other than / unless / provided that / subject
+  // to, with grant material after it — a dollar amount, a named
+  // provision, a section reference, or an age/service/date threshold.
+  // A bare cross-reference ("except as provided in Section 9") is
+  // still conditional: the reviewer must read it, never a guessed N/A.
+  var exc = t.match(/\b(except|other than|unless|provided that|subject to)\b([\s\S]*)$/);
+  if (exc && String(exc[2] || '').trim() !== '') {
+    return { kind: 'exception', detail: exc[0].trim() };
+  }
+  // Population restriction: `for` + participant noun + a restrictive
+  // clause — `who`/`that` + a condition, or a hiring/retirement
+  // threshold. Universal ("for any Participant", "for all
+  // Participants") has no restrictive clause and never fires.
+  var pop = String(low || '').match(/\bfor\s+(?:any\s+|all\s+)?(participants?|employees?|members?)\s+(who|that|hired|employed|retir\w+)\b([\s\S]*)$/);
+  if (pop) {
+    var rest = pop[3] || '';
+    if (/hired|employed|retir\w+|attain\w+|\bage\b|years?|on or after|on or before|before|after|with fewer|with less|\d{4}/i.test(rest)) {
+      return { kind: 'population', detail: pop[0].trim() };
+    }
+  }
+  // Limit (cap): the existing list, plus "not to exceed", "up to",
+  // "capped at" — read to the end of the sentence, not a 40-char
+  // window. A cap is not a removal. "above" fires only with a
+  // threshold after it ("above $5,000", "above age 65") — "as
+  // described above" is a cross-reference, not a cap.
+  var lim = t.match(/\b(in excess of|greater than|exceeding|more than|not to exceed|up to|capped at)\b([\s\S]*)$/);
+  if (lim) return { kind: 'limit', detail: lim[0].trim() };
+  var above = t.match(/\babove\s+(\$|age\s+\d|\d)([\s\S]*)$/);
+  if (above) return { kind: 'limit', detail: above[0].trim() };
+  return null;
+}
+// D3c (v0.11.4-rc.3): the unconditional-removal whitelist. The D3/D3b
+// exception guard is a word list; sentences with exception words not
+// on the list still read as an explicit N/A — "Save as provided in
+// Section 6.4, the Plan does not provide a disability benefit",
+// "With the exception of mandatory cash-outs, the Plan provides no
+// lump sum option", "The Plan provides no early retirement benefit
+// to Participants covered by a collective bargaining agreement".
+// An explicit N/A is recorded ONLY when the WHOLE sentence matches
+// one of these three forms, for the provision phrase named:
+//   [Effective <date>,] The|This Plan does not|shall not|will not
+//     provide [for] [a|an|any] <phrase> [option|election|distribution|
+//     form] [under the|this Plan]
+//   [Effective <date>,] The|This Plan provides no <phrase>
+//     [option|election|distribution|form]
+//   No <phrase> [option|election|distribution|form] is|shall be
+//     provided [under the|this Plan]
+// Permitted besides the forms: leading and trailing whitespace, a
+// section-number prefix, the final period — and a universal tail
+// ("for any Participant", "for all Participants"), which restricts
+// nothing: the D3 population rule already treats universal scope as
+// no restriction, so the whitelist must accept f31. The phrase may
+// end in a plural ("Supplemental Benefits"). Nothing else: any other
+// head, tail, or mid-sentence material fails the whitelist and the
+// sentence reads ambiguous, never N/A. The word list (D3/D3b) stays
+// as a second check, and the whitelist is tested FIRST, so it must
+// not decline a sentence the whitelist accepts.
+var WHITELIST_MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december';
+function removalWhitelist(low, phrase) {
+  var esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?';
+  // Optional head: a section-number prefix, then an effective-date
+  // clause (the same month-name form D3b strips).
+  var head = '(?:\\s*(?:section\\s+)?\\d+(?:\\.\\d+)*\\s+)?(?:effective\\s+(?:' + WHITELIST_MONTHS + ')\\s+\\d{1,2},?\\s+\\d{4},?\\s*)?';
+  // Optional tail: "under the|this Plan", then a universal scope.
+  var tail = '(?:\\s+under\\s+(?:the|this)\\s+plan)?(?:\\s+for\\s+(?:any|all)\\s+(?:participants?|employees?|members?))?\\s*\\.?\\s*';
+  var word = '(?:\\s+(?:option|election|distribution|form))?';
+  var forms = [
+    head + '(?:the|this)\\s+plan\\s+(?:does\\s+not|shall\\s+not|will\\s+not)\\s+provide(?:\\s+for)?(?:\\s+(?:a|an|any))?\\s+' + esc + word + tail,
+    head + '(?:the|this)\\s+plan\\s+provides?\\s+no\\s+' + esc + word + tail,
+    head + 'no\\s+' + esc + word + '\\s+(?:is|shall\\s+be)\\s+provided' + tail,
+  ];
+  for (var i = 0; i < forms.length; i++) {
+    if (new RegExp('^\\s*' + forms[i] + '$').test(String(low || ''))) return true;
+  }
+  return false;
+}
+// The field whose longest phrase the sentence whitelists, or null.
+function removalWhitelistField(low) {
+  var best = null;
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    entry.phrases.forEach(function (phrase) {
+      if (removalWhitelist(low, phrase) && (!best || phrase.length > best.phrase.length)) best = { field: entry.field, phrase: phrase };
+    });
+  });
+  return best ? best.field : null;
+}
+// True when any of the field's phrases whitelists the sentence.
+function removalWhitelistForField(low, field) {
+  var ok = false;
+  EXPLICIT_REMOVAL.forEach(function (entry) {
+    if (entry.field !== field) return;
+    entry.phrases.forEach(function (phrase) { if (removalWhitelist(low, phrase)) ok = true; });
+  });
+  return ok;
+}
+// The removal verbs the pre-pass reads. The three whitelist forms use
+// does/shall/will not provide, provides no, and no ... is provided;
+// "does not offer" and "provides not" are removal verbs too, and a
+// sentence using them matches no whitelist form.
+var REMOVAL_VERB_FAMILY = /\b(provides?\s+no|does\s+not\s+provide|do\s+not\s+provide|shall\s+not\s+provide|will\s+not\s+provide|does\s+not\s+offer|provides?\s+not)\b|\bno\b[^.]{0,60}?\b(?:is|shall\s+be)\s+provided\b/;
+function removalVerbPresent(low) { return REMOVAL_VERB_FAMILY.test(String(low || '')); }
+// D3c: classify a whitelist failure for the audit line — a population
+// limit names the people it covers; anything else is an exception.
+function whitelistFailureKind(low) {
+  return /\b(participants?|employees?|members?|covered by|collective bargaining|hired|employed)\b/i.test(String(low || '')) ? 'population' : 'exception';
+}
 function explicitRemovalField(sent) {
   var low = String(sent.lower || '');
+  // D3c: the whitelist runs FIRST. A sentence that matches one of the
+  // three unconditional forms for a phrase records an explicit N/A
+  // for that phrase's field, whatever the word list says — the word
+  // list is a second check and must not decline a whitelisted
+  // sentence. Longest phrase wins, as in the main loop below.
+  var white = removalWhitelistField(low);
+  if (white) return white;
   var best = null; // {field, phrase, index}
+  var bestCond = null; // {field, phrase, index, conditional}
   EXPLICIT_REMOVAL.forEach(function (entry) {
     entry.phrases.forEach(function (phrase) {
       var esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1720,14 +1877,33 @@ function explicitRemovalField(sent) {
         // pension" GRANTS the provision — an exception clause between
         // the removal language and the phrase is not a removal.
         if (/\bexcept\b|\bother than\b|\bunless\b/i.test(m[0])) return;
-        // A limit is not a removal: "no lump sum in excess of $5,000".
-        var after = low.slice(m.index + m[0].length, m.index + m[0].length + 40);
-        if (/in excess of|greater than|exceeding|more than|above/i.test(after)) return;
+        // D3: read the rest of the sentence. An exception, a
+        // population scope, or a cap after the phrase means the denial
+        // is conditional, never an unconditional N/A. D3b: read the
+        // text before the removal verb too.
+        var tail = low.slice(m.index + m[0].length);
+        var head = low.slice(0, m.index);
+        var cond = conditionalDenial(low, tail, head);
+        if (cond) {
+          if (!bestCond || phrase.length > bestCond.phrase.length) bestCond = { field: entry.field, phrase: phrase, index: m.index, conditional: cond };
+          return;
+        }
         if (!best || phrase.length > best.phrase.length) best = { field: entry.field, phrase: phrase, index: m.index };
       });
     });
   });
-  return best ? best.field : null;
+  // The longest match wins; a conditional longest match yields
+  // ambiguous for its field and never promotes a shorter unconditional
+  // match for another field to N/A on the same sentence.
+  if (bestCond && (!best || bestCond.phrase.length >= best.phrase.length)) return { field: bestCond.field, conditional: bestCond.conditional };
+  // D3c: the word list alone no longer promotes a removal sentence to
+  // N/A. A match the word list calls unconditional is an explicit N/A
+  // only when the whole sentence matches a whitelist form for that
+  // phrase — the whitelist pass above already tested every phrase,
+  // so reaching here means it failed — otherwise the sentence is a
+  // conditional removal: ambiguous, with the fixed D3c note (d3b).
+  if (best) return { field: best.field, conditional: { kind: whitelistFailureKind(low), detail: sent.text, d3b: true } };
+  return null;
 }
 
 var RULES = [
@@ -3708,6 +3884,11 @@ function scrapePlanText(text, opts) {
   // assembly below). Any rule may decline this way; only the
   // eligibility rule does so today (v0.11.0, requirement 4).
   var naHits = {}; // field -> {sentence, basis, auditText} (explicit "no such provision" sentence, or a document-search N/A)
+  var conditionalRemoval = {}; // field -> {sentence, conditional, auditText}:
+  // a removal sentence whose denial is conditional (exception,
+  // population scope, or cap) — ambiguous at assembly, never N/A, and
+  // never a minted naBasis. A present value from another sentence
+  // still wins (see the assembly below).
   // Explicit-removal pre-pass (E02): a sentence that states the plan
   // provides no such provision records an explicit N/A for exactly
   // the provision its longest phrase names — before any rule runs,
@@ -3715,8 +3896,18 @@ function scrapePlanText(text, opts) {
   // it with a weaker reading. A present value in the same document
   // still wins at assembly (candidates beat naHits).
   sentences.forEach(function (sent) {
-    var removedField = explicitRemovalField(sent);
-    if (!removedField || naHits[removedField]) return;
+    var removed = explicitRemovalField(sent);
+    if (!removed) return;
+    var removedField = typeof removed === 'string' ? removed : removed.field;
+    if (removed && typeof removed === 'object' && removed.conditional) {
+      if (!conditionalRemoval[removedField]) conditionalRemoval[removedField] = {
+        sentence: sent,
+        conditional: removed.conditional,
+        auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+      };
+      return;
+    }
+    if (naHits[removedField]) return;
     naHits[removedField] = {
       sentence: sent,
       basis: { kind: 'explicit', text: sent.text, section: sent.section || null, documentTypeEstablished: true },
@@ -3740,6 +3931,38 @@ function scrapePlanText(text, opts) {
         return;
       }
       if (r.value === 'N/A' && rule.na) {
+        // D3: the same tail inspection as the explicit-removal
+        // pre-pass — a conditional denial is ambiguous, never N/A.
+        // No match span is known here, so the whole sentence is read.
+        // D3b: the head (text before the removal verb) is read too.
+        var cond = conditionalDenial(sent.lower || '', sent.lower || '', removalHead(sent.lower || ''));
+        if (cond) {
+          if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
+            sentence: sent,
+            conditional: cond,
+            auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+          };
+          return;
+        }
+        // D3c: a removal sentence is an explicit N/A ONLY when the
+        // whole sentence matches one of the whitelist forms. The
+        // whitelist is parameterised by the field's removal phrases
+        // (EXPLICIT_REMOVAL); a field with no phrases there (cash
+        // balance, mandatory EEC, top-heavy details) keeps its
+        // field-specific N/A reading — its N/A sentences are
+        // definitional negations ("is not a Cash Balance Plan", "no
+        // contributions are required"), not removal sentences — and
+        // a sentence with no removal verb at all is not a removal
+        // sentence either: the rule's own reading stands. The word
+        // list above stays as the second check.
+        if (removalVerbPresent(sent.lower || '') && !removalWhitelistForField(sent.lower || '', rule.field)) {
+          if (!conditionalRemoval[rule.field]) conditionalRemoval[rule.field] = {
+            sentence: sent,
+            conditional: { kind: whitelistFailureKind(sent.lower || ''), detail: sent.text, d3b: true },
+            auditText: docCode + (sent.section ? ' §' + sent.section : '') + ' s' + (sent.index + 1) + ': ' + sent.text,
+          };
+          return;
+        }
         // An explicit "no such provision" sentence IS affirmative
         // evidence — but only when the sentence is kept. The basis is
         // the sentence itself (text + section), recorded on naBasis so
@@ -4134,6 +4357,27 @@ function scrapePlanText(text, opts) {
           note: dec.reason + ' — no value picked; review the sentence.',
           audit: [code(dec.sentence) + ': ' + dec.reason],
           sourceText: dec.sentence.text, operativeText: dec.sentence.text, normalized: null };
+        return;
+      }
+      var condRem = conditionalRemoval[field];
+      if (condRem) {
+        // D3: a conditional denial (exception, population scope, or
+        // cap) is ambiguous, never N/A — no naBasis is minted, so the
+        // pipeline cannot treat it as evidenced absence. A decline
+        // still outranks it (checked above); a present value still
+        // outranks it (cands.length > 0 skips this branch).
+        var condPg = condRem.sentence.page;
+        if ((condPg === null || condPg === undefined) && condRem.sentence.section) condPg = sectionPage(condRem.sentence.section);
+        provisions[field] = { status: 'ambiguous', value: null,
+          citation: { document: docName, page: (condPg === undefined || condPg === null) ? null : condPg,
+            section: condRem.sentence.section, text: condRem.sentence.text,
+            imageViewerDocumentNumber: opts.imageViewerDocumentNumber || null,
+            effectiveDate: opts.effectiveDate || null },
+          note: (condRem.conditional && condRem.conditional.d3b)
+            ? 'removal language with an exception or a population limit — review the sentence.'
+            : 'Conditional removal (' + condRem.conditional.kind + '): ' + condRem.conditional.detail + ' — review the sentence; no N/A basis.',
+          audit: [code(condRem.sentence) + ': conditional removal — ' + condRem.conditional.kind],
+          sourceText: condRem.sentence.text, operativeText: condRem.sentence.text, normalized: null };
         return;
       }
       if (naHits[field]) {
@@ -5324,6 +5568,24 @@ function flexIsR5Json(d) {
     d.provisions && typeof d.provisions === 'object');
 }
 
+/* Pad every provision array to n answers (one per document column).
+   Padded positions are missing, never guessed; the audit text names
+   the flex import as the source, so the gap stays traceable
+   (v0.11.4, D1 F5). */
+function flexPadProvisions(data, n) {
+  if (!data || !data.provisions || typeof data.provisions !== 'object') return;
+  FLEX_PROVISION_FIELDS.forEach(function (f) {
+    var list = data.provisions[f];
+    if (!Array.isArray(list)) {
+      list = (list && typeof list === 'object') ? [list] : [];
+      data.provisions[f] = list;
+    }
+    while (list.length < n) {
+      list.push({ status: 'missing', value: null, citation: null, note: null, audit: ['flex import: no answer for this document'] });
+    }
+  });
+}
+
 function flexEmptySkeleton(sourceType, sourceLabel) {
   var provisions = {};
   FLEX_PROVISION_FIELDS.forEach(function (f) {
@@ -5380,6 +5642,13 @@ function importFlexJson(payload, opts) {
   }
   if (flexIsR5Json(payload)) {
     result.kind = 'r5';
+    /* D1 F5: an R5-shaped payload passed through is padded the same
+       way as a mapped payload — one answer per document column, never
+       a short array the gate cannot see. */
+    var r5Count = (opts.documentColumns && opts.documentColumns.length) ||
+      (Array.isArray(payload.documentColumns) ? payload.documentColumns.length : 0);
+    if (opts.documentColumns && opts.documentColumns.length) payload.documentColumns = opts.documentColumns;
+    if (r5Count > 1) flexPadProvisions(payload, r5Count);
     result.data = payload;
     result.mapped.push({ path: '(root)', target: '(R5 schema JSON)', value: 'passed through unchanged' });
     return result;
@@ -5591,6 +5860,13 @@ function importFlexJson(payload, opts) {
   if (!result.mapped.length && !result.unmapped.length) {
     result.errors.push('Nothing in this payload could be mapped to an R5 field.');
   }
+  /* D1 F5: the case has one answer per document column. When the
+     caller supplied the real columns, pad every field to that count —
+     a flex payload that names one value must not leave the other
+     columns unexamined. With no supplied columns the skeleton stays
+     1-column / 1-answer, as before. */
+  var flexDocCount = Array.isArray(data.documentColumns) ? data.documentColumns.length : 1;
+  if (flexDocCount > 1) flexPadProvisions(data, flexDocCount);
   result.data = data;
   return result;
 }
@@ -5666,6 +5942,23 @@ function validatePartialAnswer(ans, where) {
   return errs;
 }
 
+/* Consecutive 0-based document indexes as a short range list:
+   [3, 4] -> "D4-D5", [0, 2] -> "D1, D3". */
+function missingRangeText(indexes) {
+  var parts = [], start = null, prev = null;
+  function flush() {
+    if (start === null) return;
+    parts.push(start === prev ? 'D' + (start + 1) : 'D' + (start + 1) + '-D' + (prev + 1));
+  }
+  indexes.forEach(function (di) {
+    if (start === null) { start = di; prev = di; }
+    else if (di === prev + 1) { prev = di; }
+    else { flush(); start = di; prev = di; }
+  });
+  flush();
+  return parts.join(', ');
+}
+
 /* Merge a partial (missing-items) R5 payload into the data already
    loaded. Full-vs-partial distinction: a full payload replaces the data
    (loadData); a partial payload only FILLS slots that are still missing.
@@ -5691,7 +5984,7 @@ function validatePartialAnswer(ans, where) {
    Returns {ok, data, filled, ignored, errors, report}. On refusal
    (ok false) data is null and the loaded data is untouched. */
 function mergePartialR5Json(current, payload) {
-  var result = { ok: false, data: null, filled: [], ignored: [], verificationNeeded: [], errors: [], report: [], columnUpdates: [] };
+  var result = { ok: false, data: null, filled: [], ignored: [], verificationNeeded: [], errors: [], report: [], columnUpdates: [], coverage: [] };
   if (!current || typeof current !== 'object') { result.errors.push('No R5 data is loaded to merge into.'); return result; }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { result.errors.push('The partial payload is not an object.'); return result; }
   var curCols = Array.isArray(current.documentColumns) ? current.documentColumns : [];
@@ -5782,6 +6075,21 @@ function mergePartialR5Json(current, payload) {
   result.ignored = ignored;
   result.verificationNeeded = verificationNeeded;
   result.columnUpdates = columnUpdates;
+  /* D1 F6: report the positions still missing per field, so a
+     fragmentary partial cannot be mistaken for a complete one. Only
+     fields the payload listed are reported — a partial import fills,
+     it never promises the whole case. */
+  var coverage = [];
+  Object.keys(payload.provisions).forEach(function (field) {
+    if (FLEX_PROVISION_FIELDS.indexOf(field) < 0) return;
+    var list = data.provisions[field] || [];
+    var missingIdx = [];
+    for (var di = 0; di < docCount; di++) {
+      if (!list[di] || list[di].status === 'missing') missingIdx.push(di);
+    }
+    if (missingIdx.length) coverage.push({ field: field, missingDocIndexes: missingIdx });
+  });
+  result.coverage = coverage;
   var report = [];
   if (filled.length) {
     report.push('Partial import: filled ' + filled.length + ' missing slot(s): ' +
@@ -5789,6 +6097,9 @@ function mergePartialR5Json(current, payload) {
   } else {
     report.push('Partial import: nothing new to fill — every listed slot was already filled, or the payload found nothing.');
   }
+  coverage.forEach(function (c) {
+    report.push('Still missing after this import: ' + c.field + ' ' + missingRangeText(c.missingDocIndexes) + '.');
+  });
   if (verificationNeeded.length) {
     report.push('Citation verification required before final approval for ' + verificationNeeded.length + ' filled slot(s) (page unknown): ' +
       verificationNeeded.map(function (v) { return v.field + ' D' + (v.docIndex + 1); }).join(', ') + '.');
@@ -7497,7 +7808,7 @@ if (typeof globalThis !== 'undefined') {
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.11.3';
+var R5_PRODUCT_VERSION = '0.11.4-rc.3';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -11718,7 +12029,7 @@ var RATES_CALC_XLSX_B64 =
   "FAAAAAgAUI9UXaE7z04bAQAA3AMAABMAAAAAAAAAAAAAAKSBzh8AAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAkACQBJAgAA" +
   "GiEAAAAA";
 
-/* R5 Generator v0.11.3 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.11.4-rc.3 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -11848,10 +12159,13 @@ function itemNeedsReview(ans, dec){
 function remainingPairs(){
   if(!state.data) return ITEM_QUESTIONS.map(function(q){return q.field+":0";});
   var prov=provisions(), out=[];
+  /* D1 F1 (v0.11.4): the examined set is the document grid — a
+     position absent from the stored array still needs review. */
+  var docCount=(state.data.documentColumns||[]).length;
   ITEM_QUESTIONS.forEach(function(q){
     var arr=prov[q.field]||[];
-    if(!arr.length){ out.push(q.field+":0"); return; }
-    arr.forEach(function(a,i){ if(itemNeedsReview(a, state.decisions[q.field+":"+i])) out.push(q.field+":"+i); });
+    if(!docCount){ if(!arr.length){ out.push(q.field+":0"); return; } arr.forEach(function(a,i){ if(itemNeedsReview(a, state.decisions[q.field+":"+i])) out.push(q.field+":"+i); }); return; }
+    for(var i=0;i<docCount;i++){ if(itemNeedsReview(arr[i], state.decisions[q.field+":"+i])) out.push(q.field+":"+i); }
   });
   return out;
 }
@@ -12136,6 +12450,8 @@ function validateR5Json(d){
     var a=d.provisions[q.field];
     if(a===undefined||a===null||typeof a!=="object"){ e.push("provisions."+q.field+" (item "+q.n+"): missing."); return; }
     var list=Array.isArray(a)?a:[a];
+    /* D1 F2 (v0.11.4): an array must have exactly one answer per       document column. JSON Schema cannot express this       (cross-property), so it is enforced here in code — same       message as the TS validator. A legacy single-object entry       is exempt; it is placed by citation at load. */
+    if(Array.isArray(a)&&d.documentColumns&&list.length!==d.documentColumns.length){ e.push("provisions."+q.field+": must have one answer per document column ("+d.documentColumns.length+"), got "+list.length+"."); }
     if(!list.length){ e.push("provisions."+q.field+" (item "+q.n+"): must have at least one answer."); return; }
     list.forEach(function(ans,di){
       var where="provisions."+q.field+"[D"+(di+1)+"] (item "+q.n+")";
@@ -12564,13 +12880,20 @@ function finalBlockers(data, decisions, approvalSource, ratesRecord, termination
   if(!data.planMetadata||!data.planMetadata.caseNumber||!String(data.planMetadata.caseNumber).trim()) blockers.push({key:"header:caseNumber", reason:"Case number missing."});
   else if(!/^[0-9]{8}$/.test(String(data.planMetadata.caseNumber).trim())) blockers.push({key:"header:caseNumber", reason:"Case number must be 8 digits."});
   if(!data.coverPage||!data.coverPage.dopt) blockers.push({key:"header:dopt", reason:"DOPT missing."});
+  /* D1 F1 (v0.11.4): the examined set is the document grid, never
+     the stored answers array. A position absent from the array is
+     examined as an unanswered pair; an answer past the last column
+     is an excess position with no document to belong to. */
+  var docCount=(data.documentColumns||[]).length;
   ITEM_QUESTIONS.forEach(function(q){
     var answers=(data.provisions&&data.provisions[q.field])||[];
-    if(!answers.length){ blockers.push({key:q.field+":0", reason:"No answer for any document \u2014 needs review."}); return; }
-    answers.forEach(function(answer, docIndex){
-      var key=q.field+":"+docIndex, column=(data.documentColumns||[])[docIndex];
+    for(var docIndex=0;docIndex<docCount;docIndex++){
+      var key=q.field+":"+docIndex, answer=answers[docIndex], column=(data.documentColumns||[])[docIndex];
       if(!pairReadyForFinal(answer, decisions[key], approvalSource[key], column)) blockers.push({key:key, reason:pairBlockerReason(answer, decisions[key], approvalSource[key], column)});
-    });
+    }
+    for(var ex=docCount;ex<answers.length;ex++){
+      blockers.push({key:q.field+":"+ex, reason:"No such document column (D"+(ex+1)+") — remove this answer or add the document."});
+    }
   });
   (data.documentColumns||[]).forEach(function(column, docIndex){
     var dates=column.dates;
@@ -12627,6 +12950,13 @@ function checkRatesFreshness(data, record, terminationType){
   var changed=ratesInputsChanged(current, record.inputs);
   return {fresh:changed.length===0, changedInputs:changed, current:current, recorded:record.inputs};
 }
+/* Provenance entries as an array: [] for null / undefined, [entry]
+   for a single entry, the array as-is. Mirror of types.ts
+   rateProvenanceEntries. */
+function rateProvenanceEntries(prov){
+  if(prov===null||prov===undefined) return [];
+  return Array.isArray(prov)?prov:[prov];
+}
 function dataHasRates(data){
   var c=data.coverPage;
   if(!c) return false;
@@ -12638,15 +12968,18 @@ function dataHasRates(data){
      it has no recorded basis to check freshness against. Mirror of
      validate.ts dataHasRates. */
   if(data.planMetadata&&data.planMetadata.sparr!==null&&data.planMetadata.sparr!==undefined){
-    var prov=Array.isArray(c.rateProvenance)?c.rateProvenance:(c.rateProvenance?[c.rateProvenance]:[]);
-    for(var i=0;i<prov.length;i++){ if(prov[i]&&prov[i].function==="SPARR") return true; }
+    if(rateProvenanceEntries(c.rateProvenance).some(function(en){ return en&&en.function==="SPARR"; })) return true;
   }
+  /* D4 (v0.11.4): an absent rateProvenance key is no rate at all —
+     the old final disjunct (c.rateProvenance!==null) read undefined
+     as present. An empty array is no rate either. Mirror of
+     validate.ts dataHasRates. */
   return (c.pbgcLumpSumImmediateRate!==null&&c.pbgcLumpSumImmediateRate!==undefined)||
     (c.pbgcLumpSumDeferralRate!==null&&c.pbgcLumpSumDeferralRate!==undefined)||
     (c.pbgcAnnuityRate!==null&&c.pbgcAnnuityRate!==undefined)||
     (Array.isArray(c.pbgcLumpSumSegments)&&c.pbgcLumpSumSegments.length>0)||
     (Array.isArray(c.pbgcAnnuitySchedule)&&c.pbgcAnnuitySchedule.length>0)||
-    c.rateProvenance!==null;
+    rateProvenanceEntries(c.rateProvenance).length>0;
 }
 function invalidateStaleRates(data, record, terminationType){
   if(!dataHasRates(data)) return {data:data, stale:false, changedInputs:[]};
@@ -13041,7 +13374,7 @@ function reviewHtml(){
   out+='<h3>Review the 61 items</h3>';
   out+='<p class="small">Each item shows one row per document (D1, D2, D3\u2026). A value identical to the previous document renders as just the word \u201Csame\u201D in the Word document, with that document\u2019s own citation. If the scraper worded the same content differently in two documents, mark the later one \u201Csame\u201D by hand.</p>';
   out+='<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><button type="button" data-action="approve-all">Approve all</button> <button type="button" data-action="approve-found">Approve found only</button></div>'
-    +'<p class="small"><strong>Approve all</strong> approves only the items the scraper found with a complete citation. Missing, ambiguous, and unsupported items are skipped \u2014 they need your explicit review, one by one. <strong>Approve found only</strong> approves only the items the scraper found (present); ambiguous and missing items stay for individual review. N/A items need no decision. A bulk approval never clears a missing, ambiguous, or unsupported item for the final document \u2014 only your per-item Approve does that.</p>';
+    +'<p class="small"><strong>Approve all</strong> approves only the items the scraper found with a complete citation. Missing, ambiguous, and unsupported items are skipped \u2014 they need your explicit review, one by one. <strong>Approve found only</strong> approves only the items the scraper found (present); ambiguous and missing items stay for individual review. N/A items need no decision. A bulk approval never clears a missing, ambiguous, or unsupported item for the final document. Only your per-item Approve clears those items. An N/A with no basis is different. No approval clears it. Only a documented basis clears it.</p>';
   if(state.bulkApprovals.length){
     var b=state.bulkApprovals[state.bulkApprovals.length-1];
     out+='<p class="small" role="status">Bulk approval: '+(b.kind==="all"?"Approve all":"Approve found only")+' covered '+b.fields+' item(s) ('+b.pairs+' document column(s)). Recorded in the audit log.</p>';
@@ -13939,21 +14272,26 @@ function setHeaderSource(key, source){
 function bulkApprove(foundOnly){
   if(!state.data) return;
   var prov=provisions(), nFields=0, nPairs=0, skipped=[];
+  var docCount=(state.data.documentColumns||[]).length;
   ITEM_QUESTIONS.forEach(function(q){
     var arr=prov[q.field]||[], covered=false;
-    arr.forEach(function(ans,i){
-      var key=q.field+":"+i, col=state.data.documentColumns[i];
-      if(state.decisions[key]==="approved"||state.decisions[key]==="rejected") return; /* keep any recorded decision */
-      if(ans.status==="notApplicable") return; /* needs no decision */
-      if(foundOnly&&ans.status!=="present") { skipped.push({key:key, reason:ans.status==="missing"?"missing \u2014 needs explicit review":"ambiguous \u2014 needs explicit review"}); return; }
+    /* D1 F1 (v0.11.4): the examined set is the document grid — an
+       absent position is listed as skipped, so Review shows it as
+       needing explicit review. */
+    for(var i=0;i<docCount;i++){
+      var ans=arr[i], key=q.field+":"+i, col=state.data.documentColumns[i];
+      if(state.decisions[key]==="approved"||state.decisions[key]==="rejected") continue; /* keep any recorded decision */
+      if(!ans){ skipped.push({key:key, reason:"missing — no answer for this document"}); continue; }
+      if(ans.status==="notApplicable") continue; /* needs no decision */
+      if(foundOnly&&ans.status!=="present") { skipped.push({key:key, reason:ans.status==="missing"?"missing — needs explicit review":"ambiguous — needs explicit review"}); continue; }
       /* "Approve found only" approves every present pair (TS
          bulkApproveFound, unchanged); the final gate still blocks a
          present pair whose citation is incomplete, because a bulk
          approval never clears a materially unresolved pair. "Approve
          all" (safe) skips those pairs here, for explicit review. */
-      if(!foundOnly&&isMateriallyUnresolved(ans, col)){ skipped.push({key:key, reason:unresolvedReason(ans, col)}); return; }
+      if(!foundOnly&&isMateriallyUnresolved(ans, col)){ skipped.push({key:key, reason:unresolvedReason(ans, col)}); continue; }
       state.decisions[key]="approved"; state.approvalSource[key]="bulk"; nPairs++; covered=true;
-    });
+    }
     if(covered) nFields++;
   });
   state.bulkSkipped=skipped;
@@ -14167,7 +14505,7 @@ function showHelp(){
     +'<h3>Step-by-step guides</h3><ol>'
     +'<li><strong>Upload your first plan document.</strong> Step 1 \u2192 Choose documents. The app extracts the text from .docx/.pdf/.txt/.md files and classifies each one (type, effective date, phase-in) from its text and name. A scanned image-only PDF has no text layer \u2014 paste its text instead. Then Continue to Scrape.</li>'
     +'<li><strong>Run the deterministic scraper.</strong> Step 1 \u2192 upload a plan document (or paste its text), then Step 2 \u2192 Run deterministic scraper. It proposes one value per item per document, each with its own citation. Anything missing or ambiguous goes to you in Step 3.</li>'+'<li><strong>Use the scraper prompt with an LLM.</strong> Step 2 \u2192 Download scraper prompt. Give the prompt and the plan document to an LLM of your choice. It returns JSON only. Paste or upload that JSON in Step 2 and press Validate and import JSON. The LLM\u2019s JSON is a proposal \u2014 you review it in Step 3.</li>'+'<li><strong>Fill the items the scraper missed.</strong> Step 2 \u2192 Download missing-items prompt. It lists only the items the scraper did not find, grouped by document. Give it and the plan documents to an LLM; paste or upload the JSON it returns in Step 2 and press Validate and import JSON. The app fills only the missing slots \u2014 a value it already has is never overwritten, and an ambiguous item is never auto-filled \u2014 and you review the new values in Step 3.</li>'
-    +'<li><strong>Review the 61 items.</strong> Step 3 \u2192 for each item, check the value and its citation, then Approve, Edit, or Reject. N/A items count as done unless rejected. Generate stays locked until all 61 are approved or N/A.</li>'
+    +'<li><strong>Review the 61 items.</strong> Step 3 \u2192 for each item, check the value and its citation, then Approve, Edit, or Reject. N/A items count as done unless rejected. Generate stays locked until all 61 are approved or N/A. For the final document, an N/A also needs a documented basis. An N/A with no basis blocks final. A search N/A also needs the document confirmed read in full.</li>'
     +'<li><strong>Generate your first R5.</strong> Step 4 \u2192 Generate the .docx. Step 5 \u2192 Download it, open it in Word or LibreOffice, and check the header, the rates cells, and the provisions tables.</li>'
     +'<li><strong>Try the demo first.</strong> Press Try the demo (top right). It loads an invented Riverbend plan \u2014 no upload needed \u2014 and takes you straight to Review.</li>'
     +'<li><strong>Import an OCR-app JSON payload.</strong> Step 2 \u2192 pick the source document type (TWG Memo, Trusteeship Agreement, cms-screens, PIP, or Other), paste or upload the JSON, and press Validate and import JSON. Keys are matched to R5 fields by name \u2014 flat or nested, synonyms included. Keys that match nothing are listed in Review: map each one to a field or Ignore it; a mapping you apply is remembered for the next payload. Rates are accepted only with BCV add-in provenance (PPALSRATE / RATETIER / SPARR). If two sources disagree on a header field, neither value is kept \u2014 you choose in Review.</li>'
@@ -14188,7 +14526,7 @@ function showHelp(){
     +'<li>Check its content and layout.</li>'
     +'<li>Test the final-publication gate.</li>'
     +'<li>Record the results. See docs/OFFICE_CHECKLIST.md for the printable record sheet.</li></ol>'
-    +'<h3>Draft and Final</h3><p>A draft is a working document. Generate it any time the review and the header are done. The final gate never blocks a draft. A final is the document for the case file. The final gate must pass first: header complete, every pair reviewed, every citation complete, every document date confirmed, imported rates fresh. A missing or ambiguous item needs your explicit per-item approval to reach final. A citation defect still blocks final, even after approval. Any edit re-opens a final document to draft.</p>'
+    +'<h3>Draft and Final</h3><p>A draft is a working document. Generate it any time the review and the header are done. The final gate never blocks a draft. A final is the document for the case file. The final gate must pass first. The header must be complete. Every pair must be approved, except a supported N/A. A supported N/A needs no approval. An N/A needs a documented basis. A basis is a quoted sentence from the source. Or a full-document search with no provision found. A search counts only for a full plan document. And only when you confirm you read that document in full. An N/A with no basis blocks final. A rejected N/A blocks final. A missing or ambiguous item needs your explicit per-item approval to reach final. A citation defect still blocks final, even after approval. Every document date must be confirmed. Imported rates must be fresh. Any edit re-opens a final document to draft.</p>'
     +'<h3>No OCR</h3><p>This app cannot read text from a scanned image-only PDF. It has no text layer to read. Paste the text instead (Step 1). Or upload JSON from the office OCR app (Step 2). Or use the scraper prompt with Microsoft Copilot under the PBGC license. Copy and paste by hand. No API. Do not upload real PBGC documents to an unrestricted external LLM.</p>'
     +'<h3>If something goes wrong</h3><ul>'
     +'<li><strong>File opens as text, not as the app.</strong> Download the raw file again from GitHub. Confirm the name ends in .html. Double-click it in Windows 11.</li>'
@@ -14197,6 +14535,8 @@ function showHelp(){
     +'<li><strong>Generate is locked.</strong> The header is incomplete (plan name, case number, DOPT), or items are still pending. The locked message names what is missing.</li>'
     +'<li><strong>The .docx will not open.</strong> Check where the file was saved. On an iPhone use Share the .docx. A download from inside another app may not save anywhere at all.</li></ul>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
+    +'<h3>What\u2019s new \u2014 v0.11.4-rc.3</h3><p class="small">What v0.11.4-rc.3 fixed: a removal sentence is now an explicit N/A only when the whole sentence matches one of three plain forms — "The Plan does not provide a lump sum option.", "The Plan provides no lump sum option.", "No lump sum option is provided under the Plan." An effective-date clause at the start is not an exception, and "for any Participant" limits nothing. Every other removal sentence — an exception the word list does not know ("Save as provided in Section 6.4, ...", "With the exception of mandatory cash-outs, ...") or a population limit ("... to Participants covered by a collective bargaining agreement") — now reads ambiguous and goes to review, never N/A. Office Word and office browser checks are still office verification, not claimed here.</p>'
+    +'<h3>What\u2019s new \u2014 v0.11.4-rc.1</h3><p class="small">What v0.11.4-rc.1 fixed: the final gate now checks every provision in every document column — a missing answer in any column blocks final, and an answer past the last column blocks final too. A conditional removal sentence (an exception, a population limit, or a dollar cap) now reads ambiguous and goes to review, never N/A. A rates record now counts only when it has entries — an empty record no longer blocks final. The test and build checks now run from a clean copy with no outside files: the compromise library and the shell and rates files are vendored in the repo, and the sample-plan checks skip cleanly when the sample plans are not on the machine. The Help text and the checklist now state the N/A rules as the code runs them: an N/A needs a documented basis, a quoted sentence needs no read-in-full tick, and no approval clears an N/A with no basis. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.3</h3><p class="small">What v0.11.3 fixed: eight defects found in review. A stale rates import now clears the SPARR too, but only when a SPARR input changed (NOIT date, NOD date, or termination type) and only when the SPARR came from the calculator; a lone calculator SPARR is now freshness-checked by the final gate; and a re-import whose SPARR was refused no longer keeps the old SPARR. The scraper now reads the service kind a sentence names — a Vesting-Service or Credited-Service sentence is no longer read as an eligibility rule, disability years keep their kind, early-retirement lists keep every alternative and the OR, and word-form years such as thirty now read in section blocks. A document-level citation that fits two columns, or names no reviewed column, is now dropped with a blocking warning instead of being cited as verified evidence. The final gate now blocks on uncertain amendment materiality in the same way the app already did, and editing the header after final generation now re-opens the document to draft and clears the stale download. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.2</h3><p class="small">What v0.11.2 added: a citation that names a document by its short name ("Restated Plan Document") now finds the right column — the one whose full name starts with it — instead of landing on D1 or being dropped. An old single-answer JSON still imports, but its answer now goes to the column its citation names; a short name that fits two columns is never guessed, it stays on D1 and says so in the audit trail. The same fix covers the contribution export and the D-codes in the Word document. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.1</h3><p class="small">What v0.11.1 added: the .docx is now named &lt;case&gt;R5.docx, the closeout name — and the case number is checked: exactly 8 digits, leading zeros kept. A mistyped number is refused at import and blocks Generate and the final gate. Scanned PDFs still need OCR first — see the README. What v0.11.0 added: PDF citations now carry the verified page - a one-page PDF cites page 1 from the page tree, and a scan PDF cites no page until you verify it. Document types are now yours to correct in Review (10 types), and a minor amendment goes in a footnote, not a column - with your summary, or none. Eligibility now reads "1,000 hours" without the words "of service", and a sentence whose numbers disagree reads ambiguous, never missing and never a partial value. Re-running the scraper keeps the audit log, and the five-year historical filter now applies when BPD/DOPT are known. Office Word and office browser checks are still office verification, not claimed here.</p>'

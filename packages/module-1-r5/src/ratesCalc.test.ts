@@ -3,7 +3,6 @@
 // case data. The "Excel save" is simulated by injecting the cached values
 // Excel would write after running the ATPBGC add-in.
 import { describe, it, expect } from 'vitest';
-import * as fs from 'fs';
 import {
   RATES_CALC_XLSX_SHA256,
   dateToExcelSerial,
@@ -25,9 +24,11 @@ import { readZip } from './extract.js';
 import { DEMO_R5_JSON } from './demo';
 import { validateR5Json } from './validate';
 import { generateR5DocxBuffer } from './generate';
+import { loadRatesXlsx } from './vendorBinaries';
 
-const VENDOR = new URL('../../../vendor/pbgc-rates-r5-header-v1.1.2.xlsx', import.meta.url);
-const TEMPLATE = new Uint8Array(fs.readFileSync(VENDOR));
+// R2 (v0.11.4): the vendored workbook, via the shared loader — the
+// committed .b64 copy stands in when the binary is absent.
+const TEMPLATE = loadRatesXlsx();
 
 function sheetText(entries, path) {
   return new TextDecoder('utf-8').decode(entries[path]);

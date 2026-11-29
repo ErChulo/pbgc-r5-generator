@@ -277,21 +277,81 @@ export function answerFor(
   return list[docIndex] ?? missingAnswer();
 }
 
+/** All columns a citation document name matches (exact or short-name
+ * prefix), in column order. An exact match is returned alone: identity
+ * is never ambiguous with a longer name that merely starts the same
+ * way. Returns [] when the citation names no reviewed column. Mirror
+ * of contribution.js findCitationColumnMatches (v0.11.2 legacy rule,
+ * documented in the schema description). */
+export function findCitationColumnMatches(
+  citationDocument: string,
+  columns: DocumentColumn[],
+): DocumentColumn[] {
+  const out: DocumentColumn[] = [];
+  if (typeof citationDocument !== 'string' || citationDocument.trim() === '') return out;
+  if (!Array.isArray(columns)) return out;
+  const shortName = citationDocument.trim();
+  for (const column of columns) {
+    const name = column?.documentName;
+    if (typeof name !== 'string') continue;
+    if (name.trim() === shortName) return [column];
+    if (name.trim().indexOf(shortName) === 0) out.push(column);
+  }
+  return out;
+}
+
 /** Normalize one provision entry to per-document answers.
- * A legacy v1.0.0 single answer object becomes the D1 answer; a missing
- * entry becomes missing answers; a short array is padded with missing
- * answers up to docCount. */
+ * A legacy v1.0.0 single answer object is placed at the column its
+ * citation names (v0.11.2 rule, D1 F3): the one column whose
+ * documentName starts with the citation's document short name;
+ * ambiguous (>1 match) or no match / no citation → D1, with the
+ * placement in the answer's audit trail. A missing entry becomes
+ * missing answers; a short array is padded with missing answers up
+ * to docCount. A long array is NEVER silently truncated (D1 F4): the
+ * extra entries are kept, so the final gate's excess-position
+ * blocker fires on them instead of data being dropped. */
 export function normalizeProvisionAnswers(
   value: ProvisionAnswers | ProvisionAnswer | unknown,
   docCount: number,
+  documentColumns?: DocumentColumn[],
 ): ProvisionAnswers {
   const n = Math.max(1, docCount);
   let list: ProvisionAnswers;
   if (Array.isArray(value)) list = value as ProvisionAnswers;
-  else if (value && typeof value === 'object' && 'status' in (value as Record<string, unknown>))
-    list = [value as ProvisionAnswer];
-  else list = [];
-  const out = list.slice(0, n);
+  else if (value && typeof value === 'object' && 'status' in (value as Record<string, unknown>)) {
+    const single = value as ProvisionAnswer;
+    const cols = Array.isArray(documentColumns) ? documentColumns : [];
+    const citDoc =
+      single.citation && typeof single.citation.document === 'string'
+        ? single.citation.document
+        : null;
+    // A local copy: ProvisionAnswer.audit is optional in the type,
+    // so push through the local (always an array) instead.
+    const audit: string[] = Array.isArray(single.audit) ? [...single.audit] : [];
+    const placed: ProvisionAnswer = { ...single, audit };
+    let at = 0;
+    if (citDoc && citDoc.trim() !== '' && cols.length > 0) {
+      const matches = findCitationColumnMatches(citDoc, cols);
+      if (matches.length === 1) {
+        at = cols.indexOf(matches[0]);
+        audit.push(
+          `Legacy single answer placed at D${at + 1} by citation "${citDoc}" (short-name match to "${cols[at].documentName}").`,
+        );
+      } else if (matches.length > 1) {
+        audit.push(
+          `Citation "${citDoc}" matches ${matches.length} document columns (${matches.map((c) => c.documentName).join('; ')}); placed at D1 by the legacy rule — not guessed, needs review.`,
+        );
+      } else {
+        audit.push(
+          `Citation "${citDoc}" names no reviewed document column; placed at D1 by the legacy rule.`,
+        );
+      }
+    }
+    list = [];
+    for (let i = 0; i < n; i++) list.push(i === at ? placed : missingAnswer());
+    return list;
+  } else list = [];
+  const out = [...list];
   while (out.length < n) out.push(missingAnswer());
   return out;
 }
@@ -642,19 +702,21 @@ export const PROVISION_FIELDS: string[] = [
 
 /** Normalize parsed R5 JSON to the v1.1.0 shape: every one of the 61
  * provision fields becomes an array with one answer per document
- * column. Legacy single-answer entries become the D1 answer; fields
- * with no entry at all become missing answers (never guessed). */
+ * column. Legacy single-answer entries are placed at the column their
+ * citation names (v0.11.2 rule; D1 if the citation names no column or
+ * more than one); fields with no entry at all become missing answers
+ * (never guessed). */
 export function normalizeR5Json(data: unknown): R5Json {
   const d = data as R5Json;
   const docCount = Array.isArray(d.documentColumns) ? Math.max(1, d.documentColumns.length) : 1;
   const provisions: Record<string, ProvisionAnswers> = {};
   const src = (d.provisions ?? {}) as Record<string, unknown>;
   for (const field of PROVISION_FIELDS) {
-    provisions[field] = normalizeProvisionAnswers(src[field], docCount);
+    provisions[field] = normalizeProvisionAnswers(src[field], docCount, d.documentColumns);
   }
   // Keep any extra (unknown) provision keys, normalized the same way.
   for (const field of Object.keys(src)) {
-    if (!(field in provisions)) provisions[field] = normalizeProvisionAnswers(src[field], docCount);
+    if (!(field in provisions)) provisions[field] = normalizeProvisionAnswers(src[field], docCount, d.documentColumns);
   }
   // Unknown dates / phase-in fields are null, never a made-up date.
   // Single-entry rule (v1.4.0, defect D): when a column carries the

@@ -3,9 +3,9 @@
 // assembled by hand with FlateDecode streams, and the .docx test reads
 // the Plan Summary Shell (a template, not a case file) when present.
 import { describe, it, expect } from 'vitest';
-import * as fs from 'fs';
 import * as zlib from 'zlib';
 import { inflate, inflateZlib, readZip, extractDocx, extractPdf, extractFile, findPdfStreams } from './extract.js';
+import { loadShellDocx } from './vendorBinaries';
 
 /** Assemble a PDF from object bodies (entries[0] unused; entries[n] is
  * object n). A string entry is a plain dict object; a {dict, data}
@@ -93,10 +93,10 @@ describe('inflate', () => {
 });
 
 describe('extractDocx', () => {
-  it('reads the Plan Summary Shell .docx (template) when present', () => {
-    const p = '/home/hatch/workspace/pbgc_review/r5/Plan_Summary_Shell.docx';
-    if (!fs.existsSync(p)) return; // template not on this machine — skip, do not fail
-    const r = extractDocx(new Uint8Array(fs.readFileSync(p)));
+  it('reads the Plan Summary Shell .docx (template)', () => {
+    // R3 (v0.11.4): the vendored shell, via the shared loader — the
+    // same bytes as the external copy, with the .b64 fallback.
+    const r = extractDocx(loadShellDocx());
     expect(r.error).toBeNull();
     expect(r.chars).toBeGreaterThan(2000); // shell is mostly table labels: 2,760 chars
     for (const label of ['Plan Summary', 'Participation', 'Retirement Eligibility', 'Top-Heavy', 'Actuarial Equivalence']) {
@@ -248,9 +248,8 @@ describe('extractPdf', () => {
 
 describe('readZip', () => {
   it('lists the shell .docx entries', () => {
-    const p = '/home/hatch/workspace/pbgc_review/r5/Plan_Summary_Shell.docx';
-    if (!fs.existsSync(p)) return;
-    const entries = readZip(new Uint8Array(fs.readFileSync(p)));
+    // R3 (v0.11.4): the vendored shell, via the shared loader.
+    const entries = readZip(loadShellDocx());
     expect(Object.keys(entries)).toContain('word/document.xml');
     expect(Object.keys(entries)).toContain('word/styles.xml');
   });

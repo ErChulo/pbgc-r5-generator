@@ -5,6 +5,8 @@
 // No real plan identity is in this file.
 import { describe, it, expect } from 'vitest';
 import nlp from 'compromise';
+import * as fs from 'fs';
+import * as crypto from 'crypto';
 import { scrapePlanText, minimise, parseDate, vestingTableValue, vestingTablesIn, hasDocumentedNaBasis, yearsOfServiceValue, hoursOfServiceNumber, matchPercent, readPercent, hasReductionWord, parseRetirementAlternatives, ordinalWordValue } from './scrape.js';
 
 const DOC_NAME = 'Riverbend Manufacturing Pension Plan (full plan document)';
@@ -60,6 +62,16 @@ Section 15.1 Majority Owners. There are no Majority Owners of the Employer.
 `;
 
 describe('scraper helpers', () => {
+  it('the vendored compromise bundle is the locked npm build (R1, v0.11.4)', () => {
+    // The vitest alias points `compromise` at this file, so the suite
+    // runs with no registry access. If the bundle ever changes, the
+    // alias must be re-verified against the locked npm build.
+    const bytes = fs.readFileSync(new URL('../../../vendor/compromise-14.14.4.js', import.meta.url));
+    expect(bytes.length).toBe(351120);
+    expect(crypto.createHash('sha256').update(bytes).digest('hex')).toBe(
+      '104c3a47e772d3d40b672f7935114b1b71fbce7a0a4a90cb76e29b164e49ba2a',
+    );
+  });
   it('parses dates in three formats', () => {
     expect(parseDate('December 15, 2010')).toBe('2010-12-15');
     expect(parseDate('2010-12-15')).toBe('2010-12-15');
@@ -162,6 +174,111 @@ describe('scraper without compromise.js (regex fallback)', () => {
     expect(r.provisions.normalRetirementAgeService.value).toBe('Age 65; 5 yrs service');
     expect(r.provisions.accruedBenefitFormula.value).toBe('1.5% × avg comp × benefit svc; max 30 yrs');
     expect(r.stats.present).toBeGreaterThanOrEqual(20);
+  });
+});
+
+// D3 (v0.11.4): a conditional removal sentence is ambiguous, never N/A.
+// The scraper reads the whole sentence — an exception or population
+// scope after the benefit phrase is not invisible. A conditional
+// sentence mints no naBasis.
+describe('conditional removal sentences (D3)', () => {
+  function scrapeOne(text: string) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp: null, documentType: 'full plan document' });
+  }
+  it('a dollar exception after the phrase is ambiguous, not N/A', () => {
+    const r = scrapeOne('Section 7.2 Lump Sum. The Plan does not provide a lump sum distribution except for a benefit whose present value is $5,000 or less.');
+    expect(r.provisions.consensualLumpSum.status).toBe('ambiguous');
+    expect(r.provisions.consensualLumpSum.naBasis ?? null).toBeNull();
+    expect(r.provisions.consensualLumpSum.note).toMatch(/\$5,000|except/i);
+    expect(r.provisions.cashOutDeferred.status).toBe('present');
+    expect(r.provisions.cashOutDeferred.value).toBe('Lump sum ≤$5,000');
+  });
+  it('a mandatory-cash-out exception after the phrase is ambiguous, not N/A', () => {
+    const r = scrapeOne('Section 7.2 Lump Sum. The Plan shall not provide a lump sum option, other than the mandatory cash-out under Section 7.3.');
+    expect(r.provisions.consensualLumpSum.status).toBe('ambiguous');
+    expect(r.provisions.consensualLumpSum.naBasis ?? null).toBeNull();
+    expect(r.provisions.consensualLumpSum.note).toMatch(/mandatory cash-out/i);
+  });
+  it('a population restriction after the phrase is ambiguous, not N/A', () => {
+    const r = scrapeOne('Section 3.2 Early Retirement. The Plan provides no early retirement benefit for Participants hired on or after January 1, 2005.');
+    expect(r.provisions.earlyReducedAgeService.status).toBe('ambiguous');
+    expect(r.provisions.earlyReducedAgeService.naBasis ?? null).toBeNull();
+    expect(r.provisions.earlyReducedAgeService.note).toMatch(/2005|hired/i);
+  });
+  it('an unconditional absence stays N/A with an explicit basis', () => {
+    const r = scrapeOne('Section 7.2 Lump Sum. The Plan does not provide a lump sum distribution.');
+    expect(r.provisions.consensualLumpSum.status).toBe('notApplicable');
+    expect(r.provisions.consensualLumpSum.naBasis?.kind).toBe('explicit');
+    expect(r.provisions.consensualLumpSum.naBasis?.text).toBe('The Plan does not provide a lump sum distribution.');
+  });
+  it('"for any Participant" is universal, not a population restriction', () => {
+    const r = scrapeOne('Section 7.2 Lump Sum. The Plan does not provide a lump sum distribution for any Participant.');
+    expect(r.provisions.consensualLumpSum.status).toBe('notApplicable');
+    expect(r.provisions.consensualLumpSum.naBasis?.kind).toBe('explicit');
+  });
+  it('a present grant elsewhere in the document still beats a conditional denial', () => {
+    const r = scrapeOne('Section 3.2 Early Retirement. The Plan provides no early retirement benefit for Participants hired on or after January 1, 2005. A Participant shall be eligible for an Early Retirement Pension if he has attained age fifty-five (55) and completed ten (10) Years of Vesting Service.');
+    expect(r.provisions.earlyReducedAgeService.status).toBe('present');
+  });
+});
+
+// D3c (v0.11.4-rc.3): the exception guard is a whitelist, not a word
+// list. A removal sentence is an explicit N/A ONLY when the whole
+// sentence matches one of the three unconditional forms; every other
+// removal sentence is ambiguous and goes to review — the exception
+// words "save as provided", "with the exception of", and the
+// population limit "to Participants covered by ..." are not on the
+// D3/D3b word list, so they read N/A before this fix.
+describe('conditional removal sentences (D3c)', () => {
+  function scrapeOne(text: string) {
+    return scrapePlanText(text, { documentName: DOC_NAME, docIndex: 0, nlp: null, documentType: 'full plan document' });
+  }
+  const D3C_NOTE = 'removal language with an exception or a population limit — review the sentence.';
+  it('"Save as provided in Section 6.4" head is ambiguous, not N/A (f38)', () => {
+    const r = scrapeOne('Section 6.5 Disability Benefit. Save as provided in Section 6.4, the Plan does not provide a disability benefit.');
+    expect(r.provisions.disabilityEligibility.status).toBe('ambiguous');
+    expect(r.provisions.disabilityEligibility.value).toBeNull();
+    expect(r.provisions.disabilityEligibility.naBasis ?? null).toBeNull();
+    expect(r.provisions.disabilityEligibility.note).toBe(D3C_NOTE);
+    expect(r.provisions.disabilityEligibility.citation?.text).toBe('Save as provided in Section 6.4, the Plan does not provide a disability benefit.');
+  });
+  it('"With the exception of mandatory cash-outs" head is ambiguous, not N/A (f39)', () => {
+    const r = scrapeOne('Section 7.2 Lump Sum. With the exception of mandatory cash-outs, the Plan provides no lump sum option.');
+    expect(r.provisions.consensualLumpSum.status).toBe('ambiguous');
+    expect(r.provisions.consensualLumpSum.value).toBeNull();
+    expect(r.provisions.consensualLumpSum.naBasis ?? null).toBeNull();
+    expect(r.provisions.consensualLumpSum.note).toBe(D3C_NOTE);
+    expect(r.provisions.consensualLumpSum.citation?.text).toBe('With the exception of mandatory cash-outs, the Plan provides no lump sum option.');
+  });
+  it('a collective-bargaining population limit is ambiguous, not N/A (f40)', () => {
+    const r = scrapeOne('Section 3.2 Early Retirement. The Plan provides no early retirement benefit to Participants covered by a collective bargaining agreement.');
+    expect(r.provisions.earlyReducedAgeService.status).toBe('ambiguous');
+    expect(r.provisions.earlyReducedAgeService.value).toBeNull();
+    expect(r.provisions.earlyReducedAgeService.naBasis ?? null).toBeNull();
+    expect(r.provisions.earlyReducedAgeService.note).toBe(D3C_NOTE);
+    expect(r.provisions.earlyReducedAgeService.citation?.text).toBe('The Plan provides no early retirement benefit to Participants covered by a collective bargaining agreement.');
+  });
+  it('"No lump sum option is provided under the Plan" stays N/A (f41)', () => {
+    const r = scrapeOne('Section 7.2 Lump Sum. No lump sum option is provided under the Plan.');
+    expect(r.provisions.consensualLumpSum.status).toBe('notApplicable');
+    expect(r.provisions.consensualLumpSum.naBasis?.kind).toBe('explicit');
+    expect(r.provisions.consensualLumpSum.naBasis?.text).toBe('No lump sum option is provided under the Plan.');
+  });
+  it('"does not provide for suspension of benefits" stays N/A (f42)', () => {
+    const r = scrapeOne('Section 8.3 Suspension of Benefits. The Plan does not provide for suspension of benefits.');
+    expect(r.provisions.suspensionOfBenefits.status).toBe('notApplicable');
+    expect(r.provisions.suspensionOfBenefits.naBasis?.kind).toBe('explicit');
+    expect(r.provisions.suspensionOfBenefits.naBasis?.text).toBe('The Plan does not provide for suspension of benefits.');
+  });
+  it('the whitelist still accepts the plain forms and the D3b controls', () => {
+    const a = scrapeOne('Section 7.2 Lump Sum. The Plan does not provide a lump sum distribution.');
+    expect(a.provisions.consensualLumpSum.status).toBe('notApplicable');
+    const b = scrapeOne('Section 7.2 Lump Sum. Effective January 1, 2010, the Plan does not provide a lump sum option.');
+    expect(b.provisions.consensualLumpSum.status).toBe('notApplicable');
+    const c = scrapeOne('Section 3.2 Early Retirement. The Plan provides no unreduced Early Retirement Pension.');
+    expect(c.provisions.earlyUnreducedAgeService.status).toBe('notApplicable');
+    const d = scrapeOne('Section 7.2 Lump Sum. The Plan does not provide a lump sum distribution for any Participant.');
+    expect(d.provisions.consensualLumpSum.status).toBe('notApplicable');
   });
 });
 
@@ -1055,7 +1172,10 @@ describe('recall regressions on the sample plans (v0.9.0, integration)', () => {
   });
   it('explicit removal: a cap is not a removal; an exception is not a removal', () => {
     const cap = scrape('6.04 Lump Sum. The Plan provides no lump sum in excess of $5,000.', { documentType: 'full plan document' });
-    expect(cap.provisions.consensualLumpSum.status).toBe('missing');
+    // v0.11.4 (D3, outcome 5): a cap sentence is ambiguous, never N/A
+    // and never silently dropped — the reviewer reads the sentence.
+    // The old expectation ('missing') predates the tail inspection.
+    expect(cap.provisions.consensualLumpSum.status).toBe('ambiguous');
     const exc = scrape('3.2 Early Retirement. The Plan provides no benefit except an unreduced Early Retirement Pension.', { documentType: 'full plan document' });
     expect(exc.provisions.earlyUnreducedAgeService.status).not.toBe('notApplicable');
   });

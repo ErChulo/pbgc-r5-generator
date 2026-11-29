@@ -21,6 +21,7 @@ const fs = require('fs');
 const vm = require('vm');
 const crypto = require('crypto');
 const path = require('path');
+const { planDocBytes } = require('./planDocs.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(ROOT, 'r5-generator.html'), 'utf8');
@@ -113,8 +114,12 @@ check('embedded shell has 31 parts', Object.keys(ctx.R5Extract.readZip(shellByte
 (listeners['doc:DOMContentLoaded'] || []).forEach((fn) => fn());
 
 /* 2. scraper recall unchanged on the two sample plans */
-function scrapeCounts(pdfPath, docName) {
-  const pdfBytes = fs.readFileSync(pdfPath);
+function scrapeCounts(pdfName, docName) {
+  // R3 (v0.11.4): a missing sample plan skips this plan's checks with
+  // a printed SKIP line, never an ENOENT crash. planDocBytes throws
+  // when R5_PLAN_DOCS is set but the file is missing.
+  const pdfBytes = planDocBytes(pdfName, docName);
+  if (!pdfBytes) return null;
   const extracted = ctx.R5Extract.extractPdf(new Uint8Array(pdfBytes));
   const nlp = ctx.window.nlp || null;
   const scraped = ctx.R5Scrape.scrapePlanText(extracted.text, { documentName: docName, docIndex: 0, nlp, documentType: 'full plan document' });
@@ -125,18 +130,22 @@ function scrapeCounts(pdfPath, docName) {
   });
   return { counts, pages: extracted.pages, chars: extracted.text.length };
 }
-const rose = scrapeCounts('/home/hatch/workspace/user/files/1985_Plan_Document.pdf', 'College of St. Rose Non-Contract Employees Pension Plan');
-console.log('St. Rose recall:', JSON.stringify(rose.counts), 'pages', rose.pages);
-check('St. Rose: 39 present', rose.counts.present === 39, 'got ' + rose.counts.present);
-check('St. Rose: 15 N/A', rose.counts.notApplicable === 15, 'got ' + rose.counts.notApplicable);
-check('St. Rose: 7 missing', rose.counts.missing === 7, 'got ' + rose.counts.missing);
-check('St. Rose: 0 ambiguous', rose.counts.ambiguous === 0, 'got ' + rose.counts.ambiguous);
-const blond = scrapeCounts('/home/hatch/workspace/user/files/Blond-2006-plan.pdf', 'Blonder Tongue Laboratories, Inc. Pension Plan');
-console.log('Blond recall:', JSON.stringify(blond.counts), 'pages', blond.pages);
-check('Blond: 41 present', blond.counts.present === 41, 'got ' + blond.counts.present);
-check('Blond: 19 N/A', blond.counts.notApplicable === 19, 'got ' + blond.counts.notApplicable);
-check('Blond: 1 missing', blond.counts.missing === 1, 'got ' + blond.counts.missing);
-check('Blond: 0 ambiguous', blond.counts.ambiguous === 0, 'got ' + blond.counts.ambiguous);
+const rose = scrapeCounts('1985_Plan_Document.pdf', 'College of St. Rose Non-Contract Employees Pension Plan');
+if (rose) {
+  console.log('St. Rose recall:', JSON.stringify(rose.counts), 'pages', rose.pages);
+  check('St. Rose: 39 present', rose.counts.present === 39, 'got ' + rose.counts.present);
+  check('St. Rose: 15 N/A', rose.counts.notApplicable === 15, 'got ' + rose.counts.notApplicable);
+  check('St. Rose: 7 missing', rose.counts.missing === 7, 'got ' + rose.counts.missing);
+  check('St. Rose: 0 ambiguous', rose.counts.ambiguous === 0, 'got ' + rose.counts.ambiguous);
+}
+const blond = scrapeCounts('Blond-2006-plan.pdf', 'Blonder Tongue Laboratories, Inc. Pension Plan');
+if (blond) {
+  console.log('Blond recall:', JSON.stringify(blond.counts), 'pages', blond.pages);
+  check('Blond: 41 present', blond.counts.present === 41, 'got ' + blond.counts.present);
+  check('Blond: 19 N/A', blond.counts.notApplicable === 19, 'got ' + blond.counts.notApplicable);
+  check('Blond: 1 missing', blond.counts.missing === 1, 'got ' + blond.counts.missing);
+  check('Blond: 0 ambiguous', blond.counts.ambiguous === 0, 'got ' + blond.counts.ambiguous);
+}
 
 /* 3. the demo generates through the fill */
 const demo = JSON.parse(JSON.stringify(R5.DEMO_R5_JSON));

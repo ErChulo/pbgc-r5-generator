@@ -18,6 +18,7 @@ import { blockDocuments, headerPlanNameCell } from './columns';
 import { PROVISION_ROWS } from './provisionRows';
 import { DEMO_R5_JSON } from './demo';
 import { validateR5Json } from './validate';
+import { loadShellDocx } from './vendorBinaries';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
@@ -502,7 +503,7 @@ describe('template fill with more than 3 documents', () => {
 
 describe('template fill on the real shell bytes', () => {
   it('fills copy B and leaves every other part byte-identical', () => {
-    const shell = new Uint8Array(readFileSync(path.join(HERE, '..', '..', '..', 'vendor', 'Plan_Summary_Shell.docx')));
+    const shell = loadShellDocx();
     const before = readZip(shell);
     expect(Object.keys(before)).toHaveLength(31);
     const bytes = fillTemplate(shell, demoData(), deps, {});

@@ -31,7 +31,10 @@ Arial — no font is downloaded). Double-click it to open it; it works offline.
 9. Review every material provision and source citation. For each
    document, tick **I read this document in full** in the document
    editor — an N/A that rests on a document search cannot reach
-   final until you confirm you read that document in full. Check
+   final until you confirm you read that document in full. An N/A
+   needs a documented basis. A quoted sentence from the source is a
+   basis. It needs no read-in-full tick. A search is a basis only for
+   a full plan document. And only when you tick the box. Check
    each PDF citation carries a real page (a scan PDF cites no page
    until you verify it), and correct any document type the
    classifier got wrong in the document editor — a minor amendment
@@ -41,19 +44,27 @@ Arial — no font is downloaded). Double-click it to open it; it works offline.
 12. Open the DOCX in Microsoft Word.
 13. Check its content and layout — including any minor-amendment
     footnote after "Other relevant history…".
-14. Test the final-publication gate. Try it with an N/A from a
-    document you have not confirmed read in full: the gate must
-    refuse it, and must pass once you tick the box.
+14. Test the final-publication gate. Try it with a document-search
+    N/A from a document you have not confirmed read in full: the gate
+    must refuse it, and must pass once you tick the box. An N/A from
+    a quoted sentence needs no tick. An N/A with no basis must still
+    fail.
 15. Record the results.
 
 **Draft and Final.** A draft is a working document. Generate it any
 time the review and the header are done. The final gate never blocks
 a draft. A final is the document for the case file. The final gate
-must pass first: header complete, every pair reviewed, every citation
-complete, every document date confirmed, imported rates fresh. A
-missing or ambiguous item needs your explicit per-item approval to
-reach final. A citation defect still blocks final, even after
-approval. Any edit re-opens a final document to draft.
+must pass first. The header must be complete. Every pair must be
+approved, except a supported N/A. A supported N/A needs no approval.
+An N/A needs a documented basis. A basis is a quoted sentence from
+the source. Or a full-document search with no provision found. A
+search counts only for a full plan document. And only when you confirm
+you read that document in full. An N/A with no basis blocks final. A
+rejected N/A blocks final. A missing or ambiguous item needs your
+explicit per-item approval to reach final. A citation defect still
+blocks final, even after approval. Every document date must be
+confirmed. Imported rates must be fresh. Any edit re-opens a final
+document to draft.
 
 **No OCR.** The app cannot read text from a scanned image-only PDF.
 It has no text layer to read. Paste the text instead (Step 1), or
@@ -157,7 +168,8 @@ sentence number, since pasted text has no page numbers) and a minimal
 audit trail. If compromise.js is absent, the same regex rules run
 alone (tested). No match → `missing` (never guessed). Two conflicting
 values → `ambiguous` with both in the note. An explicit "no such
-provision" sentence → `notApplicable`. The scraper proposes only —
+provision" sentence → `notApplicable`. The sentence is kept as the
+N/A basis. The scraper proposes only —
 the review queue and the generate gate are unchanged.
 
 Verbiage sources: the two user-provided sample plan documents (St. Rose
@@ -309,6 +321,9 @@ run inside the single HTML file. Rates arrive with provenance (function
 
 ## Status
 
+v0.11.4-rc.3 — D3c follow-up (2026-11-29): a removal sentence is now an explicit N/A only when the whole sentence matches one of three plain forms — "The Plan does not provide a lump sum option.", "The Plan provides no lump sum option.", "No lump sum option is provided under the Plan." An effective-date clause at the start is not an exception, and "for any Participant" limits nothing. Every other removal sentence — an exception the word list does not know ("Save as provided in Section 6.4, ...", "With the exception of mandatory cash-outs, ...") or a population limit ("... to Participants covered by a collective bargaining agreement") — now reads ambiguous and goes to review, never N/A. Release classification: NOT READY — GATE INCOMPLETE. Verified: 645 tests pass; actuarial suite 106/106 (42 fixtures), precision 1.000, recall 1.000, 0 abstentions; gate parity 7/7; review mirror 120/120; rates round-trip 37/37; build byte-identical on two clean-copy rebuilds (SHA 09e72fae…, 1,351,469 bytes, 0 fetch). NOT verified: the fresh-clone gate and the full verify_all.sh run did not run — the verification worker runs the gate after this fix lands (see docs/AUDIT_v0.11.4-rc.3.md). Still open: office test (Edge file:// load, DOCX in Word, final gate on a real case), merge registry, 4042 authorization date / UNGB as R5-side inputs (no R5 JSON field — Herick's decision, no fields added). Full detail: `docs/RELEASE_NOTES_v0.11.4-rc.3.md`.
+v0.11.4-rc.2 — D3b + H1 follow-up (2026-11-29): a removal sentence now reads the words before the removal verb too — an exception or a population limit placed before the verb now reads ambiguous and goes to review, never N/A; a leading effective-date clause is not an exception, and "however" or "but" after a comma or semicolon also marks a conditional denial. The .docx checks now skip cleanly when the harness that writes their input file skipped first, and fail (never skip) when their input file is missing but should exist. Release classification: NOT READY — GATE INCOMPLETE. Verified: 639 tests pass; actuarial suite 106/106 (37 fixtures), precision 1.000, recall 1.000, 0 abstentions; build byte-identical on two clean-copy rebuilds (SHA d4590d19…, 1,344,718 bytes, 0 fetch). NOT verified: the fresh-clone gate and the full verify_all.sh run did not run — the runtime stopped them on a safety check and the user must say go first (see docs/AUDIT_v0.11.4-rc.2.md). Still open: office test (Edge file:// load, DOCX in Word, final gate on a real case), merge registry, 4042 authorization date / UNGB as R5-side inputs (no R5 JSON field — Herick's decision, no fields added). Full detail: `docs/RELEASE_NOTES_v0.11.4-rc.2.md`.
+v0.11.4-rc.1 — RC recovery (2026-11-29): the final gate now checks every provision in every document column — a missing answer in any column blocks final, and an answer past the last column blocks final too. A conditional removal sentence (an exception, a population limit, or a dollar cap) now reads ambiguous and goes to review, never N/A. A rates record now counts only when it has entries — an empty record no longer blocks final. The test and build checks now run from a clean copy with no outside files: the compromise library and the shell and rates files are vendored in the repo, and the sample-plan checks skip cleanly when the sample plans are not on the machine. The Help text and the checklist now state the N/A rules as the code runs them. Release classification: OFFICE ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION REQUIRED. Verified: 639 tests pass; actuarial suite 104/104 (31 fixtures), precision 1.000, recall 1.000, 0 abstentions; E2E 461/461, E2E docx 300/300; legacy import 27/27; review mirror 120/120; gate parity 7/7; placement counts 59/177/354/708, 2,157 docx checks. Still open: office test (Edge file:// load, DOCX in Word, final gate on a real case), merge registry, 4042 authorization date / UNGB as R5-side inputs (no R5 JSON field — Herick's decision, no fields added). Full detail: `docs/RELEASE_NOTES_v0.11.4.md`.
 v0.11.3 — Eight confirmed defects fixed (2026-11-21): a stale rates import now clears the SPARR too, but only when a SPARR input changed (NOIT date, NOD date, or termination type) and only when the SPARR came from the calculator; a lone calculator SPARR is now freshness-checked by the final gate; and a re-import whose SPARR was refused no longer keeps the old SPARR. The scraper now reads the service kind a sentence names — a Vesting-Service or Credited-Service sentence is no longer read as an eligibility rule, disability years keep their kind, early-retirement lists keep every alternative and the OR, and word-form years such as thirty now read in section blocks. A document-level citation that fits two columns, or names no reviewed column, is now dropped with a blocking warning instead of being cited as verified evidence. The final gate now blocks on uncertain amendment materiality in the same way the app already did, and editing the header after final generation now re-opens the document to draft and clears the stale download. Release classification: OFFICE ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION REQUIRED. Verified: 613 tests pass; actuarial suite 103/103 (26 fixtures), precision 1.000, recall 1.000, 0 abstentions; E2E 461/461, E2E docx 300/300; legacy import 27/27; review mirror 120/120; placement counts 59/177/354/708, 2,156 docx checks; new 4/9-doc block-boundary harness 9/9 + 1,432/1,432. Still open: office test (Edge file:// load, DOCX in Word, final gate on a real case), merge registry, 4042 authorization date / UNGB as R5-side inputs (no R5 JSON field — Herick's decision, no fields added). Full detail: `docs/RELEASE_NOTES_v0.11.3.md`.
 v0.11.2 — Legacy-import citation misattribution (2026-11-19): a citation that names a document by its short name ("Restated Plan Document") now finds the right column instead of landing on D1 or being dropped. An old single-answer JSON still imports, but its answer now goes to the column its citation names; a short name that fits two columns is never guessed, it stays on D1 and says so in the audit trail. The same fix covers the contribution export and the D-codes in the Word document. Release classification: OFFICE ACCEPTANCE CANDIDATE — AUTOMATED GATES PASSED; OFFICE VERIFICATION REQUIRED. Verified: 596 tests pass; new legacy-import harness 22/22; actuarial suite 103/103 (26 fixtures), precision 1.000, recall 1.000, 0 abstentions; E2E 461/461, E2E docx 300/300; recall St. Rose 39/15/7/0, Blond 41/19/1/0. Still open: office test (Edge file:// load, DOCX in Word, final gate on a real case), merge registry, SPARR-invalidation scope. Full detail: `docs/RELEASE_NOTES_v0.11.2.md`.
 v0.11.1 — Real-case verification gaps (2026-11-16): (1) the .docx is
@@ -361,10 +376,11 @@ later-of alternative, never a bare 65. (2) Eligibility keeps AND/OR
 ("age 21 OR 1 yr service" never collapses to AND) with structured
 material conditions. (3) Employee-contribution types are told apart
 by who pays — "not permitted to make voluntary contributions" is
-never read as permission. (4) An N/A now needs a document confirmed
-read in full: each document in Review has an "I read this document
-in full" box, and the final gate refuses a document-search N/A from
-a document you have not confirmed. (5) PDF page numbers from the
+never read as permission. (4) A document-search N/A now needs a
+document confirmed read in full: each document in Review has an "I
+read this document in full" box, and the final gate refuses a
+document-search N/A from a document you have not confirmed. An N/A
+from a quoted sentence needs no tick. (5) PDF page numbers from the
 file-order scan are labelled "scan", never verified — only the page
 tree verifies a number. (St. Rose's file has no page tree, so its
 numbers are now honestly "scan".) (6) The file carries a

@@ -22,16 +22,16 @@ This is structural verification only. Opening the file in Microsoft
 Word stays an office test.
 """
 import hashlib
+import io
 import json
 import sys
 import zipfile
 from pathlib import Path
 
 from docx import Document
+from vendor_binaries import SHELL_DOCX_SHA256 as SHELL_SHA256, load_shell_docx
 
 ROOT = Path(__file__).resolve().parent.parent
-SHELL = ROOT / "vendor" / "Plan_Summary_Shell.docx"
-SHELL_SHA256 = "415a895bba675ef0b8052d82c24c7bdf7e5450aa34b7ffe85d71c6e736c47fee"
 MANIFEST = Path("/tmp/e2e-manifest.json")
 
 passed = failed = 0
@@ -47,22 +47,36 @@ def check(name, cond, extra=""):
         print("FAIL  " + name + (" :: " + extra if extra else ""))
 
 
-def zip_parts(path):
-    with zipfile.ZipFile(path) as z:
+def zip_parts(data):
+    # A path (generated .docx on disk) or raw bytes (the vendored shell).
+    if isinstance(data, (bytes, bytearray)):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return {n: z.read(n) for n in z.namelist()}
+    with zipfile.ZipFile(data) as z:
         return {n: z.read(n) for n in z.namelist()}
 
 
 if not MANIFEST.exists():
-    print("NO MANIFEST: run node scripts/verify_e2e.cjs first")
+    # H1 (v0.11.4-rc.2): the harness (verify_e2e.cjs) always writes the
+    # manifest when it runs — it has no skip path — so a missing
+    # manifest means the harness crashed or never ran: fail, never skip.
+    print("FAIL  /tmp/e2e-manifest.json is missing (run node scripts/verify_e2e.cjs first)")
     sys.exit(1)
 
-shell_bytes = SHELL.read_bytes()
+try:
+    manifest = json.loads(MANIFEST.read_text())
+except (ValueError, OSError) as exc:
+    print(f"FAIL  /tmp/e2e-manifest.json cannot be read: {exc}")
+    sys.exit(1)
+
+# R2 (v0.11.4): the vendored shell, via the shared loader — the
+# committed .b64 copy stands in when the binary is absent.
+shell_bytes = load_shell_docx()
 check("shell B SHA-256", hashlib.sha256(shell_bytes).hexdigest() == SHELL_SHA256)
-shell_parts = zip_parts(SHELL)
-shell = Document(str(SHELL))
+shell_parts = zip_parts(shell_bytes)
+shell = Document(io.BytesIO(shell_bytes))
 shell_prov_labels = [row.cells[0].text for row in shell.tables[2].rows]
 
-manifest = json.loads(MANIFEST.read_text())
 cases = manifest.get("cases", [])
 check("manifest has cases", len(cases) > 0, f"got {len(cases)}")
 
