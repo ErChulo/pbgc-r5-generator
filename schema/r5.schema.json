@@ -201,7 +201,7 @@
    "additionalProperties": false
   },
   "provisionAnswers": {
-   "description": "Per-document answers for one r5-items question (v1.1.0): one provisionAnswer per document column, in documentColumns order (index 0 = D1). A single provisionAnswer object is still accepted as the legacy v1.0.0 form: it is placed at the column its citation names (a citation short name resolves to the one column whose full documentName starts with it, v0.11.2) — or at D1 when it carries no citation, names no reviewed column, or names more than one.",
+   "description": "Per-document answers for one r5-items question (v1.1.0): one provisionAnswer per document column, in documentColumns order (index 0 = D1). A single provisionAnswer object is still accepted as the legacy v1.0.0 form: it is placed at the column its citation names (a citation short name resolves to the one column whose full documentName starts with it, v0.11.2) — or at D1 when it carries no citation, names no reviewed column, or names more than one. Length equality with documentColumns cannot be expressed in JSON Schema (cross-property), so it is enforced in code (validate.ts and the HTML mirror, v0.11.4 D1 F2): an array must have exactly one answer per document column.",
    "type": "array",
    "items": {
     "$ref": "#/definitions/provisionAnswer"

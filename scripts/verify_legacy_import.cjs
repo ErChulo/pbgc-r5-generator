@@ -79,7 +79,7 @@ const C = R5.contribution;
 check('R5 export exists', !!R5);
 check('R5.normalizeProvisions exposed', !!R5 && typeof R5.normalizeProvisions === 'function');
 check('R5.contribution.publishR5Findings exposed', !!C && typeof C.publishR5Findings === 'function');
-check('product version is 0.11.3', !!C && C.R5_PRODUCT_VERSION === '0.11.3',
+check('product version is 0.11.4-rc.1', !!C && C.R5_PRODUCT_VERSION === '0.11.4-rc.1',
   C && C.R5_PRODUCT_VERSION);
 
 /* ---- FA-shaped columns (synthetic names, no real case data) ---- */
@@ -134,7 +134,7 @@ function demoWithFaColumns() {
     /* ---- (b) the D4 citation survives the contribution builder ---- */
     const log = C.publishR5Findings({
       data, decisions: {}, sameMarks: {},
-      productVersion: '0.11.3', publishedBy: 'system', producedAt: '2026-11-19T00:00:00.000Z',
+      productVersion: '0.11.4-rc.1', publishedBy: 'system', producedAt: '2026-11-19T00:00:00.000Z',
     });
     const slug = C.slugForDocument(RESTATED);
     const f = log.findings.find((x) => x.findingId === 'r5:planAnniversary:' + slug);
@@ -225,7 +225,7 @@ function demoWithFaColumns() {
       JSON.stringify(ambDoc.provisions.planAnniversary.map((x) => x.status + ':' + x.value)));
     const logH = C.publishR5Findings({
       data: ambDoc, decisions: {}, sameMarks: {},
-      productVersion: '0.11.3', publishedBy: 'system', producedAt: '2026-11-19T00:00:00.000Z',
+      productVersion: '0.11.4-rc.1', publishedBy: 'system', producedAt: '2026-11-19T00:00:00.000Z',
     });
     const slugH = C.slugForDocument(ORIGINAL);
     const fH = logH.findings.find((x) => x.findingId === 'r5:planAnniversary:' + slugH);

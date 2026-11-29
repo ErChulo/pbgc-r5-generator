@@ -468,7 +468,15 @@ describe('defect C — safe approval controls', () => {
     expect(r.approved).toEqual(['a:0']);
     expect(r.decisions).toEqual({ 'a:0': 'approved' });
     expect(r.approvalSource).toEqual({ 'a:0': 'bulk' });
-    expect(r.skipped.map((s) => s.key)).toEqual(['c:0', 'd:0', 'e:0']);
+    // v0.11.4 (D1 F1): the examined set is the document grid — the
+    // demo has 3 columns, so the absent :1/:2 positions of every field
+    // are listed as skipped too, not only the :0 pairs. The old list
+    // (['c:0', 'd:0', 'e:0']) encoded the array-driven behaviour the
+    // fix removes; the fixture's 1-answer fields are short against 3
+    // columns by construction.
+    expect(r.skipped.map((s) => s.key)).toEqual([
+      'a:1', 'a:2', 'b:1', 'b:2', 'c:0', 'c:1', 'c:2', 'd:0', 'd:1', 'd:2', 'e:0', 'e:1', 'e:2',
+    ]);
     expect(r.skipped.find((s) => s.key === 'c:0')?.reason).toContain('ambiguous');
     expect(r.skipped.find((s) => s.key === 'd:0')?.reason).toContain('missing');
     expect(r.skipped.find((s) => s.key === 'e:0')?.reason).toContain('verification required');
@@ -765,6 +773,44 @@ describe('defect C — stale imported rates', () => {
     const flex = completeDemo();
     flex.planMetadata.sparr = 20;
     expect(dataHasRates(flex)).toBe(false);
+  });
+
+  // D4 (v0.11.4): an ABSENT rateProvenance key is no rate at all — the
+  // old final disjunct (`c.rateProvenance !== null`) read `undefined`
+  // as present and blocked a rate-less document at the final gate.
+  it('D4: dataHasRates is false when the rateProvenance key is absent, and for an empty array', () => {
+    const noKey = completeDemo();
+    delete (noKey.coverPage as Record<string, unknown>).rateProvenance;
+    expect('rateProvenance' in noKey.coverPage).toBe(false);
+    expect(dataHasRates(noKey)).toBe(false);
+    const afterNormalize = normalizeR5Json(JSON.parse(JSON.stringify(noKey)));
+    expect(dataHasRates(afterNormalize)).toBe(false);
+    const empty = completeDemo();
+    empty.coverPage.rateProvenance = [];
+    expect(dataHasRates(empty)).toBe(false);
+  });
+
+  it('D4: dataHasRates is true for a single provenance entry and for a one-element array', () => {
+    const single = completeDemo();
+    single.coverPage.rateProvenance = {
+      function: 'PPALSRATE',
+      inputs: 'lookupDate=2025-07-01',
+      appliesTo: 'lumpSumSegments',
+    };
+    expect(dataHasRates(single)).toBe(true);
+    const arr = completeDemo();
+    arr.coverPage.rateProvenance = [
+      { function: 'RATETIER', inputs: 'lookupDate=2025-07-01', appliesTo: 'annuity' },
+    ];
+    expect(dataHasRates(arr)).toBe(true);
+  });
+
+  it('D4: a rate-less, key-absent document with no rates record publishes final', () => {
+    const data = completeDemo();
+    delete (data.coverPage as Record<string, unknown>).rateProvenance;
+    const { decisions, approvalSource } = approveDemo(data);
+    expect(canPublishFinal(data, decisions, { approvalSource })).toBe(true);
+    expect(publishFinal(data, decisions, { approvalSource }).ok).toBe(true);
   });
 });
 

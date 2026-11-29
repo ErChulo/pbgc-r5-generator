@@ -170,6 +170,27 @@ expectedFiles.forEach((ef) => {
       if (got.status === 'present') {
         fp++; failures++;
         console.log('  FAIL ' + field + ': HALLUCINATED present value\n    expected status: ' + want.status + '\n    actual:   ' + JSON.stringify(got.value));
+      } else if (got.status !== want.status) {
+        // v0.11.4 (D3): a non-present expectation is a status
+        // assertion, not just a not-present check — N/A vs missing vs
+        // ambiguous are different answers, and the suite must fail
+        // when the code returns the wrong one.
+        failures++;
+        console.log('  FAIL ' + field + ': WRONG STATUS\n    expected status: ' + want.status + '\n    actual status:   ' + got.status);
+      }
+      if (want.naBasisKind) {
+        const bk = got.naBasis && got.naBasis.kind;
+        if (bk !== want.naBasisKind) {
+          failures++;
+          console.log('  FAIL ' + field + ': WRONG N/A BASIS KIND\n    expected: ' + want.naBasisKind + '\n    actual:   ' + bk);
+        }
+      }
+      if (want.naBasisText) {
+        const bt = got.naBasis && got.naBasis.text;
+        if (bt !== want.naBasisText) {
+          failures++;
+          console.log('  FAIL ' + field + ': WRONG N/A BASIS TEXT\n    expected: ' + want.naBasisText + '\n    actual:   ' + bt);
+        }
       }
     }
   });

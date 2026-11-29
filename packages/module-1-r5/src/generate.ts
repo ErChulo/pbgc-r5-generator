@@ -523,19 +523,27 @@ export function finalBlockers(
   if (!data.coverPage?.dopt) {
     blockers.push({ key: 'header:dopt', reason: 'DOPT missing.' });
   }
+  // D1 F1 (v0.11.4): the examined set is the document grid, never the
+  // stored answers array. A position absent from the array is examined
+  // as an unanswered pair; an answer past the last column is an excess
+  // position with no document to belong to.
+  const docCount = (data.documentColumns ?? []).length;
   for (const field of PROVISION_FIELDS) {
     const answers = data.provisions?.[field] ?? [];
-    if (answers.length === 0) {
-      blockers.push({ key: pairKey(field, 0), reason: 'No answer for any document — needs review.' });
-      continue;
-    }
-    answers.forEach((answer, docIndex) => {
+    for (let docIndex = 0; docIndex < docCount; docIndex++) {
       const key = pairKey(field, docIndex);
+      const answer = answers[docIndex];
       const column = data.documentColumns?.[docIndex];
       if (!pairReadyForFinal(answer, decisions[key], approvalSource[key], column)) {
         blockers.push({ key, reason: pairBlockerReason(answer, decisions[key], approvalSource[key], column) });
       }
-    });
+    }
+    for (let docIndex = docCount; docIndex < answers.length; docIndex++) {
+      blockers.push({
+        key: pairKey(field, docIndex),
+        reason: `No such document column (D${docIndex + 1}) — remove this answer or add the document.`,
+      });
+    }
   }
   (data.documentColumns ?? []).forEach((column, docIndex) => {
     const dates = column.dates;

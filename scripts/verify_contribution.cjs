@@ -41,6 +41,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
+const { planDocBytes } = require('./planDocs.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(ROOT, 'r5-generator.html'), 'utf8');
@@ -260,7 +261,7 @@ async function republishLog(pkg) {
   // log (open issues) behind the package and to check the snapshot pin.
   const log = C.publishR5Findings({
     data: ctx.state.data, decisions: ctx.state.decisions, sameMarks: ctx.state.sameMarks,
-    productVersion: '0.11.3', publishedBy: 'system', producedAt: pkg.producedAt,
+    productVersion: '0.11.4-rc.1', publishedBy: 'system', producedAt: pkg.producedAt,
   });
   const snapshotId = await C.computeSourceSnapshotId(
     C.canonicalContributionInput(ctx.state.data, ctx.state.decisions, ctx.state.sameMarks));
@@ -281,7 +282,7 @@ async function republishLog(pkg) {
     check('Step 5 shows the contribution button', (els.main._html || '').includes('data-action="download-contribution"'));
     const pkg = await downloadContribution();
     check('demo contribution parses as JSON with protocolVersion 0.1.0', pkg.protocolVersion === '0.1.0');
-    check('demo contribution: productId R5, productVersion 0.11.3', pkg.productId === 'R5' && pkg.productVersion === '0.11.3');
+    check('demo contribution: productId R5, productVersion 0.11.4-rc.1', pkg.productId === 'R5' && pkg.productVersion === '0.11.4-rc.1');
     check('demo contribution: caseId 98765400', pkg.caseId === '98765400');
     check('demo contribution: calculationRunId null', pkg.calculationRunId === null);
     check('demo contribution: fragments []', Array.isArray(pkg.fragments) && pkg.fragments.length === 0);
@@ -369,7 +370,11 @@ async function republishLog(pkg) {
     check('contribution download after edit without re-generate produces no file', contributionBlobs().length === blobsBefore);
 
     /* ---- St. Rose, via the app's own PDF extraction + scraper ---- */
-    const pdfBytes = fs.readFileSync('/home/hatch/workspace/user/files/1985_Plan_Document.pdf');
+    // R3 (v0.11.4): a missing sample plan skips this section with a
+    // printed SKIP line, never an ENOENT crash. planDocBytes throws
+    // when R5_PLAN_DOCS is set but the file is missing.
+    const pdfBytes = planDocBytes('1985_Plan_Document.pdf', 'St. Rose PDF');
+    if (pdfBytes) {
     const extracted = ctx.R5Extract.extractPdf(new Uint8Array(pdfBytes));
     check('St. Rose PDF extracts text in-app', extracted.text.length > 10000, 'chars ' + extracted.text.length);
     ctx.state.docs = [{
@@ -438,6 +443,7 @@ async function republishLog(pkg) {
     check('St. Rose: only blocking missing-evidence left is 7 missing provisions + SPARR',
       roseLog.openIssues.filter((i) => i.kind === 'missing-evidence' && i.severity === 'blocking').length === 8,
       roseLog.openIssues.filter((i) => i.kind === 'missing-evidence').map((i) => i.issueId).join(','));
+    } // end if (pdfBytes) — St. Rose section
   } catch (err) {
     failed++;
     console.log('FAIL  harness error :: ' + (err && err.stack ? err.stack : String(err)));

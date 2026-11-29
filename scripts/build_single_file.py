@@ -237,14 +237,17 @@ def main() -> int:
         # Labels carry a patch number ("v0.5.0"), so the pattern must
         # consume it — matching only "v0.4" would leave ".0" behind
         # ("v0.6.0.0"). Fixed 2026-11-08 (v0.4.8 build); generalized
-        # to any version 2026-11-14 (v0.6.0 build).
-        out, n1 = re.subn(r"R5 Generator v\d+\.\d+(?:\.\d+)?(?= —)", lambda _: f"R5 Generator {version}", out)
+        # to any version 2026-11-14 (v0.6.0 build). The optional
+        # "-rc.N" suffix is consumed too (v0.11.4), so a second
+        # --version run, or an rc.1 -> rc.2 bump, replaces the labels
+        # instead of failing the n1/n2 count check.
+        out, n1 = re.subn(r"R5 Generator v\d+\.\d+(?:\.\d+)?(?:-rc\.\d+)?(?= —)", lambda _: f"R5 Generator {version}", out)
         # The changelog is newest-first: only the FIRST "What's new"
         # entry is the current version's — the older entries are
         # history and must keep their version (v0.9.0 added the
         # v0.9.0 entry above the v0.8.0 one, which broke the old
         # count==1 expectation when --version replaced all of them).
-        out, n2 = re.subn(r"What\\u2019s new \\u2014 v\d+\.\d+(?:\.\d+)?", lambda _: f"What\\u2019s new \\u2014 {version}", out, count=1)
+        out, n2 = re.subn(r"What\\u2019s new \\u2014 v\d+\.\d+(?:\.\d+)?(?:-rc\.\d+)?", lambda _: f"What\\u2019s new \\u2014 {version}", out, count=1)
         if n1 != 2 or n2 != 1:
             print(f"ERROR: version labels replaced: footer/header={n1} (want 2), whats-new={n2} (want 1)", file=sys.stderr)
             return 1

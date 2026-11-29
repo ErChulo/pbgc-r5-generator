@@ -302,6 +302,24 @@ function flexIsR5Json(d) {
     d.provisions && typeof d.provisions === 'object');
 }
 
+/* Pad every provision array to n answers (one per document column).
+   Padded positions are missing, never guessed; the audit text names
+   the flex import as the source, so the gap stays traceable
+   (v0.11.4, D1 F5). */
+function flexPadProvisions(data, n) {
+  if (!data || !data.provisions || typeof data.provisions !== 'object') return;
+  FLEX_PROVISION_FIELDS.forEach(function (f) {
+    var list = data.provisions[f];
+    if (!Array.isArray(list)) {
+      list = (list && typeof list === 'object') ? [list] : [];
+      data.provisions[f] = list;
+    }
+    while (list.length < n) {
+      list.push({ status: 'missing', value: null, citation: null, note: null, audit: ['flex import: no answer for this document'] });
+    }
+  });
+}
+
 function flexEmptySkeleton(sourceType, sourceLabel) {
   var provisions = {};
   FLEX_PROVISION_FIELDS.forEach(function (f) {
@@ -358,6 +376,13 @@ function importFlexJson(payload, opts) {
   }
   if (flexIsR5Json(payload)) {
     result.kind = 'r5';
+    /* D1 F5: an R5-shaped payload passed through is padded the same
+       way as a mapped payload — one answer per document column, never
+       a short array the gate cannot see. */
+    var r5Count = (opts.documentColumns && opts.documentColumns.length) ||
+      (Array.isArray(payload.documentColumns) ? payload.documentColumns.length : 0);
+    if (opts.documentColumns && opts.documentColumns.length) payload.documentColumns = opts.documentColumns;
+    if (r5Count > 1) flexPadProvisions(payload, r5Count);
     result.data = payload;
     result.mapped.push({ path: '(root)', target: '(R5 schema JSON)', value: 'passed through unchanged' });
     return result;
@@ -569,6 +594,13 @@ function importFlexJson(payload, opts) {
   if (!result.mapped.length && !result.unmapped.length) {
     result.errors.push('Nothing in this payload could be mapped to an R5 field.');
   }
+  /* D1 F5: the case has one answer per document column. When the
+     caller supplied the real columns, pad every field to that count —
+     a flex payload that names one value must not leave the other
+     columns unexamined. With no supplied columns the skeleton stays
+     1-column / 1-answer, as before. */
+  var flexDocCount = Array.isArray(data.documentColumns) ? data.documentColumns.length : 1;
+  if (flexDocCount > 1) flexPadProvisions(data, flexDocCount);
   result.data = data;
   return result;
 }
@@ -644,6 +676,23 @@ function validatePartialAnswer(ans, where) {
   return errs;
 }
 
+/* Consecutive 0-based document indexes as a short range list:
+   [3, 4] -> "D4-D5", [0, 2] -> "D1, D3". */
+function missingRangeText(indexes) {
+  var parts = [], start = null, prev = null;
+  function flush() {
+    if (start === null) return;
+    parts.push(start === prev ? 'D' + (start + 1) : 'D' + (start + 1) + '-D' + (prev + 1));
+  }
+  indexes.forEach(function (di) {
+    if (start === null) { start = di; prev = di; }
+    else if (di === prev + 1) { prev = di; }
+    else { flush(); start = di; prev = di; }
+  });
+  flush();
+  return parts.join(', ');
+}
+
 /* Merge a partial (missing-items) R5 payload into the data already
    loaded. Full-vs-partial distinction: a full payload replaces the data
    (loadData); a partial payload only FILLS slots that are still missing.
@@ -669,7 +718,7 @@ function validatePartialAnswer(ans, where) {
    Returns {ok, data, filled, ignored, errors, report}. On refusal
    (ok false) data is null and the loaded data is untouched. */
 function mergePartialR5Json(current, payload) {
-  var result = { ok: false, data: null, filled: [], ignored: [], verificationNeeded: [], errors: [], report: [], columnUpdates: [] };
+  var result = { ok: false, data: null, filled: [], ignored: [], verificationNeeded: [], errors: [], report: [], columnUpdates: [], coverage: [] };
   if (!current || typeof current !== 'object') { result.errors.push('No R5 data is loaded to merge into.'); return result; }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { result.errors.push('The partial payload is not an object.'); return result; }
   var curCols = Array.isArray(current.documentColumns) ? current.documentColumns : [];
@@ -760,6 +809,21 @@ function mergePartialR5Json(current, payload) {
   result.ignored = ignored;
   result.verificationNeeded = verificationNeeded;
   result.columnUpdates = columnUpdates;
+  /* D1 F6: report the positions still missing per field, so a
+     fragmentary partial cannot be mistaken for a complete one. Only
+     fields the payload listed are reported — a partial import fills,
+     it never promises the whole case. */
+  var coverage = [];
+  Object.keys(payload.provisions).forEach(function (field) {
+    if (FLEX_PROVISION_FIELDS.indexOf(field) < 0) return;
+    var list = data.provisions[field] || [];
+    var missingIdx = [];
+    for (var di = 0; di < docCount; di++) {
+      if (!list[di] || list[di].status === 'missing') missingIdx.push(di);
+    }
+    if (missingIdx.length) coverage.push({ field: field, missingDocIndexes: missingIdx });
+  });
+  result.coverage = coverage;
   var report = [];
   if (filled.length) {
     report.push('Partial import: filled ' + filled.length + ' missing slot(s): ' +
@@ -767,6 +831,9 @@ function mergePartialR5Json(current, payload) {
   } else {
     report.push('Partial import: nothing new to fill — every listed slot was already filled, or the payload found nothing.');
   }
+  coverage.forEach(function (c) {
+    report.push('Still missing after this import: ' + c.field + ' ' + missingRangeText(c.missingDocIndexes) + '.');
+  });
   if (verificationNeeded.length) {
     report.push('Citation verification required before final approval for ' + verificationNeeded.length + ' filled slot(s) (page unknown): ' +
       verificationNeeded.map(function (v) { return v.field + ' D' + (v.docIndex + 1); }).join(', ') + '.');

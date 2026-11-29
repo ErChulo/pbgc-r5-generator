@@ -27,6 +27,44 @@ describe('flexible JSON import', () => {
     expect(r.data.planMetadata.planName).toContain('Riverbend');
     expect(r.errors).toEqual([]);
   });
+  it('T4 (v0.11.4) — flexible import pads every field to the supplied document columns', () => {
+    const cols = [1, 2, 3, 4, 5].map((n) => ({
+      documentName: `Doc ${n}`, documentType: 'full plan document',
+      effectiveDate: '2011-01-01', adoptionDate: '2010-12-15',
+      phaseInPercent: null, phaseInAmount: null, phaseInNote: null,
+      imageViewerDocumentNumbers: [],
+    }));
+    const r = importFlexJson({ accrualFactor: '1.5% of pay' }, { sourceType: 'Other', documentColumns: cols });
+    expect(r.errors).toEqual([]);
+    expect(r.data.documentColumns).toHaveLength(5);
+    const list = r.data.provisions.accrualFactor;
+    expect(list).toHaveLength(5);
+    expect(list[0].status).toBe('present');
+    expect(list[0].value).toBe('1.5% of pay');
+    expect(list[0].citation.document).toBe('Other');
+    for (let i = 1; i < 5; i++) {
+      expect(list[i].status).toBe('missing');
+      expect(list[i].citation).toBeNull();
+      expect(list[i].audit).toContain('flex import: no answer for this document');
+    }
+  });
+  it('T4 (v0.11.4) — an R5-shaped payload passed through is padded the same way', () => {
+    const cols = [1, 2, 3, 4, 5].map((n) => ({
+      documentName: `Doc ${n}`, documentType: 'full plan document',
+      effectiveDate: '2011-01-01', adoptionDate: '2010-12-15',
+      phaseInPercent: null, phaseInAmount: null, phaseInNote: null,
+      imageViewerDocumentNumbers: [],
+    }));
+    const payload = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    payload.provisions.accrualFactor = [payload.provisions.accrualFactor[0]];
+    const r = importFlexJson(payload, { documentColumns: cols });
+    expect(r.kind).toBe('r5');
+    expect(r.data.provisions.accrualFactor).toHaveLength(5);
+    for (let i = 1; i < 5; i++) {
+      expect(r.data.provisions.accrualFactor[i].status).toBe('missing');
+      expect(r.data.provisions.accrualFactor[i].audit).toContain('flex import: no answer for this document');
+    }
+  });
   it('maps a flat OCR-style metadata payload by synonym', () => {
     const r = importFlexJson({
       'Plan Name': 'Riverbend Manufacturing Pension Plan',
@@ -297,6 +335,33 @@ describe('partial (missing-items) merge', () => {
     expect(r.filled).toEqual([]);
     expect(r.data.provisions.adoptionDate[0].status).toBe('ambiguous');
     expect(r.data.provisions.adoptionDate[0].value).toBe('2010 or 2011');
+  });
+  it('T5 (v0.11.4) — a partial merge reports the positions still missing', () => {
+    const cols = [1, 2, 3, 4, 5].map((n) => ({
+      documentName: `Doc ${n}`, documentType: 'full plan document',
+      effectiveDate: '2011-01-01', adoptionDate: '2010-12-15',
+      phaseInPercent: null, phaseInAmount: null, phaseInNote: null,
+      imageViewerDocumentNumbers: [],
+    }));
+    const state = JSON.parse(JSON.stringify(DEMO_R5_JSON));
+    state.documentColumns = JSON.parse(JSON.stringify(cols));
+    state.provisions.accrualFactor = [presentAns('1.5% of pay')];
+    const payload = {
+      documentColumns: JSON.parse(JSON.stringify(cols)),
+      provisions: {
+        accrualFactor: [presentAns('9.9% of pay'), presentAns('1.5% of pay'), presentAns('1.5% of pay')],
+      },
+    };
+    const r = mergePartialR5Json(state, payload);
+    expect(r.ok).toBe(true);
+    expect(r.data.provisions.accrualFactor[0].value).toBe('1.5% of pay');
+    expect(r.data.provisions.accrualFactor[1].value).toBe('1.5% of pay');
+    expect(r.data.provisions.accrualFactor[2].value).toBe('1.5% of pay');
+    expect(r.data.provisions.accrualFactor[3].status).toBe('missing');
+    expect(r.data.provisions.accrualFactor[4].status).toBe('missing');
+    expect(r.data.provisions.accrualFactor[3].audit).toContain('merge: no answer for this document');
+    expect(r.report.join(' ')).toContain('accrualFactor D4-D5');
+    expect(r.coverage.find((c) => c.field === 'accrualFactor')?.missingDocIndexes).toEqual([3, 4]);
   });
   it('a payload missing-placeholder for a filled slot is skipped, not reported', () => {
     const state = stateWithMissing([['adoptionDate', 0]]);

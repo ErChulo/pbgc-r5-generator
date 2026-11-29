@@ -60,22 +60,29 @@ export function itemNeedsReview(
   return decision !== 'approved';
 }
 
-/** (field, document) pairs still needing review, as "field:docIndex" keys. */
+/** (field, document) pairs still needing review, as "field:docIndex" keys.
+ * D1 F1 (v0.11.4): when the document columns are supplied, the examined
+ * set is the document grid (0..docCount-1) — a position absent from the
+ * stored array still needs review. Without columns the stored array is
+ * the examined set, as before. */
 export function remainingPairs(
   fields: string[],
   provisions: Record<string, ProvisionAnswers>,
   decisions: Record<string, ReviewDecision>,
+  documentColumns?: DocumentColumn[],
 ): string[] {
   const out: string[] = [];
   for (const f of fields) {
     const answers = provisions[f] ?? [];
-    if (answers.length === 0) {
+    const docCount =
+      documentColumns && documentColumns.length > 0 ? documentColumns.length : answers.length;
+    if (docCount === 0) {
       out.push(pairKey(f, 0));
       continue;
     }
-    answers.forEach((a, i) => {
-      if (itemNeedsReview(a, decisions[pairKey(f, i)])) out.push(pairKey(f, i));
-    });
+    for (let i = 0; i < docCount; i++) {
+      if (itemNeedsReview(answers[i], decisions[pairKey(f, i)])) out.push(pairKey(f, i));
+    }
   }
   return out;
 }
@@ -505,7 +512,7 @@ export function unresolvedReason(
  * materially unresolved. */
 export function isMateriallyUnresolved(
   answer: ProvisionAnswer | undefined,
-  documentColumn?: DocumentColumn,
+  documentColumn?: DocumentColumn | null,
 ): boolean {
   if (!answer) return true;
   if (answer.status === 'missing' || answer.status === 'ambiguous') return true;
@@ -545,22 +552,32 @@ export function bulkApproveSafe(
   const skipped: Array<{ key: string; reason: string }> = [];
   for (const f of fields) {
     const answers = provisions[f] ?? [];
-    if (answers.length === 0) {
+    // D1 F1 (v0.11.4): the examined set is the document grid when the
+    // columns are supplied — an absent position is listed as skipped,
+    // so Review shows it as needing explicit review. Without columns
+    // the stored array is the examined set, as before.
+    const docCount = documentColumns.length > 0 ? documentColumns.length : answers.length;
+    if (docCount === 0) {
       skipped.push({ key: pairKey(f, 0), reason: 'missing — no answer for any document' });
       continue;
     }
-    answers.forEach((a, i) => {
+    for (let i = 0; i < docCount; i++) {
+      const a = answers[i];
       const key = pairKey(f, i);
-      if (next[key] === 'approved' || next[key] === 'rejected') return; // keep any recorded decision, never overwrite a reject
-      if (a.status === 'notApplicable') return; // needs no decision
+      if (next[key] === 'approved' || next[key] === 'rejected') continue; // keep any recorded decision, never overwrite a reject
+      if (!a) {
+        skipped.push({ key, reason: 'missing — no answer for this document' });
+        continue;
+      }
+      if (a.status === 'notApplicable') continue; // needs no decision
       if (isMateriallyUnresolved(a, documentColumns[i])) {
         skipped.push({ key, reason: unresolvedReason(a, documentColumns[i]) });
-        return;
+        continue;
       }
       next[key] = 'approved';
       nextSource[key] = 'bulk';
       approved.push(key);
-    });
+    }
   }
   return { decisions: next, approvalSource: nextSource, approved, skipped };
 }

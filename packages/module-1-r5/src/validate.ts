@@ -1,7 +1,7 @@
 import Ajv, { type ErrorObject } from 'ajv';
 import addFormats from 'ajv-formats';
 import schema from '../../../schema/r5.schema.json';
-import { normalizeR5Json, rateProvenanceEntries } from './types';
+import { normalizeR5Json, PROVISION_FIELDS, rateProvenanceEntries } from './types';
 import type { DocumentColumn, ProvisionAnswer, R5Json } from './types';
 
 const ajv = new Ajv({ allErrors: true, strict: false });
@@ -13,15 +13,37 @@ export interface ValidationResult {
   errors: string[];
 }
 
-/** Validate a parsed JSON value against schema/r5.schema.json. */
+/** Validate a parsed JSON value against schema/r5.schema.json.
+ * JSON Schema cannot express "one answer per document column"
+ * (cross-property), so the length equality is enforced here in code
+ * (D1 F2): an array entry whose length differs from
+ * documentColumns.length is rejected, naming the field and both
+ * counts. A legacy single-object entry is exempt — it is placed by
+ * citation at normalization (types.ts). */
 export function validateR5Json(data: unknown): ValidationResult {
   const valid = validate(data) as boolean;
-  if (valid) return { valid: true, errors: [] };
-  const errors = (validate.errors ?? []).map((e: ErrorObject) => {
-    const path = e.instancePath || '(root)';
-    return `${path}: ${e.message ?? 'invalid'}${e.params ? ` (${JSON.stringify(e.params)})` : ''}`;
-  });
-  return { valid: false, errors };
+  if (!valid) {
+    const errors = (validate.errors ?? []).map((e: ErrorObject) => {
+      const path = e.instancePath || '(root)';
+      return `${path}: ${e.message ?? 'invalid'}${e.params ? ` (${JSON.stringify(e.params)})` : ''}`;
+    });
+    return { valid: false, errors };
+  }
+  const d = data as R5Json;
+  const docCount = Array.isArray(d.documentColumns) ? d.documentColumns.length : 0;
+  if (docCount > 0 && d.provisions && typeof d.provisions === 'object') {
+    const errors: string[] = [];
+    for (const field of PROVISION_FIELDS) {
+      const entry = (d.provisions as Record<string, unknown>)[field];
+      if (Array.isArray(entry) && entry.length !== docCount) {
+        errors.push(
+          `provisions.${field}: must have one answer per document column (${docCount}), got ${entry.length}.`,
+        );
+      }
+    }
+    if (errors.length > 0) return { valid: false, errors };
+  }
+  return { valid: true, errors: [] };
 }
 
 /** Parse JSON text and validate it. Returns the data only when valid.
@@ -298,6 +320,6 @@ export function dataHasRates(data: R5Json): boolean {
     (c.pbgcAnnuityRate !== null && c.pbgcAnnuityRate !== undefined) ||
     (Array.isArray(c.pbgcLumpSumSegments) && c.pbgcLumpSumSegments.length > 0) ||
     (Array.isArray(c.pbgcAnnuitySchedule) && c.pbgcAnnuitySchedule.length > 0) ||
-    c.rateProvenance !== null
+    rateProvenanceEntries(c.rateProvenance).length > 0
   );
 }

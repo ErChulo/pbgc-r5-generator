@@ -34,6 +34,7 @@
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
+const { planDocBytes } = require('./planDocs.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(ROOT, 'r5-generator.html'), 'utf8');
@@ -126,7 +127,14 @@ check('compromise.js loaded (window.nlp)', !!ctx.window.nlp, 'scraper would fall
 (listeners['doc:DOMContentLoaded'] || []).forEach((fn) => fn());
 
 /* 1. extract the St. Rose PDF with the HTML's own extractor */
-const pdfBytes = fs.readFileSync('/home/hatch/workspace/user/files/1985_Plan_Document.pdf');
+const pdfBytes = planDocBytes('1985_Plan_Document.pdf', 'St. Rose PDF');
+if (!pdfBytes) {
+  // R3 (v0.11.4): every remaining check in this script reads the
+  // St. Rose PDF, so a skip here ends the run — the checks above
+  // already ran, and nothing failed.
+  console.log('\n' + passed + ' passed, ' + failed + ' failed');
+  process.exit(failed ? 1 : 0);
+}
 const extracted = ctx.R5Extract.extractPdf(new Uint8Array(pdfBytes));
 check('St. Rose PDF extracts text', typeof extracted.text === 'string' && extracted.text.length > 100000, 'chars ' + String(extracted.text && extracted.text.length));
 check('St. Rose PDF page count', extracted.pages === 71, 'pages ' + String(extracted.pages));

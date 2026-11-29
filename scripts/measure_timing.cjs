@@ -47,7 +47,7 @@ const FIXTURES = path.join(ROOT, 'tests', 'fixtures');
 const html = fs.readFileSync(path.join(ROOT, 'r5-generator.html'), 'utf8');
 // Output file follows the built HTML's own version (v0.10.0 fix: the name
 // was hardcoded to v0.9.0, so a run overwrote the v0.9.0 report).
-const versionMatch = /R5_PRODUCT_VERSION = '([0-9.]+)'/.exec(html);
+const versionMatch = /R5_PRODUCT_VERSION = '([0-9.]+(?:-rc\.\d+)?)'/.exec(html);
 const PRODUCT_VERSION = versionMatch ? versionMatch[1] : '0.9.0';
 const PERF_DOC = 'PERFORMANCE_v' + PRODUCT_VERSION + '.md';
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];

@@ -47,9 +47,14 @@ File used: `r5-generator.html` (version __________)
   For each document, tick **I read this document in full** in the
   document editor (Review step). An N/A that rests on a document
   search cannot reach final until you confirm you read that
-  document in full. Result: ____________________
+  document in full. An N/A needs a documented basis. A quoted
+  sentence from the source is a basis. It needs no read-in-full
+  tick. A search is a basis only for a full plan document. And
+  only when you tick the box. Result: ____________________
 - [ ] **10. Correct unresolved or unsupported results.**
-  Edit a wrong value. Reject a value with no support.
+  Edit a wrong value. Reject a value with no support. An N/A with
+  no basis blocks final, even if you do not reject it. A rejected
+  N/A blocks final until you fix it.
   A missing or ambiguous item needs your decision before the final.
   Result: ____________________
 - [ ] **11. Generate a draft R5.**
@@ -70,10 +75,12 @@ File used: `r5-generator.html` (version __________)
   Result: ____________________
 - [ ] **14. Test the final-publication gate.**
   Press **Generate final .docx**. The gate must block a case with
-  missing, ambiguous, or unsupported items, and must pass a clean
-  case. Try it with an N/A from a document you have not confirmed
+  missing, ambiguous, or unsupported items. An N/A with no basis
+  is an unsupported item. It must block final. Try it with a
+  document-search N/A from a document you have not confirmed
   read in full: the gate must refuse it, and must pass once you
-  tick the box. Try a mistyped case number (7 digits): Generate
+  tick the box. An N/A from a quoted sentence needs no tick. Try
+  a mistyped case number (7 digits): Generate
   must refuse it, and must pass once you fix it to 8 digits.
   Record what blocked it, if anything.
   Result: ____________________
@@ -86,10 +93,17 @@ File used: `r5-generator.html` (version __________)
 - **Draft.** A working document. You can generate it any time the
   review and the header are done. It is not final. Any edit re-opens
   a final document to draft.
-- **Final.** The document for the case file. The final gate must pass
-  first: header complete, every pair reviewed, every citation
-  complete, every document date confirmed, every document that an
-  N/A rests on confirmed read in full, imported rates fresh.
+- **Final.** The document for the case file. The final gate must
+  pass first. The header must be complete. Every pair must be
+  approved, except a supported N/A. A supported N/A needs no
+  approval. An N/A needs a documented basis. A basis is a quoted
+  sentence from the source. Or a full-document search with no
+  provision found. A search counts only for a full plan document.
+  And only when you confirm you read that document in full. A
+  quoted sentence needs no read-in-full tick. An N/A with no basis
+  blocks final. A rejected N/A blocks final. Every citation must be
+  complete. Every document date must be confirmed. Imported rates
+  must be fresh.
   A missing or ambiguous item needs your explicit per-item approval
   to reach final. A citation defect still blocks final, even after
   approval.
