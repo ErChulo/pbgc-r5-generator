@@ -1,5 +1,7 @@
 # PBGC R5 Generator
 
+FROZEN at r5-v0.11.4-rc.3. Changes only for a reported defect.
+
 Generator of the actual R5 work product — the Plan Summary — for PBGC
 terminated-plan casework.
 
