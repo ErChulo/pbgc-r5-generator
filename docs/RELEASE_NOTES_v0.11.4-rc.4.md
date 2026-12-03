@@ -6,7 +6,7 @@ with regression tests written before the fix. Schema stays
 v1.6.1 — no repair changed a shape. No test was removed or
 weakened. This is a reported-defect fix under the freeze
 ("FROZEN at r5-v0.11.4-rc.3. Changes only for a reported
-defect."). Do not push. Do not tag.
+defect."). Pushed, commit db26b7d. Tagged r5-v0.11.4-rc.4.
 
 ## What changed
 
