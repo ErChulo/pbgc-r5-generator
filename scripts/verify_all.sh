@@ -19,7 +19,7 @@ LOGDIR="/tmp/r5-verify-all"
 rm -rf "$LOGDIR"
 mkdir -p "$LOGDIR"
 
-VERSION="0.11.4-rc.3"
+VERSION="0.11.4-rc.4"
 HTML="$ROOT/r5-generator.html"
 
 declare -A SEC_STATUS SEC_DETAIL
@@ -174,6 +174,28 @@ run_one "DOCX" "placement_blocks_docx" python3 scripts/verify_placement_blocks_d
 run_one "DOCX" "placement_counts_docx" python3 scripts/verify_placement_counts_docx.py
 finish_section "DOCX"
 
+# ---- DOCXCHECK (strict .docx package check, after all writers) ----
+# Every .docx the harnesses wrote (e2e drafts/finals, placement,
+# rates, template fill) must pass scripts/docxcheck.py: well-formed
+# XML in every part, content types, relationships, WordprocessingML
+# structure. Any FAIL fails the run. The list is built from the files
+# on disk, so a harness that wrote nothing is caught, not skipped.
+DOCXCHECK_FILES=""
+for f in /tmp/e2e-*.docx /tmp/placement-*.docx /tmp/rates-filled.docx /tmp/rates-unfilled.docx /tmp/rates-pasted.docx /tmp/template-fill-demo.docx /tmp/template-fill-six.docx; do
+  [ -f "$f" ] && DOCXCHECK_FILES="$DOCXCHECK_FILES $f"
+done
+DOCXCHECK_COUNT=$(echo "$DOCXCHECK_FILES" | wc -w)
+if [ "$DOCXCHECK_COUNT" -eq 0 ]; then
+  echo "--- DOCXCHECK: no .docx outputs found to check"
+  echo "FAIL  docxcheck: no .docx outputs found" | tee "$LOGDIR/docxcheck.log"
+  SEC_STATUS["DOCXCHECK"]="FAIL"; SEC_DETAIL["DOCXCHECK"]="0 files checked"; TOTAL_FAILURES=$((TOTAL_FAILURES + 1))
+else
+  run_section "DOCXCHECK" "docxcheck" python3 "$ROOT/scripts/docxcheck.py" $DOCXCHECK_FILES
+  DOCXCHECK_OK=$(grep -cE '^OK' "$LOGDIR/docxcheck.log")
+  DOCXCHECK_FAILS=$(grep -cE '^FAIL' "$LOGDIR/docxcheck.log")
+  SEC_DETAIL["DOCXCHECK"]="$DOCXCHECK_OK files OK, $DOCXCHECK_FAILS failed ($DOCXCHECK_COUNT checked)"
+fi
+
 # ---- OFFLINE (inline greps on the shipped HTML) ----
 OFFLINE_LOG="$LOGDIR/offline.log"
 : >"$OFFLINE_LOG"
@@ -246,7 +268,7 @@ OPT_SKIPPED=$((OPT_SKIPPED + 1))
 if [ "$TOTAL_FAILURES" -eq 0 ]; then RC_RESULT="PASS"; else RC_RESULT="FAIL"; fi
 echo ""
 echo "R5 RELEASE VERIFICATION — v$VERSION"
-for key in "UNIT TESTS" "TYPESCRIPT" "ACTUARIAL" "HTML E2E" "DOCX" "TEMPLATE" "IMPORT" "RATES" "FINAL GATE" "OFFLINE" "BUILD"; do
+for key in "UNIT TESTS" "TYPESCRIPT" "ACTUARIAL" "HTML E2E" "DOCX" "DOCXCHECK" "TEMPLATE" "IMPORT" "RATES" "FINAL GATE" "OFFLINE" "BUILD"; do
   printf '%s: %s (%s)\n' "$key" "${SEC_STATUS[$key]:-FAIL}" "${SEC_DETAIL[$key]:-not run}"
 done
 echo "OPTIONAL TESTS PASSED/SKIPPED/FAILED: $OPT_PASSED/$OPT_SKIPPED/$OPT_FAILED"

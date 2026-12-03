@@ -570,3 +570,58 @@ describe('extractPdf — page-tree extraction (v0.9.0, P0-4)', () => {
     expect(r.pageTexts[0].text).toContain('Normal Retirement Age is age 65');
   });
 });
+
+describe('extractPdf strips XML-illegal control characters (v0.11.4-rc.4, R1)', () => {
+  // A font without a ToUnicode map often gives such codes: octal
+  // escapes in a Tj string that decode to C0 controls.
+  function controlCharPdf(): Buffer {
+    const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Normal retirement age\\002 means age 65\\013 here) Tj ET\n');
+    return assemblePdf([
+      '',
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      { dict: `<< /Length ${s1.length} >>`, data: s1 },
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]);
+  }
+  const ILLEGAL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
+  it('keeps the words, drops the control characters', () => {
+    const r = extractPdf(new Uint8Array(controlCharPdf()));
+    expect(r.error).toBeNull();
+    expect(r.text).toContain('Normal retirement age');
+    expect(r.text).toContain('means age 65');
+    expect(r.text).toContain('here');
+    expect(r.text).not.toMatch(ILLEGAL);
+  });
+  it('the structural form-feed page joiner still survives', () => {
+    // Two pages with text on both: the extractor joins them with a
+    // form feed, which the scraper reads as a page break. That
+    // structural \f must survive — only content \f becomes a space.
+    const s1 = Buffer.from('BT /F1 12 Tf 100 700 Tm (First page text here.) Tj ET\n');
+    const s2 = Buffer.from('BT /F1 12 Tf 100 700 Tm (Second page text here.) Tj ET\n');
+    const pdf = assemblePdf([
+      '',
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      { dict: `<< /Length ${s1.length} >>`, data: s1 },
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      { dict: `<< /Length ${s2.length} >>`, data: s2 },
+    ]);
+    const r = extractPdf(new Uint8Array(pdf));
+    expect(r.error).toBeNull();
+    expect(r.pages).toBe(2);
+    expect(r.text).toContain('First page text here.');
+    expect(r.text).toContain('Second page text here.');
+    expect(r.text).toContain('\f'); // page break between the two pages
+    expect(r.text.replace(/\f/g, '')).not.toMatch(ILLEGAL);
+  });
+  it('extractFile returns the same cleaned text', () => {
+    const r = extractFile(new Uint8Array(controlCharPdf()), 'plan.pdf');
+    expect(r.error).toBeNull();
+    expect(r.text).not.toMatch(ILLEGAL);
+    expect(r.text).toContain('Normal retirement age');
+  });
+});

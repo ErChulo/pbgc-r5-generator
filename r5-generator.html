@@ -110,7 +110,7 @@ footer{max-width:1000px;margin:0 auto;padding:16px}
 <header><div class="wrap"><div><h1>PBGC R5 Generator</h1><p>Plan Summary — turn plan documents into a filled R5 Word document.</p><p class="small" style="color:#cbd5e1">Single file. Double-click to open. No install, no server, no internet needed. Synthetic data only.</p></div><div><button type="button" id="helpBtn">Help ?</button> <button type="button" class="primary" id="demoBtn">Try the demo</button></div></div></header>
 <ol id="stepper" aria-label="Workflow steps"></ol>
 <main id="main"></main>
-<footer class="small">R5 Generator v0.11.4-rc.3 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
+<footer class="small">R5 Generator v0.11.4-rc.4 — single HTML file. No LLM in the calculation or generation path. UI built with the PBGC Design System v1.1.0 draft (Helvetica Neue / Arial — no font is downloaded; v1.1.0 is a draft for COLA / Section 508 review, not approved). Deterministic generation; human approval is the gate; every provision value carries its citation. .docx/.pdf text extraction runs inside this file (no server, no OCR).</footer>
 <div id="overlay"></div>
 <div id="tourbar" hidden></div>
 <script>
@@ -4726,6 +4726,21 @@ function readZip(bytes) {
   return out;
 }
 
+/** XML-illegal characters (v0.11.4-rc.4, R1): plan documents can
+ * carry invisible C0 controls — PDF fonts without a ToUnicode map
+ * often give such codes — and raw U+FFFE/U+FFFF. Written into a
+ * .docx they make word/document.xml not well-formed, so Word refuses
+ * the file. Vertical tab and form feed become a space (they separate
+ * words); other C0 controls (except tab, LF, CR) and U+FFFE/U+FFFF
+ * are removed. This runs on extracted content text only: the
+ * structural form-feed page joiner is added after it, in extractPdf,
+ * so page breaks survive. */
+function stripXmlIllegalChars(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/[\u000B\u000C]/g, ' ')
+    .replace(/[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]/g, '');
+}
+
 /* ---------------- .docx text ---------------- */
 function decodeXmlText(xml) {
   // Paragraphs in document order; table cells appear as their own lines.
@@ -4750,7 +4765,7 @@ function extractDocx(bytes) {
     if (!xml) return { kind: "docx", text: "", pages: null, chars: 0, error: "No word/document.xml in this .docx — is it a Word document?" };
     var text = decodeXmlText(new TextDecoder("utf-8").decode(xml));
     // Trim trailing blank lines, keep the rest as-is for the scraper.
-    text = text.replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+    text = stripXmlIllegalChars(text.replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, ""));
     return { kind: "docx", text: text, pages: null, chars: text.length, error: null, entries: Object.keys(entries) };
   } catch (e) {
     return { kind: "docx", text: "", pages: null, chars: 0, error: "Could not read this .docx: " + (e && e.message ? e.message : String(e)) };
@@ -5213,7 +5228,7 @@ function extractPdf(bytes) {
     });
     var pageTexts = pageOrder.map(function (pg) {
       var key = pg === 'unknown' ? 'unknown' : pg;
-      return { page: pg === 'unknown' ? null : pg, verified: pageNumbering === 'object', text: pageLines[key].join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '') };
+      return { page: pg === 'unknown' ? null : pg, verified: pageNumbering === 'object', text: stripXmlIllegalChars(pageLines[key].join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '')) };
     }).filter(function (pt) { return pt.text.length > 0; });
     // Page count fallback: when the page tree is visible the map's
     // count is authoritative. When it is hidden in compressed object
@@ -5257,11 +5272,12 @@ if (typeof globalThis !== "undefined") {
     inflate: inflate, inflateZlib: inflateZlib, readZip: readZip,
     extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile,
     decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine,
-    pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams
+    pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams,
+    stripXmlIllegalChars: stripXmlIllegalChars
   };
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine, pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams };
+  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine, pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams, stripXmlIllegalChars: stripXmlIllegalChars };
 }
 
 // Flexible JSON import — plain JavaScript, no modules, no fetch.
@@ -7292,8 +7308,28 @@ function effectiveFillData(data, footnoteDocuments, sameMarks) {
    w:tr, w:tc no nested w:tc, w:p no nested w:p, w:r no nested w:r), so
    tfSplitBalanced can split them by depth-counting one tag at a time. */
 
-function tfEscXml(s) {
+/** XML 1.0 allows only tab, LF, CR, #x20-#xD7FF, #xE000-#xFFFD,
+ * #x10000-#x10FFFF in content. Values from plan documents and JSON
+ * imports can carry invisible C0 controls and U+FFFE/U+FFFF; written
+ * raw they make word/document.xml not well-formed and Word refuses
+ * the file (v0.11.4-rc.4, R1). Strip them before any XML text is
+ * written: vertical tab and form feed become a space (they separate
+ * words); other C0 controls (except tab, LF, CR) and U+FFFE/U+FFFF
+ * are removed. */
+function tfStripXmlIllegalChars(s) {
   return String(s === null || s === undefined ? '' : s)
+    .replace(/[\u000B\u000C]/g, ' ')
+    .replace(/[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]/g, '');
+}
+/** True when the strip rule would change v (null/undefined never change). */
+function tfStripChanged(v) {
+  if (v === null || v === undefined) return false;
+  return tfStripXmlIllegalChars(v) !== String(v);
+}
+/** Final guard: every XML text writer in the fill goes through here,
+ * so imported JSON is safe too. Escapes & < > after stripping. */
+function tfEscXml(s) {
+  return tfStripXmlIllegalChars(s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 function tfUnescXml(s) {
@@ -7564,31 +7600,32 @@ function tfAnnu(h, c, prov, i) {
 function fillHeaderTable(tableXml, data, h) {
   var cells = tfTableCells(tableXml);
   var m = data.planMetadata, c = data.coverPage;
-  function set(row, cell, value) {
+  function set(row, cell, value, field) {
+    if (field && tfStripChanged(value)) h.noteStripped(field, null);
     return { row: row, cell: cell, text: tfSetCellLines(cells[row][cell], [value]) };
   }
   var edits = [
-    set(0, 1, h.headerPlanNameCell(m.planName, m.planNumber)),
-    set(1, 1, tfFmt(m.caseNumber)),
-    set(1, 3, tfFmt(m.caseProcessingSection)),
-    set(2, 1, tfFmt(m.actuary)),
-    set(3, 1, tfFmt(m.auditor)),
-    set(4, 1, tfFmt(c.dopt)),
-    set(4, 3, tfFmt(c.dotr)),
-    set(5, 1, tfFmt(c.nodDate)),
-    set(5, 3, tfFmt(c.noitDate)),
-    set(6, 1, tfFmt(c.bpd)),
-    set(6, 3, tfFmt(c.dobf)),
+    set(0, 1, h.headerPlanNameCell(m.planName, m.planNumber), 'planName'),
+    set(1, 1, tfFmt(m.caseNumber), 'caseNumber'),
+    set(1, 3, tfFmt(m.caseProcessingSection), 'caseProcessingSection'),
+    set(2, 1, tfFmt(m.actuary), 'actuary'),
+    set(3, 1, tfFmt(m.auditor), 'auditor'),
+    set(4, 1, tfFmt(c.dopt), 'dopt'),
+    set(4, 3, tfFmt(c.dotr), 'dotr'),
+    set(5, 1, tfFmt(c.nodDate), 'nodDate'),
+    set(5, 3, tfFmt(c.noitDate), 'noitDate'),
+    set(6, 1, tfFmt(c.bpd), 'bpd'),
+    set(6, 3, tfFmt(c.dobf), 'dobf'),
     /* Row 7 cell 1 overwrites the shell's pre-printed "Ongoing"; an
        unknown employer status clears it — never claim "Ongoing"
        without evidence. Cell 2 ("Yes/No") has no R5 field: untouched. */
-    set(7, 1, tfFmt(m.employerStatus)),
-    set(7, 4, tfFmt(c.facilityClosingDate)),
+    set(7, 1, tfFmt(m.employerStatus), 'employerStatus'),
+    set(7, 4, tfFmt(c.facilityClosingDate), 'facilityClosingDate'),
     /* Row 8 cell 1 overwrites the shell's "Yes/No" prompt. */
-    set(8, 1, tfFmt(m.successorPlan)),
-    set(9, 1, tfMoney(m.planAssets)),
-    set(9, 3, (m.sparr === null || m.sparr === undefined) ? '' : m.sparr + '%'),
-    set(10, 1, tfFmt(m.fundingStatus)),
+    set(8, 1, tfFmt(m.successorPlan), 'successorPlan'),
+    set(9, 1, tfMoney(m.planAssets), 'planAssets'),
+    set(9, 3, (m.sparr === null || m.sparr === undefined) ? '' : m.sparr + '%', 'sparr'),
+    set(10, 1, tfFmt(m.fundingStatus), 'fundingStatus'),
   ];
   return tfReplaceCells(tableXml, edits);
 }
@@ -7596,16 +7633,17 @@ function fillHeaderTable(tableXml, data, h) {
 function fillRatesTable(tableXml, data, h) {
   var cells = tfTableCells(tableXml);
   var c = data.coverPage, prov = c.rateProvenance || null;
-  function set(row, cell, value) {
+  function set(row, cell, value, field) {
+    if (field && tfStripChanged(value)) h.noteStripped(field, null);
     return { row: row, cell: cell, text: tfSetCellLines(cells[row][cell], [value]) };
   }
   /* Row 2 cell 3 is a vMerge continuation of row 1 cell 3: never written. */
   var edits = [
-    set(0, 1, tfLump(h, c, prov, 0)),
-    set(1, 1, tfLump(h, c, prov, 1)),
-    set(2, 1, tfLump(h, c, prov, 2)),
-    set(0, 3, tfAnnu(h, c, prov, 0)),
-    set(1, 3, tfAnnu(h, c, prov, 1)),
+    set(0, 1, tfLump(h, c, prov, 0), 'lumpSumSegment1'),
+    set(1, 1, tfLump(h, c, prov, 1), 'lumpSumSegment2'),
+    set(2, 1, tfLump(h, c, prov, 2), 'lumpSumSegment3'),
+    set(0, 3, tfAnnu(h, c, prov, 0), 'annuitySchedule1'),
+    set(1, 3, tfAnnu(h, c, prov, 1), 'annuitySchedule2'),
   ];
   return tfReplaceCells(tableXml, edits);
 }
@@ -7619,7 +7657,12 @@ function fillProvisionsTable(tableXml, data, h, blockStart, sameMarks) {
   var cols = data.documentColumns;
   var edits = [];
   function hasDoc(k) { return blockStart + k < cols.length; }
-  function set(row, k, lines) {
+  function set(row, k, lines, field, di) {
+    if (field) {
+      for (var li = 0; li < lines.length; li++) {
+        if (tfStripChanged(lines[li])) { h.noteStripped(field, di); break; }
+      }
+    }
     edits.push({ row: row, cell: 1 + k, text: tfSetCellLines(cells[row][1 + k], lines) });
   }
   for (var k = 0; k < 3; k++) {
@@ -7631,11 +7674,13 @@ function fillProvisionsTable(tableXml, data, h, blockStart, sameMarks) {
       set(6, k, ['']);
     } else {
       var col = cols[di];
+      if (tfStripChanged(col.effectiveDate)) h.noteStripped('effectiveDate', di);
+      if (tfStripChanged(formatPhaseIn(col))) h.noteStripped('phaseIn', di);
       edits.push({ row: 1, cell: 1 + k, text: tfFillEffectiveCell(cells[1][1 + k], col) });
       var adop = adoptionDateForDoc(data, di);
-      set(2, k, [adop === null || adop === undefined ? '' : String(adop)]);
-      set(5, k, h.provisionCellForDoc(data.provisions.planAnniversary, di, cols, sameMarks['planAnniversary:' + di] === true).split('\n'));
-      set(6, k, [(col.imageViewerDocumentNumbers || []).join(', ')]);
+      set(2, k, [adop === null || adop === undefined ? '' : String(adop)], 'adoptionDate', di);
+      set(5, k, h.provisionCellForDoc(data.provisions.planAnniversary, di, cols, sameMarks['planAnniversary:' + di] === true).split('\n'), 'planAnniversary', di);
+      set(6, k, [(col.imageViewerDocumentNumbers || []).join(', ')], 'imageViewerDocumentNumbers', di);
     }
   }
   (h.provisionRows || []).forEach(function (pr, i) {
@@ -7647,6 +7692,7 @@ function fillProvisionsTable(tableXml, data, h, blockStart, sameMarks) {
         continue;
       }
       var text = h.provisionCellForDoc(data.provisions[pr.field], di2, cols, sameMarks[pr.field + ':' + di2] === true);
+      if (tfStripChanged(text)) h.noteStripped(pr.field, di2);
       edits.push({ row: i, cell: 1 + k2, text: tfSetCellLines(cells[i][1 + k2], String(text).split('\n')) });
     }
   });
@@ -7661,6 +7707,20 @@ function fillProvisionsTable(tableXml, data, h, blockStart, sameMarks) {
  * "Generated by..." footer) are gone: the shell already has its title,
  * and provenance lives in the audit log. */
 function fillDocumentXml(docXml, data, deps, sameMarks) {
+  /* Notes for values the tfEscXml guard cleaned (v0.11.4-rc.4, R1):
+     when deps.fillNotes is an array, one note per field+document is
+     recorded — never a blocker, never a second note for the same cell.
+     The app shows these with the generated document; the fill itself
+     is never blocked by them. */
+  var fillNotes = (deps && Array.isArray(deps.fillNotes)) ? deps.fillNotes : null;
+  var strippedNoted = {};
+  function noteStripped(field, docIndex) {
+    if (!fillNotes) return;
+    var key = field + ':' + (docIndex === null || docIndex === undefined ? '' : docIndex);
+    if (strippedNoted[key]) return;
+    strippedNoted[key] = true;
+    fillNotes.push({ field: field, docIndex: (docIndex === null || docIndex === undefined ? null : docIndex), note: 'invisible control characters removed' });
+  }
   var h = {
     headerPlanNameCell: tfNeed(deps, 'headerPlanNameCell'),
     lumpSumSegmentText: tfNeed(deps, 'lumpSumSegmentText'),
@@ -7669,6 +7729,7 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
     provisionCellForDoc: tfNeed(deps, 'provisionCellForDoc'),
     blockDocuments: tfNeed(deps, 'blockDocuments'),
     provisionRows: (deps && Array.isArray(deps.provisionRows)) ? deps.provisionRows : null,
+    noteStripped: noteStripped,
   };
   if (!h.provisionRows) throw new Error('template fill: missing helper "provisionRows" — pass PROVISION_ROWS in deps.');
   sameMarks = sameMarks || {};
@@ -7703,13 +7764,17 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
   edits.push({ start: tables[0].start, end: tables[0].end, text: fillHeaderTable(tables[0].xml, data, h), order: 0 });
   edits.push({ start: tables[1].start, end: tables[1].end, text: fillRatesTable(tables[1].xml, data, h), order: 0 });
   edits.push({ start: tables[2].start, end: tables[2].end, text: fillProvisionsTable(tables[2].xml, data, h, 0, sameMarks), order: 0 });
-  edits.push({ start: origPara.start, end: origPara.end, text: tfFillOriginalPlanPara(origPara.xml, originalPlanEffectiveDateForDoc(data)), order: 0 });
+  var origDate = originalPlanEffectiveDateForDoc(data);
+  if (tfStripChanged(origDate)) noteStripped('originalPlanEffectiveDate', null);
+  edits.push({ start: origPara.start, end: origPara.end, text: tfFillOriginalPlanPara(origPara.xml, origDate), order: 0 });
   if (footnotes.length) {
     var footnoteParas = footnotes.map(function (f, n) {
       var runs = tfSplitBalanced(historyPara.xml, 'w:r');
       if (!runs.length) throw new Error('template fill: history paragraph has no run — wrong shell?');
+      var fnText = 'Footnote ' + (n + 1) + ' — ' + minorAmendmentFootnoteText(f);
+      if (tfStripChanged(fnText)) noteStripped('minorAmendmentFootnote', n);
       return tfParaWithRuns(historyPara.xml,
-        [tfSetRunText(runs[0].xml, 'Footnote ' + (n + 1) + ' — ' + minorAmendmentFootnoteText(f))], true);
+        [tfSetRunText(runs[0].xml, fnText)], true);
     }).join('');
     edits.push({ start: historyPara.end, end: historyPara.end, text: footnoteParas, order: 0 });
   }
@@ -7749,6 +7814,7 @@ function fillTemplate(shellBytes, data, deps, sameMarks) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
+    tfStripXmlIllegalChars: tfStripXmlIllegalChars,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
     originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
     minorAmendmentFootnoteText: minorAmendmentFootnoteText,
@@ -7760,6 +7826,7 @@ if (typeof module !== 'undefined' && module.exports) {
 if (typeof globalThis !== 'undefined') {
   globalThis.R5TemplateFill = {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
+    tfStripXmlIllegalChars: tfStripXmlIllegalChars,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
     originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
     minorAmendmentFootnoteText: minorAmendmentFootnoteText,
@@ -7808,7 +7875,7 @@ if (typeof globalThis !== 'undefined') {
 
 var R5_CONTRIBUTION_PROTOCOL_VERSION = '0.1.0';
 var R5_PRODUCT_ID = 'R5';
-var R5_PRODUCT_VERSION = '0.11.4-rc.3';
+var R5_PRODUCT_VERSION = '0.11.4-rc.4';
 var R5_CONTRIBUTION_DOWNSTREAM = ['R1'];
 var IMAGE_VIEWER_NUMBER_PENDING = 'Image Viewer document number pending';
 
@@ -12029,7 +12096,7 @@ var RATES_CALC_XLSX_B64 =
   "FAAAAAgAUI9UXaE7z04bAQAA3AMAABMAAAAAAAAAAAAAAKSBzh8AAFtDb250ZW50X1R5cGVzXS54bWxQSwUGAAAAAAkACQBJAgAA" +
   "GiEAAAAA";
 
-/* R5 Generator v0.11.4-rc.3 — single file. Plain JavaScript, no modules, no fetch,
+/* R5 Generator v0.11.4-rc.4 — single file. Plain JavaScript, no modules, no fetch,
    no external files, no libraries. Everything runs locally from file://.
    No LLM in the calculation or generation path. v0.4 added document text
    extraction inside the file (R5Extract: .docx ZIP + minimal PDF reader);
@@ -12077,7 +12144,7 @@ var TOUR = [
 ];
 
 var state = { step:0, data:null, docs:[], decisions:{}, approvalSource:{}, bulkSkipped:[], citationVerifications:[], finalBlockers:[], edited:{}, docEdits:[], sameMarks:{}, bulkApprovals:[], errors:[],
-  generated:null, generatedName:"", downloaded:false, contributionExport:null, contributionDownloaded:false, tour:0, tourOn:false,
+  generated:null, generatedName:"", downloaded:false, contributionExport:null, contributionDownloaded:false, tour:0, tourOn:false, fillNotes:[],
   jsonText:"", pastedText:"", editing:null, extracting:null,
   flexInfo:[], flexUnmapped:[], flexConflicts:[], headerConflicts:[],
   flexSources:[], flexSourceType:"Other", flexSourceLabel:"",
@@ -13528,6 +13595,7 @@ function render(){
       var shareAudit=shareAvailableFor(new Blob(["{}"],{type:"application/json"}), "r5-audit-log.json");
       var shareContribution=shareAvailableFor(new Blob(["{}"],{type:"application/json"}), "r5.contribution.json");
       h+='<p>Your filled R5 Word document is ready. Open it in Word or LibreOffice and check the header, the rates cells, and the provisions tables before you file it.</p>'
+        +(state.fillNotes&&state.fillNotes.length?'<p class="small" role="status"><strong>Values cleaned before filling:</strong> invisible control characters were removed from '+state.fillNotes.length+' value(s) so Word can open the file. Check the wording still reads right: '+state.fillNotes.map(function(n){ return esc(n.field)+(n.docIndex!==null&&n.docIndex!==undefined?' (document '+(n.docIndex+1)+')':'')+' \u2014 '+esc(n.note); }).join('; ')+'.</p>':"")
         +'<p class="small" role="status">Document status: <strong>'+((state.data&&state.data.documentStatus==="final")?"Final \u2014 the final gate passed.":"Draft \u2014 not final.")+'</strong></p>'
         +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="primary" data-action="download-docx">Download '+esc(state.generatedName)+'</button> '+(shareDocx?'<button type="button" data-action="share-docx">Share the .docx\u2026</button> ':"")+'<button type="button" data-action="download-audit">Download audit log (JSON)</button>'+(shareAudit?' <button type="button" data-action="share-audit">Share audit log\u2026</button>':"")+'</div>'
         +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" data-action="download-contribution">Download contribution (JSON)</button> '+(shareContribution?'<button type="button" data-action="share-contribution">Share contribution\u2026</button> ':"")+'</div>'
@@ -14348,6 +14416,7 @@ function buildGeneratedDocx(eff){
     if(typeof R5TemplateFill==="undefined" || !R5TemplateFill.fillTemplate) throw new Error("Template fill is not loaded (R5TemplateFill).");
     if(typeof PLAN_SUMMARY_SHELL_B64==="undefined" || !PLAN_SUMMARY_SHELL_B64) throw new Error("The Plan Summary shell is not embedded (PLAN_SUMMARY_SHELL_B64).");
     var shellBytes=R5RatesCalc.decodeBase64ToBytes(PLAN_SUMMARY_SHELL_B64);
+    var fillNotes=[];
     var bytes=R5TemplateFill.fillTemplate(shellBytes, eff, {
       readZip:R5Extract.readZip, buildZip:buildZip,
       headerPlanNameCell:headerPlanNameCell,
@@ -14356,9 +14425,12 @@ function buildGeneratedDocx(eff){
       blockDocuments:blockDocuments, provisionRows:PROVISION_ROWS,
       /* v0.11.0 (P1 minor amendments): the ordering's footnote list —
          minor amendments render as footnotes, not columns. */
-      footnoteDocuments:(state.reconciliation&&state.reconciliation.footnoteDocuments)||[]
+      footnoteDocuments:(state.reconciliation&&state.reconciliation.footnoteDocuments)||[],
+      /* v0.11.4-rc.4 (R1): values the fill guard cleaned of invisible
+         control characters — shown with the document, never a blocker. */
+      fillNotes:fillNotes
     }, state.sameMarks);
-    return {ok:true, bytes:bytes};
+    return {ok:true, bytes:bytes, fillNotes:fillNotes};
   }catch(err){
     return {ok:false, error:"Generation failed: "+(err && err.message ? err.message : String(err))};
   }
@@ -14384,9 +14456,10 @@ function handleAction(a){
     var built=buildGeneratedDocx(eff);
     if(!built.ok){
       state.errors=[built.error];
-      state.generated=null; state.contributionExport=null; state.contributionDownloaded=false; render(); return;
+      state.generated=null; state.fillNotes=[]; state.contributionExport=null; state.contributionDownloaded=false; render(); return;
     }
     state.errors=[];
+    state.fillNotes=built.fillNotes||[];
     state.generated=new Blob([built.bytes],{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
     state.generatedName=(eff.planMetadata.caseNumber||"draft")+"R5.docx";
     state.step=4; render();
@@ -14404,11 +14477,12 @@ function handleAction(a){
     var builtF=buildGeneratedDocx(pub.data);
     if(!builtF.ok){
       state.errors=[builtF.error];
-      state.generated=null; state.contributionExport=null; state.contributionDownloaded=false; render(); return;
+      state.generated=null; state.fillNotes=[]; state.contributionExport=null; state.contributionDownloaded=false; render(); return;
     }
     state.data.documentStatus="final";
     state.finalBlockers=[];
     state.errors=[];
+    state.fillNotes=builtF.fillNotes||[];
     state.generated=new Blob([builtF.bytes],{type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"});
     state.generatedName=(effF.planMetadata.caseNumber||"draft")+"R5.docx";
     state.step=4; render();
@@ -14535,6 +14609,7 @@ function showHelp(){
     +'<li><strong>Generate is locked.</strong> The header is incomplete (plan name, case number, DOPT), or items are still pending. The locked message names what is missing.</li>'
     +'<li><strong>The .docx will not open.</strong> Check where the file was saved. On an iPhone use Share the .docx. A download from inside another app may not save anywhere at all.</li></ul>'
     +'<h3>Glossary</h3><ul>'+GLOSSARY.map(function(g){return '<li><strong>'+esc(g[0])+'</strong> \u2014 '+esc(g[1])+'</li>';}).join("")+'</ul>'
+    +'<h3>What\u2019s new \u2014 v0.11.4-rc.4</h3><p class="small">What v0.11.4-rc.4 fixed: invisible control characters from a plan document can no longer make the Word file unreadable. A PDF whose font has no text map can put codes like U+0002 and U+000B in the extracted text; those codes went raw into the Word file and Word could not open it. Extraction now drops them (vertical tab and form feed become a space, the rest are removed), and the fill strips them again as a final guard, so imported JSON is safe too. When the guard cleans a value, the Download step names the field. The demo Word file is unchanged except version text. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.4-rc.3</h3><p class="small">What v0.11.4-rc.3 fixed: a removal sentence is now an explicit N/A only when the whole sentence matches one of three plain forms — "The Plan does not provide a lump sum option.", "The Plan provides no lump sum option.", "No lump sum option is provided under the Plan." An effective-date clause at the start is not an exception, and "for any Participant" limits nothing. Every other removal sentence — an exception the word list does not know ("Save as provided in Section 6.4, ...", "With the exception of mandatory cash-outs, ...") or a population limit ("... to Participants covered by a collective bargaining agreement") — now reads ambiguous and goes to review, never N/A. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.4-rc.1</h3><p class="small">What v0.11.4-rc.1 fixed: the final gate now checks every provision in every document column — a missing answer in any column blocks final, and an answer past the last column blocks final too. A conditional removal sentence (an exception, a population limit, or a dollar cap) now reads ambiguous and goes to review, never N/A. A rates record now counts only when it has entries — an empty record no longer blocks final. The test and build checks now run from a clean copy with no outside files: the compromise library and the shell and rates files are vendored in the repo, and the sample-plan checks skip cleanly when the sample plans are not on the machine. The Help text and the checklist now state the N/A rules as the code runs them: an N/A needs a documented basis, a quoted sentence needs no read-in-full tick, and no approval clears an N/A with no basis. Office Word and office browser checks are still office verification, not claimed here.</p>'
     +'<h3>What\u2019s new \u2014 v0.11.3</h3><p class="small">What v0.11.3 fixed: eight defects found in review. A stale rates import now clears the SPARR too, but only when a SPARR input changed (NOIT date, NOD date, or termination type) and only when the SPARR came from the calculator; a lone calculator SPARR is now freshness-checked by the final gate; and a re-import whose SPARR was refused no longer keeps the old SPARR. The scraper now reads the service kind a sentence names — a Vesting-Service or Credited-Service sentence is no longer read as an eligibility rule, disability years keep their kind, early-retirement lists keep every alternative and the OR, and word-form years such as thirty now read in section blocks. A document-level citation that fits two columns, or names no reviewed column, is now dropped with a blocking warning instead of being cited as verified evidence. The final gate now blocks on uncertain amendment materiality in the same way the app already did, and editing the header after final generation now re-opens the document to draft and clears the stale download. Office Word and office browser checks are still office verification, not claimed here.</p>'

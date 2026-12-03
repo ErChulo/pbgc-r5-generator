@@ -4,7 +4,9 @@
 // against a minimal SYNTHETIC shell ZIP built in this file (not the
 // real shell bytes), plus against the real shell bytes where useful.
 import { describe, expect, it } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
@@ -662,4 +664,36 @@ describe('no made-up date remains', () => {
     if (html.includes('2000-01-01')) bad.push('r5-generator.html');
     expect(bad).toEqual([]);
   });
+});
+
+describe('template fill strips XML-illegal control characters (v0.11.4-rc.4, R1)', () => {
+  // Every code point the fill must never write raw into document.xml:
+  // C0 controls except tab, LF, CR (vertical tab and form feed become
+  // a space; the rest are removed), plus U+FFFE/U+FFFF.
+  const ILLEGAL_CODE_POINTS = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+    0x0b, 0x0c,
+    0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+    0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+    0xfffe, 0xffff,
+  ];
+  const FIELD = PROVISION_ROWS[29].field; // 'Accrual Factor' in the demo
+  const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
+  for (const cp of ILLEGAL_CODE_POINTS) {
+    it('U+' + cp.toString(16).toUpperCase().padStart(4, '0') + ' in a provision value still fills a Word-readable .docx', () => {
+      const d = demoData();
+      d.provisions[FIELD][0].value = 'Value' + String.fromCharCode(cp) + 'with control';
+      const notes = [];
+      const bytes = fillTemplate(loadShellDocx(), d, { ...deps, fillNotes: notes }, {});
+      const dir = mkdtempSync(path.join(tmpdir(), 'r5-rc4-fill-'));
+      const file = path.join(dir, 'fill.docx');
+      writeFileSync(file, bytes);
+      const out = execFileSync('python3', [path.join(REPO_ROOT, 'scripts', 'docxcheck.py'), file], { encoding: 'utf8' });
+      expect(out).toMatch(/^OK/);
+      expect(notes).toContainEqual({ field: FIELD, docIndex: 0, note: 'invisible control characters removed' });
+      const after = readZip(bytes);
+      const xml = new TextDecoder().decode(after['word/document.xml']);
+      expect(xml).not.toContain(String.fromCharCode(cp));
+    });
+  }
 });

@@ -258,8 +258,28 @@ function effectiveFillData(data, footnoteDocuments, sameMarks) {
    w:tr, w:tc no nested w:tc, w:p no nested w:p, w:r no nested w:r), so
    tfSplitBalanced can split them by depth-counting one tag at a time. */
 
-function tfEscXml(s) {
+/** XML 1.0 allows only tab, LF, CR, #x20-#xD7FF, #xE000-#xFFFD,
+ * #x10000-#x10FFFF in content. Values from plan documents and JSON
+ * imports can carry invisible C0 controls and U+FFFE/U+FFFF; written
+ * raw they make word/document.xml not well-formed and Word refuses
+ * the file (v0.11.4-rc.4, R1). Strip them before any XML text is
+ * written: vertical tab and form feed become a space (they separate
+ * words); other C0 controls (except tab, LF, CR) and U+FFFE/U+FFFF
+ * are removed. */
+function tfStripXmlIllegalChars(s) {
   return String(s === null || s === undefined ? '' : s)
+    .replace(/[\u000B\u000C]/g, ' ')
+    .replace(/[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]/g, '');
+}
+/** True when the strip rule would change v (null/undefined never change). */
+function tfStripChanged(v) {
+  if (v === null || v === undefined) return false;
+  return tfStripXmlIllegalChars(v) !== String(v);
+}
+/** Final guard: every XML text writer in the fill goes through here,
+ * so imported JSON is safe too. Escapes & < > after stripping. */
+function tfEscXml(s) {
+  return tfStripXmlIllegalChars(s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 function tfUnescXml(s) {
@@ -530,31 +550,32 @@ function tfAnnu(h, c, prov, i) {
 function fillHeaderTable(tableXml, data, h) {
   var cells = tfTableCells(tableXml);
   var m = data.planMetadata, c = data.coverPage;
-  function set(row, cell, value) {
+  function set(row, cell, value, field) {
+    if (field && tfStripChanged(value)) h.noteStripped(field, null);
     return { row: row, cell: cell, text: tfSetCellLines(cells[row][cell], [value]) };
   }
   var edits = [
-    set(0, 1, h.headerPlanNameCell(m.planName, m.planNumber)),
-    set(1, 1, tfFmt(m.caseNumber)),
-    set(1, 3, tfFmt(m.caseProcessingSection)),
-    set(2, 1, tfFmt(m.actuary)),
-    set(3, 1, tfFmt(m.auditor)),
-    set(4, 1, tfFmt(c.dopt)),
-    set(4, 3, tfFmt(c.dotr)),
-    set(5, 1, tfFmt(c.nodDate)),
-    set(5, 3, tfFmt(c.noitDate)),
-    set(6, 1, tfFmt(c.bpd)),
-    set(6, 3, tfFmt(c.dobf)),
+    set(0, 1, h.headerPlanNameCell(m.planName, m.planNumber), 'planName'),
+    set(1, 1, tfFmt(m.caseNumber), 'caseNumber'),
+    set(1, 3, tfFmt(m.caseProcessingSection), 'caseProcessingSection'),
+    set(2, 1, tfFmt(m.actuary), 'actuary'),
+    set(3, 1, tfFmt(m.auditor), 'auditor'),
+    set(4, 1, tfFmt(c.dopt), 'dopt'),
+    set(4, 3, tfFmt(c.dotr), 'dotr'),
+    set(5, 1, tfFmt(c.nodDate), 'nodDate'),
+    set(5, 3, tfFmt(c.noitDate), 'noitDate'),
+    set(6, 1, tfFmt(c.bpd), 'bpd'),
+    set(6, 3, tfFmt(c.dobf), 'dobf'),
     /* Row 7 cell 1 overwrites the shell's pre-printed "Ongoing"; an
        unknown employer status clears it — never claim "Ongoing"
        without evidence. Cell 2 ("Yes/No") has no R5 field: untouched. */
-    set(7, 1, tfFmt(m.employerStatus)),
-    set(7, 4, tfFmt(c.facilityClosingDate)),
+    set(7, 1, tfFmt(m.employerStatus), 'employerStatus'),
+    set(7, 4, tfFmt(c.facilityClosingDate), 'facilityClosingDate'),
     /* Row 8 cell 1 overwrites the shell's "Yes/No" prompt. */
-    set(8, 1, tfFmt(m.successorPlan)),
-    set(9, 1, tfMoney(m.planAssets)),
-    set(9, 3, (m.sparr === null || m.sparr === undefined) ? '' : m.sparr + '%'),
-    set(10, 1, tfFmt(m.fundingStatus)),
+    set(8, 1, tfFmt(m.successorPlan), 'successorPlan'),
+    set(9, 1, tfMoney(m.planAssets), 'planAssets'),
+    set(9, 3, (m.sparr === null || m.sparr === undefined) ? '' : m.sparr + '%', 'sparr'),
+    set(10, 1, tfFmt(m.fundingStatus), 'fundingStatus'),
   ];
   return tfReplaceCells(tableXml, edits);
 }
@@ -562,16 +583,17 @@ function fillHeaderTable(tableXml, data, h) {
 function fillRatesTable(tableXml, data, h) {
   var cells = tfTableCells(tableXml);
   var c = data.coverPage, prov = c.rateProvenance || null;
-  function set(row, cell, value) {
+  function set(row, cell, value, field) {
+    if (field && tfStripChanged(value)) h.noteStripped(field, null);
     return { row: row, cell: cell, text: tfSetCellLines(cells[row][cell], [value]) };
   }
   /* Row 2 cell 3 is a vMerge continuation of row 1 cell 3: never written. */
   var edits = [
-    set(0, 1, tfLump(h, c, prov, 0)),
-    set(1, 1, tfLump(h, c, prov, 1)),
-    set(2, 1, tfLump(h, c, prov, 2)),
-    set(0, 3, tfAnnu(h, c, prov, 0)),
-    set(1, 3, tfAnnu(h, c, prov, 1)),
+    set(0, 1, tfLump(h, c, prov, 0), 'lumpSumSegment1'),
+    set(1, 1, tfLump(h, c, prov, 1), 'lumpSumSegment2'),
+    set(2, 1, tfLump(h, c, prov, 2), 'lumpSumSegment3'),
+    set(0, 3, tfAnnu(h, c, prov, 0), 'annuitySchedule1'),
+    set(1, 3, tfAnnu(h, c, prov, 1), 'annuitySchedule2'),
   ];
   return tfReplaceCells(tableXml, edits);
 }
@@ -585,7 +607,12 @@ function fillProvisionsTable(tableXml, data, h, blockStart, sameMarks) {
   var cols = data.documentColumns;
   var edits = [];
   function hasDoc(k) { return blockStart + k < cols.length; }
-  function set(row, k, lines) {
+  function set(row, k, lines, field, di) {
+    if (field) {
+      for (var li = 0; li < lines.length; li++) {
+        if (tfStripChanged(lines[li])) { h.noteStripped(field, di); break; }
+      }
+    }
     edits.push({ row: row, cell: 1 + k, text: tfSetCellLines(cells[row][1 + k], lines) });
   }
   for (var k = 0; k < 3; k++) {
@@ -597,11 +624,13 @@ function fillProvisionsTable(tableXml, data, h, blockStart, sameMarks) {
       set(6, k, ['']);
     } else {
       var col = cols[di];
+      if (tfStripChanged(col.effectiveDate)) h.noteStripped('effectiveDate', di);
+      if (tfStripChanged(formatPhaseIn(col))) h.noteStripped('phaseIn', di);
       edits.push({ row: 1, cell: 1 + k, text: tfFillEffectiveCell(cells[1][1 + k], col) });
       var adop = adoptionDateForDoc(data, di);
-      set(2, k, [adop === null || adop === undefined ? '' : String(adop)]);
-      set(5, k, h.provisionCellForDoc(data.provisions.planAnniversary, di, cols, sameMarks['planAnniversary:' + di] === true).split('\n'));
-      set(6, k, [(col.imageViewerDocumentNumbers || []).join(', ')]);
+      set(2, k, [adop === null || adop === undefined ? '' : String(adop)], 'adoptionDate', di);
+      set(5, k, h.provisionCellForDoc(data.provisions.planAnniversary, di, cols, sameMarks['planAnniversary:' + di] === true).split('\n'), 'planAnniversary', di);
+      set(6, k, [(col.imageViewerDocumentNumbers || []).join(', ')], 'imageViewerDocumentNumbers', di);
     }
   }
   (h.provisionRows || []).forEach(function (pr, i) {
@@ -613,6 +642,7 @@ function fillProvisionsTable(tableXml, data, h, blockStart, sameMarks) {
         continue;
       }
       var text = h.provisionCellForDoc(data.provisions[pr.field], di2, cols, sameMarks[pr.field + ':' + di2] === true);
+      if (tfStripChanged(text)) h.noteStripped(pr.field, di2);
       edits.push({ row: i, cell: 1 + k2, text: tfSetCellLines(cells[i][1 + k2], String(text).split('\n')) });
     }
   });
@@ -627,6 +657,20 @@ function fillProvisionsTable(tableXml, data, h, blockStart, sameMarks) {
  * "Generated by..." footer) are gone: the shell already has its title,
  * and provenance lives in the audit log. */
 function fillDocumentXml(docXml, data, deps, sameMarks) {
+  /* Notes for values the tfEscXml guard cleaned (v0.11.4-rc.4, R1):
+     when deps.fillNotes is an array, one note per field+document is
+     recorded — never a blocker, never a second note for the same cell.
+     The app shows these with the generated document; the fill itself
+     is never blocked by them. */
+  var fillNotes = (deps && Array.isArray(deps.fillNotes)) ? deps.fillNotes : null;
+  var strippedNoted = {};
+  function noteStripped(field, docIndex) {
+    if (!fillNotes) return;
+    var key = field + ':' + (docIndex === null || docIndex === undefined ? '' : docIndex);
+    if (strippedNoted[key]) return;
+    strippedNoted[key] = true;
+    fillNotes.push({ field: field, docIndex: (docIndex === null || docIndex === undefined ? null : docIndex), note: 'invisible control characters removed' });
+  }
   var h = {
     headerPlanNameCell: tfNeed(deps, 'headerPlanNameCell'),
     lumpSumSegmentText: tfNeed(deps, 'lumpSumSegmentText'),
@@ -635,6 +679,7 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
     provisionCellForDoc: tfNeed(deps, 'provisionCellForDoc'),
     blockDocuments: tfNeed(deps, 'blockDocuments'),
     provisionRows: (deps && Array.isArray(deps.provisionRows)) ? deps.provisionRows : null,
+    noteStripped: noteStripped,
   };
   if (!h.provisionRows) throw new Error('template fill: missing helper "provisionRows" — pass PROVISION_ROWS in deps.');
   sameMarks = sameMarks || {};
@@ -669,13 +714,17 @@ function fillDocumentXml(docXml, data, deps, sameMarks) {
   edits.push({ start: tables[0].start, end: tables[0].end, text: fillHeaderTable(tables[0].xml, data, h), order: 0 });
   edits.push({ start: tables[1].start, end: tables[1].end, text: fillRatesTable(tables[1].xml, data, h), order: 0 });
   edits.push({ start: tables[2].start, end: tables[2].end, text: fillProvisionsTable(tables[2].xml, data, h, 0, sameMarks), order: 0 });
-  edits.push({ start: origPara.start, end: origPara.end, text: tfFillOriginalPlanPara(origPara.xml, originalPlanEffectiveDateForDoc(data)), order: 0 });
+  var origDate = originalPlanEffectiveDateForDoc(data);
+  if (tfStripChanged(origDate)) noteStripped('originalPlanEffectiveDate', null);
+  edits.push({ start: origPara.start, end: origPara.end, text: tfFillOriginalPlanPara(origPara.xml, origDate), order: 0 });
   if (footnotes.length) {
     var footnoteParas = footnotes.map(function (f, n) {
       var runs = tfSplitBalanced(historyPara.xml, 'w:r');
       if (!runs.length) throw new Error('template fill: history paragraph has no run — wrong shell?');
+      var fnText = 'Footnote ' + (n + 1) + ' — ' + minorAmendmentFootnoteText(f);
+      if (tfStripChanged(fnText)) noteStripped('minorAmendmentFootnote', n);
       return tfParaWithRuns(historyPara.xml,
-        [tfSetRunText(runs[0].xml, 'Footnote ' + (n + 1) + ' — ' + minorAmendmentFootnoteText(f))], true);
+        [tfSetRunText(runs[0].xml, fnText)], true);
     }).join('');
     edits.push({ start: historyPara.end, end: historyPara.end, text: footnoteParas, order: 0 });
   }
@@ -715,6 +764,7 @@ function fillTemplate(shellBytes, data, deps, sameMarks) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
+    tfStripXmlIllegalChars: tfStripXmlIllegalChars,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
     originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
     minorAmendmentFootnoteText: minorAmendmentFootnoteText,
@@ -726,6 +776,7 @@ if (typeof module !== 'undefined' && module.exports) {
 if (typeof globalThis !== 'undefined') {
   globalThis.R5TemplateFill = {
     fillTemplate: fillTemplate, fillDocumentXml: fillDocumentXml,
+    tfStripXmlIllegalChars: tfStripXmlIllegalChars,
     formatPhaseIn: formatPhaseIn, adoptionDateForDoc: adoptionDateForDoc,
     originalPlanEffectiveDateForDoc: originalPlanEffectiveDateForDoc,
     minorAmendmentFootnoteText: minorAmendmentFootnoteText,

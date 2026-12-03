@@ -200,6 +200,21 @@ function readZip(bytes) {
   return out;
 }
 
+/** XML-illegal characters (v0.11.4-rc.4, R1): plan documents can
+ * carry invisible C0 controls — PDF fonts without a ToUnicode map
+ * often give such codes — and raw U+FFFE/U+FFFF. Written into a
+ * .docx they make word/document.xml not well-formed, so Word refuses
+ * the file. Vertical tab and form feed become a space (they separate
+ * words); other C0 controls (except tab, LF, CR) and U+FFFE/U+FFFF
+ * are removed. This runs on extracted content text only: the
+ * structural form-feed page joiner is added after it, in extractPdf,
+ * so page breaks survive. */
+function stripXmlIllegalChars(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/[\u000B\u000C]/g, ' ')
+    .replace(/[\u0000-\u0008\u000E-\u001F\uFFFE\uFFFF]/g, '');
+}
+
 /* ---------------- .docx text ---------------- */
 function decodeXmlText(xml) {
   // Paragraphs in document order; table cells appear as their own lines.
@@ -224,7 +239,7 @@ function extractDocx(bytes) {
     if (!xml) return { kind: "docx", text: "", pages: null, chars: 0, error: "No word/document.xml in this .docx — is it a Word document?" };
     var text = decodeXmlText(new TextDecoder("utf-8").decode(xml));
     // Trim trailing blank lines, keep the rest as-is for the scraper.
-    text = text.replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+    text = stripXmlIllegalChars(text.replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, ""));
     return { kind: "docx", text: text, pages: null, chars: text.length, error: null, entries: Object.keys(entries) };
   } catch (e) {
     return { kind: "docx", text: "", pages: null, chars: 0, error: "Could not read this .docx: " + (e && e.message ? e.message : String(e)) };
@@ -687,7 +702,7 @@ function extractPdf(bytes) {
     });
     var pageTexts = pageOrder.map(function (pg) {
       var key = pg === 'unknown' ? 'unknown' : pg;
-      return { page: pg === 'unknown' ? null : pg, verified: pageNumbering === 'object', text: pageLines[key].join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '') };
+      return { page: pg === 'unknown' ? null : pg, verified: pageNumbering === 'object', text: stripXmlIllegalChars(pageLines[key].join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '')) };
     }).filter(function (pt) { return pt.text.length > 0; });
     // Page count fallback: when the page tree is visible the map's
     // count is authoritative. When it is hidden in compressed object
@@ -731,9 +746,10 @@ if (typeof globalThis !== "undefined") {
     inflate: inflate, inflateZlib: inflateZlib, readZip: readZip,
     extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile,
     decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine,
-    pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams
+    pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams,
+    stripXmlIllegalChars: stripXmlIllegalChars
   };
 }
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine, pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams };
+  module.exports = { inflate: inflate, inflateZlib: inflateZlib, readZip: readZip, extractDocx: extractDocx, extractPdf: extractPdf, extractFile: extractFile, decodeXmlText: decodeXmlText, orderFragsByLine: orderFragsByLine, pdfPageMap: pdfPageMap, findPdfStreams: findPdfStreams, stripXmlIllegalChars: stripXmlIllegalChars };
 }

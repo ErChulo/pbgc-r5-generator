@@ -48,13 +48,13 @@ function allApproved(data) {
 function publish(data, decisions, extra) {
   return publishR5Findings({
     data, decisions: decisions || {}, sameMarks: {},
-    productVersion: '0.11.4-rc.3', publishedBy: 'system', producedAt: PRODUCED_AT,
+    productVersion: '0.11.4-rc.4', publishedBy: 'system', producedAt: PRODUCED_AT,
     ...(extra || {}),
   });
 }
 function assemble(log, extra) {
   return assembleR5Contribution({
-    caseId: '98765400', productVersion: '0.11.4-rc.3', producedAt: PRODUCED_AT,
+    caseId: '98765400', productVersion: '0.11.4-rc.4', producedAt: PRODUCED_AT,
     publishedBy: 'system', sourceSnapshotId: SNAPSHOT, log, ...(extra || {}),
   });
 }
@@ -87,9 +87,9 @@ describe('protocol version and product identity', () => {
     expect(m && m[1]).toBe('0.1.0');
     expect(R5_CONTRIBUTION_PROTOCOL_VERSION).toBe(m && m[1]);
   });
-  it('product id is "R5" and product version is "0.11.4-rc.3"', () => {
+  it('product id is "R5" and product version is "0.11.4-rc.4"', () => {
     expect(R5_PRODUCT_ID).toBe('R5');
-    expect(R5_PRODUCT_VERSION).toBe('0.11.4-rc.3');
+    expect(R5_PRODUCT_VERSION).toBe('0.11.4-rc.4');
   });
   it('the 29 R1 topic keys are the AMB set, in AMB order', () => {
     expect(R1_TOPIC_KEYS).toHaveLength(29);
@@ -363,7 +363,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(f.intendedR1Topics).toEqual(['benefit_formula']);
     expect(f.caseId).toBe('98765400');
     expect(f.originatingWorkProduct).toBe('R5');
-    expect(f.originatingVersion).toBe('0.11.4-rc.3');
+    expect(f.originatingVersion).toBe('0.11.4-rc.4');
     expect(f.subjectScope).toBe('plan');
     expect(f.subjectIds).toEqual([]);
     expect(f.materiality).toEqual({ material: true, rule: null });
@@ -372,7 +372,7 @@ describe('publishR5Findings: provision findings', () => {
     expect(ref.location).toEqual({ kind: 'document-section', fileName: 'Riverbend Manufacturing Pension Plan (full plan document)', section: '5.1', page: 9 });
     expect(ref.imageViewerDocumentNumber).toBe('SYN-DOC-001');
     expect(ref.accessStatus).toBe('verified');
-    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.11.4-rc.3', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
+    expect(ref.workProductRef).toEqual({ productId: 'R5', productVersion: '0.11.4-rc.4', locationInProduct: "Plan Summary provisions table, row '   a. Accrual Factor:'" });
   });
   it('a pending pair publishes as draft; an approved pair as reviewed', () => {
     const data = demoData();
@@ -1014,7 +1014,7 @@ describe('assembleR5Contribution', () => {
     const pkg = assemble(publish(demoData(), allApproved(demoData())));
     expect(pkg.protocolVersion).toBe('0.1.0');
     expect(pkg.productId).toBe('R5');
-    expect(pkg.productVersion).toBe('0.11.4-rc.3');
+    expect(pkg.productVersion).toBe('0.11.4-rc.4');
     expect(pkg.caseId).toBe('98765400');
     expect(pkg.sourceSnapshotId).toBe(SNAPSHOT);
     expect(pkg.calculationRunId).toBeNull();
@@ -1265,9 +1265,9 @@ describe('snapshot', () => {
     const a = canonicalContributionInput(data, { b: 'approved' }, {});
     const b = canonicalContributionInput(data, { b: 'approved' }, {});
     expect(a).toBe(b);
-    expect(a).toContain('"productVersion":"0.11.4-rc.3"');
+    expect(a).toContain('"productVersion":"0.11.4-rc.4"');
     // Key order does not matter: rebuild the object with keys reversed.
-    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.11.4-rc.3' };
+    const shuffled = { sameMarks: {}, decisions: { b: 'approved' }, data, productVersion: '0.11.4-rc.4' };
     expect(canonicalContributionInput(shuffled.data, shuffled.decisions, shuffled.sameMarks)).toBe(a);
   });
   it('computeSourceSnapshotId is SHA-256 hex and stable; a same-mark change changes it', async () => {
